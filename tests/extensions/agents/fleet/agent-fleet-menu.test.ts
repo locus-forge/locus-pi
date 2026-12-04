@@ -1172,7 +1172,7 @@ describe("agent fleet menu", () => {
 
     const newFirst = row("new-session-a", "new first row");
     const newSecond = row("new-session-b", "new second row");
-    let newRendered: string[] = [];
+    let newRendered: readonly string[] = [];
     let selectedInNewSession: string | undefined;
     h.ctx.ui.custom = async function <T>(factory: CustomUiFactory<T>): Promise<T> {
       let result: T | undefined;

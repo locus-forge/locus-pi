@@ -173,8 +173,9 @@ async function main() {
     );
   };
   try {
-    for (const graph of ["standard", "root-overrides"]) {
-      graphState = { graph, bundledCli: "unfixed upstream; root overrides do not rewrite embedded code" };
+    const graphs = repositoryManifest.overrides ? ["standard", "root-overrides"] : ["standard"];
+    for (const graph of graphs) {
+      graphState = { graph };
       recordGraph({ phase: "install", status: "running" });
       const consumerRoot = path.join(temporaryRoot, graph);
       mkdirSync(consumerRoot, { recursive: true });
@@ -207,41 +208,11 @@ async function main() {
       const audit = JSON.parse(auditProcess.stdout);
       if (audit.error) throw new Error(JSON.stringify(audit.error));
       recordGraph({ audit });
-      const vulnerabilities = audit.vulnerabilities ?? {};
-      if (graph === "root-overrides")
-        assert.equal(audit.metadata.vulnerabilities.total, 0, "Configured consumer graph must have audit 0");
-      else {
-        assert(vulnerabilities.undici, "Standard Pi graph must expose its unresolved undici dependency");
-        assert(vulnerabilities.minimatch, "Standard Pi graph must expose its unresolved minimatch dependency");
-        for (const [name, finding] of Object.entries(vulnerabilities)) {
-          assert(
-            name === "undici" ||
-              name === "minimatch" ||
-              name === "openai" ||
-              ["@earendil-works/pi-agent-core", "@earendil-works/pi-ai", "@earendil-works/pi-coding-agent"].includes(
-                name,
-              ) ||
-              name === "@locus-forge/locus-pi",
-            `Unclassified audit package: ${name}`,
-          );
-          for (const via of finding.via)
-            if (typeof via !== "string")
-              assert(
-                [
-                  "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
-                  "https://github.com/advisories/GHSA-g3hv-75wg-m249",
-                  "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
-                  "https://github.com/advisories/GHSA-f72v-6w45-q472",
-                  "https://github.com/advisories/GHSA-xjj6-f33q-929c",
-                  "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
-                  "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
-                  "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
-                  "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
-                ].includes(via.url),
-                `New advisory requires review: ${via.url}`,
-              );
-        }
-      }
+      assert.equal(
+        audit.metadata.vulnerabilities.total,
+        0,
+        `${graph}: clean consumer graph must have 0 vulnerabilities`,
+      );
       recordGraph({ phase: "production-audit" });
       const productionAuditProcess = spawnSync("npm", ["audit", "--omit=dev", "--json"], {
         cwd: consumerRoot,
@@ -258,37 +229,8 @@ async function main() {
         audit.vulnerabilities,
         "Consumer dependencies are production dependencies; audit graphs must agree",
       );
-      assert.equal(auditProcess.status, graph === "root-overrides" ? 0 : 1);
-      assert.equal(productionAuditProcess.status, auditProcess.status);
-      recordGraph({ phase: "dependency-tree" });
-      const explanations = execFileSync("npm", ["explain", "undici", "minimatch"], {
-        cwd: consumerRoot,
-        env: safeEnv,
-        encoding: "utf8",
-      });
-      const tree = execFileSync("npm", ["ls", "undici", "minimatch", "--all", "--json"], {
-        cwd: consumerRoot,
-        env: safeEnv,
-        encoding: "utf8",
-      });
-      const resolvedTree = JSON.parse(tree);
-      recordGraph({ tree: resolvedTree, explanations });
-      const expectedLeaves =
-        graph === "root-overrides"
-          ? { undici: "8.12.2", minimatch: "11.0.1" }
-          : { undici: "8.10.2", minimatch: "10.2.6" };
-      const found = new Set();
-      function checkLeaves(node) {
-        for (const [name, child] of Object.entries(node.dependencies ?? {})) {
-          if (name in expectedLeaves) {
-            assert.equal(child.version, expectedLeaves[name], `${graph}/${name}`);
-            found.add(name);
-          }
-          checkLeaves(child);
-        }
-      }
-      checkLeaves(resolvedTree);
-      assert.equal(found.size, 2, "Both target leaves must be present");
+      assert.equal(auditProcess.status, 0);
+      assert.equal(productionAuditProcess.status, 0);
       recordGraph({ phase: "glob-contracts" });
       const globs = await verifyConsumerGlobs(consumerRoot);
       recordGraph({ globs, phase: "http-transport" });

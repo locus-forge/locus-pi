@@ -309,7 +309,7 @@ export function createHarness(
         let result: unknown;
         customOptions.push(options);
         const render = () => {
-          if (component) customRenderFrames.push(component.render(80));
+          if (component) customRenderFrames.push([...component.render(80)]);
         };
         component = await factory({ requestRender: render }, opts.customTheme ?? {}, {}, (value) => {
           completed = true;

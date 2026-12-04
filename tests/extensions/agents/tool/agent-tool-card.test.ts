@@ -52,7 +52,7 @@ function render(tool: ToolDefinition, result: ToolResult, options: ToolRenderRes
   const component = tool.renderResult!(result, options, theme, context);
   const lines = component.render(width);
   component.dispose?.();
-  return lines;
+  return [...lines];
 }
 
 function plain(lines: readonly string[]): string[] {
