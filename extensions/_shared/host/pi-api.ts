@@ -226,7 +226,7 @@ export interface EditorResult {
 }
 
 export interface CustomUiComponent {
-  render(width: number): string[];
+  render(width: number): readonly string[];
   handleInput?(data: string): void | Promise<void>;
   invalidate(): void;
   dispose?(): void;

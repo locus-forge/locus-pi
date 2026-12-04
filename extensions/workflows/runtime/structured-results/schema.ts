@@ -212,6 +212,61 @@ export function workflowSchemaSupportsStrictPreference(schema: WorkflowJSONSchem
   );
 }
 
+/** True when any string node in the schema declares maxLength (grapheme vs code-point host divergence). */
+export function workflowSchemaHasStringMaxLength(schema: WorkflowJSONSchema): boolean {
+  if (schema.type === "string") return typeof schema.maxLength === "number" && !Object.hasOwn(schema, "enum");
+  if (schema.type === "array")
+    return schema.items !== undefined && workflowSchemaHasStringMaxLength(schema.items as WorkflowJSONSchema);
+  if (schema.type === "object" && schema.properties !== undefined)
+    return Object.values(schema.properties as Record<string, WorkflowJSONSchema>).some(
+      workflowSchemaHasStringMaxLength,
+    );
+  return false;
+}
+
+/** Adapts already-accepted grapheme-bounded strings for code-point host validators without mutating raw evidence. */
+export function prepareWorkflowHostArguments(schema: WorkflowJSONSchema, args: unknown): unknown {
+  if (args === null || typeof args !== "object" || Array.isArray(args) || !Object.hasOwn(args, "value")) return args;
+  const rawValue = (args as { value: unknown }).value;
+  const adapted = adaptNode(schema, rawValue);
+  return adapted === rawValue ? args : { ...(args as Record<string, unknown>), value: adapted };
+
+  function adaptNode(node: WorkflowJSONSchema, value: unknown): unknown {
+    if (
+      node.type === "string" &&
+      typeof node.maxLength === "number" &&
+      !Object.hasOwn(node, "enum") &&
+      typeof value === "string" &&
+      value.length > node.maxLength
+    ) {
+      return "x".repeat(typeof node.minLength === "number" ? node.minLength : 0);
+    }
+    if (node.type === "array" && Array.isArray(value) && node.items !== undefined) {
+      let changed = false;
+      const next = value.map((item) => {
+        const mapped = adaptNode(node.items as WorkflowJSONSchema, item);
+        if (mapped !== item) changed = true;
+        return mapped;
+      });
+      return changed ? next : value;
+    }
+    if (node.type === "object" && value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const properties = node.properties as Record<string, WorkflowJSONSchema> | undefined;
+      if (properties === undefined) return value;
+      let changed = false;
+      const copy: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const child = Object.hasOwn(properties, key) ? properties[key]! : undefined;
+        const mapped = child === undefined ? item : adaptNode(child, item);
+        if (mapped !== item) changed = true;
+        copy[key] = mapped;
+      }
+      return changed ? copy : value;
+    }
+    return value;
+  }
+}
+
 /** Persisted protocol content identity, never an in-memory freshness check. */
 export async function workflowStructuredSchemaDigest(schema: WorkflowJSONSchema): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest(

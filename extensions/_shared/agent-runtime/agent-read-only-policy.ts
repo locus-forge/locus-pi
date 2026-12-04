@@ -25,13 +25,13 @@ export interface ReadOnlyAgentCustomTool {
   parameters: Record<string, unknown>;
   /** Optional Pi 1.0 sampling hint; canonical raw validation remains authoritative. */
   constrainedSampling?: { type: "json_schema"; strict: "prefer" };
+  prepareArguments?: (args: unknown) => unknown;
   execute(
     toolCallId: string,
     input: unknown,
     signal: AbortSignal,
   ): Promise<ReadOnlyAgentToolResult> | ReadOnlyAgentToolResult;
 }
-
 export interface ReadOnlyAgentSessionCapabilities {
   tools: string[];
   excludeTools: string[];

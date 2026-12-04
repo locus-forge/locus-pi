@@ -749,7 +749,7 @@ describe("/workflows run launch gate", () => {
       expect(result.details).not.toHaveProperty("primaryFile");
       expect(operatorText).not.toContain("legacy native outputs:");
       expect(operatorText).toContain("primary output:");
-      expect(operatorText).toContain("workflow-result.md");
+      expect(operatorText.replace(/\n│ /g, "")).toContain("workflow-result.md");
       expect(operatorText).toContain("UNTRUNCATED_TERMINAL_SENTINEL");
       const sentinelLine = operatorText.split("\n").find((line) => line.includes("UNTRUNCATED_TERMINAL_SENTINEL"));
       expect(sentinelLine).toBeDefined();

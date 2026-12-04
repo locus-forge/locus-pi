@@ -4,6 +4,24 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-04
+
+### Changed
+
+- Development and SDK checks now use Pi 1.8.0 (the supported Pi host floor
+  remains `>=1.3.0`), and the obsolete Pi 1.4.0 `undici` and `minimatch` root
+  overrides are removed.
+- Clarified workflow planning, authoring handoff, and failed-run inspection
+  guidance in the packaged documentation and workflow-creation skills.
+
+### Fixed
+
+- Updated custom UI component `render()` signatures to match Pi 1.8.0's
+  `readonly string[]` TUI `Component` contract.
+- Preserved `locus-json-subset-v1` grapheme-cluster string `maxLength`
+  acceptance on Pi 1.8.0's code-point `@earendil-works/pi-schema` tool
+  validator without altering wire schemas, transcripts, or raw evidence.
+
 ## [0.15.1] - 2026-11-23
 
 ### Added
