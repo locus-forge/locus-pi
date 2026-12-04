@@ -12,7 +12,7 @@ describe("ask provider schema", () => {
     const h = createHarness();
     registerAskTools(h.pi);
     const tool = h.tools.get("ask")! as unknown as Tool;
-    const model = { ...getModel("anthropic", "claude-sonnet-4-5"), baseUrl: "https://provider.invalid" };
+    const model = { ...getModel("anthropic", "claude-sonnet-4-6"), baseUrl: "https://provider.invalid" };
     let payload: { tools: Array<{ name: string; input_schema: Tool["parameters"] }> } | undefined;
     const fetch = vi.fn(async () => {
       throw new Error("Unexpected HTTP request");

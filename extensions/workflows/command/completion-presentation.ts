@@ -154,7 +154,7 @@ class WorkflowTranscriptCard implements CustomUiComponent {
     private readonly decorateDigest: boolean,
   ) {}
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     const safeWidth = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1;
     const contentWidth = Math.max(1, safeWidth - Math.max(0, this.outputPad) * 2);
     const content = this.decorateDigest
