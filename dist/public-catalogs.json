@@ -12,6 +12,7 @@
         "agent drill",
         "agent ps",
         "ps",
+        "sessions",
         "exit",
         "agent settings"
       ],
