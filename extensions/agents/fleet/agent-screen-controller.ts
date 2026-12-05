@@ -1,5 +1,7 @@
 import { coerceTheme } from "../../_shared/host/render-profile.js";
 import type { ExtensionContext } from "../../_shared/host/pi-api.js";
+import { buildSessionBrowserContext } from "../sessions/catalog.js";
+import type { AgentScreenExitResult, AgentScreenOpenOptions } from "../sessions/types.js";
 import { AgentTerminalLease, supportsAgentTerminal } from "./terminal-lease.js";
 import { AgentScreen } from "./agent-screen.js";
 
@@ -7,25 +9,40 @@ import { AgentScreen } from "./agent-screen.js";
 export class AgentScreenController {
   #lease: AgentTerminalLease | undefined;
   #screen: AgentScreen | undefined;
-  #done: (() => void) | undefined;
+  #done: ((result: AgentScreenExitResult) => void) | undefined;
   #opening = false;
   #shutdown = false;
 
-  async open(ctx: ExtensionContext, target = ""): Promise<void> {
-    if (this.#shutdown || ctx.mode !== "tui" || !ctx.hasUI || ctx.ui.custom === undefined) return;
+  async open(
+    ctx: ExtensionContext,
+    targetOrOptions: string | AgentScreenOpenOptions = "",
+  ): Promise<AgentScreenExitResult> {
+    const opts: AgentScreenOpenOptions =
+      typeof targetOrOptions === "string" ? { target: targetOrOptions } : targetOrOptions;
+    const target = opts.target ?? "";
+    if (this.#shutdown || ctx.mode !== "tui" || !ctx.hasUI || ctx.ui.custom === undefined) return { kind: "closed" };
     if (target === "main") {
       this.close();
-      return;
+      return { kind: "closed" };
     }
+    const sessionContext = buildSessionBrowserContext(ctx, {
+      canResume: opts.canResume === true,
+      sourceEpoch: opts.sourceEpoch ?? 0,
+    });
     if (this.#screen !== undefined && this.#done !== undefined) {
-      if (target === "") this.#screen.list();
-      else await this.#screen.select(target);
-      return;
+      this.#screen.setSessionContext(sessionContext);
+      if (target === "") {
+        this.#screen.list("", {
+          ...(opts.initialTab !== undefined ? { initialTab: opts.initialTab } : {}),
+          ...(opts.initialSearchQuery !== undefined ? { initialSearchQuery: opts.initialSearchQuery } : {}),
+        });
+      } else await this.#screen.select(target);
+      return { kind: "closed" };
     }
-    if (this.#opening) return;
+    if (this.#opening) return { kind: "closed" };
     this.#opening = true;
     try {
-      await ctx.ui.custom<void>(
+      const result = await ctx.ui.custom<AgentScreenExitResult>(
         (host, theme, _keys, done) => {
           if (!supportsAgentTerminal(host)) throw new Error("Agent screens require Pi's terminal renderer API.");
           const lease = this.#lease ?? new AgentTerminalLease(host);
@@ -37,9 +54,11 @@ export class AgentScreenController {
               () => this.close(),
               (message) => ctx.ui.notify(message, "error"),
               coerceTheme(theme),
+              (intent) => this.close(false, { kind: "resume", intent }),
             );
           this.#screen = screen;
-          this.#done = () => done();
+          screen.setSessionContext(sessionContext);
+          this.#done = (exitResult) => done(exitResult);
           // Pi mounts its inert slot in the next microtask. The child owns the terminal afterwards.
           queueMicrotask(() =>
             queueMicrotask(() => {
@@ -47,8 +66,12 @@ export class AgentScreenController {
               void (async () => {
                 try {
                   lease.start();
-                  if (target === "") screen.list();
-                  else await screen.select(target);
+                  if (target === "") {
+                    screen.list("", {
+                      ...(opts.initialTab !== undefined ? { initialTab: opts.initialTab } : {}),
+                      ...(opts.initialSearchQuery !== undefined ? { initialSearchQuery: opts.initialSearchQuery } : {}),
+                    });
+                  } else await screen.select(target);
                 } catch (error) {
                   this.close();
                   ctx.ui.notify(`Agent screen failed: ${String(error)}`, "error");
@@ -60,12 +83,14 @@ export class AgentScreenController {
         },
         { overlay: false },
       );
+      return result ?? { kind: "closed" };
     } finally {
       this.#opening = false;
+      if (this.#done !== undefined) this.close(false);
     }
   }
 
-  close(shutdown = false): void {
+  close(shutdown = false, result: AgentScreenExitResult = { kind: "closed" }): void {
     if (shutdown) this.#shutdown = true;
     this.#screen?.suspend();
     const done = this.#done;
@@ -76,8 +101,8 @@ export class AgentScreenController {
       this.#screen = undefined;
       this.#lease = undefined;
     }
-    // Restore the host editor while stopped, then resume it exactly once.
-    done?.();
+    // Restore the host editor while stopped, then resume host before resolving open().
+    done?.(result);
     lease?.close(!this.#shutdown);
   }
 }

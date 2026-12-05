@@ -4,6 +4,24 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-05
+
+### Added
+
+- Added `/sessions` and a unified `Sessions` tab beside `Agents` in the Command
+  Center to browse, filter, preview, read, and explicitly resume saved native Pi
+  sessions for the current folder (including custom `--session-dir` locations).
+- Added a read-only JSONL branch preview and full transcript viewer
+  (`Enter` with `NativeAgentConversation`) showing first prompt, last prompt,
+  last reply, project/folder context, relative and exact timestamps, model,
+  branch message count, and compaction markers without modifying session files.
+- Added guarded explicit resume (`R`) that releases `AgentTerminalLease` before
+  calling `switchSession`, refuses switching while parent/child/workflow work is
+  active, and confirms before closing idle retained child agents.
+- Added `Shift+Tab`, `[` / `]`, and `1` / `2` tab switching in Command Center
+  while preserving `Tab` for pane focus and keeping `/ps` and `/ps <target>`
+  behavior unchanged.
+
 ## [0.15.2] - 2026-12-04
 
 ### Changed

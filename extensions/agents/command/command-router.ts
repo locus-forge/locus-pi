@@ -20,6 +20,8 @@ import {
   parsePsTarget,
 } from "./command-parser.js";
 import { executeAgentDrillCommand, type AgentSessionAuthority } from "../fleet/drill-command.js";
+import { executeResumeIntent } from "../sessions/resume.js";
+import type { AgentScreenExitResult, AgentScreenOpenOptions } from "../sessions/types.js";
 import {
   AGENTS_WIDGET_KEY,
   clearAgentsStatus,
@@ -43,11 +45,44 @@ export interface AgentCommandDependencies {
   /** Open the interactive fleet for this session. */
   openFleetMenu(ctx: ExtensionContext): Promise<void>;
   agentSessionAuthority: AgentSessionAuthority;
-  openAgentScreen?(ctx: ExtensionContext, target?: string): Promise<void>;
+  openAgentScreen?(
+    ctx: ExtensionContext,
+    targetOrOptions?: string | AgentScreenOpenOptions,
+  ): Promise<AgentScreenExitResult | void>;
 }
 
 export function registerAgentCommands(pi: ExtensionAPI, deps: AgentCommandDependencies): void {
   const { openFleetMenu, agentSessionAuthority } = deps;
+  registerCommandWithUiLifecycle(
+    pi,
+    {
+      command: "sessions",
+      group: "agents",
+      surfaces: ["transient-widget", "overlay-selector"],
+      transientWidgets: [AGENTS_WIDGET_KEY],
+      transientStatuses: [AGENTS_WIDGET_KEY],
+    },
+    {
+      description: "Browse, read, and switch saved Pi sessions in the current folder.",
+      handler: async (args, ctx) => {
+        clearAgentsTransient(ctx);
+        if (ctx.mode !== "tui" || !ctx.hasUI || ctx.ui.custom === undefined || deps.openAgentScreen === undefined) {
+          setOperatorWidget(ctx, AGENTS_WIDGET_KEY, {
+            type: "WARN",
+            subject: "Saved sessions",
+            primary: "/sessions requires the interactive Pi terminal UI.",
+            controls: ["Run /sessions in interactive mode to browse and switch saved sessions."],
+          });
+          return;
+        }
+        const initialSearchQuery = getCommandText(args).trim();
+        await openCommandCenterWithResume(ctx, deps.openAgentScreen, agentSessionAuthority, {
+          initialTab: "sessions",
+          ...(initialSearchQuery !== "" ? { initialSearchQuery } : {}),
+        });
+      },
+    },
+  );
   registerCommandWithUiLifecycle(
     pi,
     {
@@ -72,7 +107,10 @@ export function registerAgentCommands(pi: ExtensionAPI, deps: AgentCommandDepend
           return;
         }
         if (deps.openAgentScreen !== undefined && agentLiveStore.retainSessions)
-          await deps.openAgentScreen(ctx, target);
+          await openCommandCenterWithResume(ctx, deps.openAgentScreen, agentSessionAuthority, {
+            target,
+            initialTab: "agents",
+          });
         else if (target === "") await openFleetMenu(ctx);
         else await executeAgentDrillCommand(ctx as ExtensionCommandContext, { target }, agentSessionAuthority);
       },
@@ -142,7 +180,10 @@ export function registerAgentCommands(pi: ExtensionAPI, deps: AgentCommandDepend
         if (drillCommand !== undefined) {
           clearAgentsTransient(ctx);
           if (deps.openAgentScreen !== undefined && agentLiveStore.retainSessions)
-            await deps.openAgentScreen(ctx, drillCommand.target);
+            await openCommandCenterWithResume(ctx, deps.openAgentScreen, agentSessionAuthority, {
+              target: drillCommand.target,
+              initialTab: "agents",
+            });
           else await executeAgentDrillCommand(ctx as ExtensionCommandContext, drillCommand, agentSessionAuthority);
           return;
         }
@@ -150,7 +191,10 @@ export function registerAgentCommands(pi: ExtensionAPI, deps: AgentCommandDepend
         if (psTarget !== undefined) {
           clearAgentsTransient(ctx);
           if (deps.openAgentScreen !== undefined && agentLiveStore.retainSessions)
-            await deps.openAgentScreen(ctx, psTarget);
+            await openCommandCenterWithResume(ctx, deps.openAgentScreen, agentSessionAuthority, {
+              target: psTarget,
+              initialTab: "agents",
+            });
           else if (psTarget === "") await openFleetMenu(ctx);
           else
             await executeAgentDrillCommand(ctx as ExtensionCommandContext, { target: psTarget }, agentSessionAuthority);
@@ -212,4 +256,32 @@ export function warnOnPsCollision(pi: ExtensionAPI, ctx: ExtensionContext): void
     `Multiple /ps commands are loaded (${psCommands.map((command) => command.name).join(", ")}). Use /agent ps as the stable Locus fallback.`,
     "warning",
   );
+}
+
+async function openCommandCenterWithResume(
+  ctx: ExtensionCommandContext,
+  openAgentScreen: NonNullable<AgentCommandDependencies["openAgentScreen"]>,
+  agentSessionAuthority: AgentSessionAuthority,
+  options: AgentScreenOpenOptions,
+): Promise<void> {
+  let nextOptions: AgentScreenOpenOptions = {
+    ...options,
+    canResume: true,
+    sourceEpoch: agentSessionAuthority.capture(),
+  };
+  for (;;) {
+    const exit = await openAgentScreen(ctx, nextOptions);
+    if (exit?.kind !== "resume") return;
+    const outcome = await executeResumeIntent(ctx, exit.intent, { agentSessionAuthority });
+    if (outcome.status === "cancelled_by_host" && outcome.shouldRestore) {
+      nextOptions = {
+        target: "",
+        initialTab: "sessions",
+        canResume: true,
+        sourceEpoch: agentSessionAuthority.capture(),
+      };
+      continue;
+    }
+    return;
+  }
 }

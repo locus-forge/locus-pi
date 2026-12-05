@@ -33,9 +33,13 @@ export default function agents(pi: ExtensionAPI): void {
     isCurrent: (authority) => authority === agentSessionEpoch,
   };
   const fleetMenu = createAgentFleetMenuController(agentSessionAuthority);
-  const fallbackFocusRegistered = registerFleetShortcut(pi, (ctx) =>
-    agentLiveStore.retainSessions ? screen.open(ctx) : fleetMenu.open(ctx),
-  );
+  const fallbackFocusRegistered = registerFleetShortcut(pi, async (ctx) => {
+    if (agentLiveStore.retainSessions) {
+      await screen.open(ctx, { initialTab: "agents", canResume: false, sourceEpoch: agentSessionAuthority.capture() });
+    } else {
+      await fleetMenu.open(ctx);
+    }
+  });
   registerAgentSpawnTools(pi);
   // A fresh/reloaded Pi session used to get a fresh module-local store. Preserve
   // that lifecycle now that the store is process-shared across package entrypoints.
@@ -64,7 +68,9 @@ export default function agents(pi: ExtensionAPI): void {
     activityStore.capture();
     stopCenterBindings = agentLiveStore.retainSessions
       ? installCommandCenterEditor(ctx, () => {
-          void screen.open(ctx).catch((error) => ctx.ui.notify(String(error), "error"));
+          void screen
+            .open(ctx, { initialTab: "agents", canResume: false, sourceEpoch: agentSessionAuthority.capture() })
+            .catch((error) => ctx.ui.notify(String(error), "error"));
         })
       : () => {};
   });
@@ -118,7 +124,7 @@ export default function agents(pi: ExtensionAPI): void {
   registerAgentCommands(pi, {
     openFleetMenu: fleetMenu.open,
     agentSessionAuthority,
-    openAgentScreen: (ctx, target) => screen.open(ctx, target),
+    openAgentScreen: (ctx, targetOrOptions) => screen.open(ctx, targetOrOptions),
   });
 }
 
