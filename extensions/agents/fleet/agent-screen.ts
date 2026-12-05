@@ -1,5 +1,8 @@
 import { guardCommandCenterInput } from "./command-center/editor.js";
 import { AgentsCommandCenter } from "./command-center/center.js";
+import { CommandCenterShell } from "./command-center/shell.js";
+import { SessionsBrowser } from "../sessions/browser.js";
+import type { CommandCenterTab, ResumeIntent, SessionBrowserContext } from "../sessions/types.js";
 import {
   activityStore,
   agentActivityLabel,
@@ -44,7 +47,8 @@ export class AgentScreen {
   #active: string | undefined;
   #generation = 0;
   #closed = false;
-  #center: AgentsCommandCenter | undefined;
+  #center: CommandCenterShell | undefined;
+  #sessionContext: SessionBrowserContext | undefined;
   #unsubscribe: () => void;
 
   constructor(
@@ -52,6 +56,7 @@ export class AgentScreen {
     private readonly returnMain: () => void,
     private readonly reportError: (message: string) => void = () => {},
     private readonly theme?: ThemeLike,
+    private readonly onResumeIntent?: (intent: ResumeIntent) => void,
   ) {
     const changed = () => {
       if (!this.#closed) this.tui.requestRender();
@@ -165,18 +170,29 @@ export class AgentScreen {
     this.tui.requestRender(true);
   }
 
+  setSessionContext(context: SessionBrowserContext | undefined): void {
+    this.#sessionContext = context;
+  }
+
   suspend(): void {
     this.#active = undefined;
+    this.#center?.dispose();
     this.#center = undefined;
+    this.#sessionContext = undefined;
     ++this.#generation;
   }
 
-  list(notice = ""): void {
+  list(
+    notice = "",
+    options: { readonly initialTab?: CommandCenterTab; readonly initialSearchQuery?: string } = {},
+  ): void {
     ++this.#generation;
     activityStore.capture();
     if (notice) this.reportError(notice);
+    this.#center?.dispose();
     const prior = this.#active === undefined ? undefined : this.#views.get(this.#active);
     const dismiss = () => {
+      this.#center?.dispose();
       this.#center = undefined;
       if (prior === undefined) this.returnMain();
       else {
@@ -185,8 +201,9 @@ export class AgentScreen {
         this.tui.requestRender(true);
       }
     };
-    this.#center = new AgentsCommandCenter(
-      () => this.tui.terminal?.rows ?? 24,
+    const childHeight = () => Math.max(5, (this.tui.terminal?.rows ?? 24) - 1);
+    const agents = new AgentsCommandCenter(
+      childHeight,
       (entry) => {
         if (entry === "main") void this.select("main").catch((error) => this.reportError(String(error)));
         else if (entry.current && agentLiveStore.isExecutionAuthorityCurrent(entry.execution)) {
@@ -199,8 +216,40 @@ export class AgentScreen {
       [...activityStore.agents.values()].find((a) => a.row.id === this.#active && a.current)?.key,
       this.theme,
     );
-    this.tui.setLayoutRoot(this.#center);
-    this.tui.setFocus(this.#center);
+    const sessions = new SessionsBrowser({
+      context: this.#sessionContext ?? { cwd: process.cwd(), canResume: false, sourceEpoch: 0 },
+      getHeight: childHeight,
+      tui: this.tui,
+      repaint: () => this.tui.requestRender(),
+      dismiss,
+      ...(options.initialSearchQuery !== undefined ? { initialSearchQuery: options.initialSearchQuery } : {}),
+      ...(this.theme !== undefined ? { theme: this.theme } : {}),
+      mountSubView: (root, focus) => {
+        this.tui.setLayoutRoot(root);
+        this.tui.setFocus(focus);
+        this.tui.requestRender(true);
+      },
+      restoreShell: () => {
+        if (this.#center === undefined) return;
+        this.tui.setLayoutRoot(this.#center);
+        this.tui.setFocus(this.#center);
+        this.tui.requestRender(true);
+      },
+      onResumeIntent: (intent) => {
+        if (intent.isCurrent) this.returnMain();
+        else this.onResumeIntent?.(intent);
+      },
+    });
+    const shell = new CommandCenterShell({
+      initialTab: options.initialTab ?? "agents",
+      agents,
+      sessions,
+      repaint: () => this.tui.requestRender(),
+      ...(this.theme !== undefined ? { theme: this.theme } : {}),
+    });
+    this.#center = shell;
+    this.tui.setLayoutRoot(shell);
+    this.tui.setFocus(shell);
     this.tui.requestRender(true);
   }
 
@@ -286,6 +335,9 @@ export class AgentScreen {
     if (this.#closed) return;
     this.#closed = true;
     ++this.#generation;
+    this.#center?.dispose();
+    this.#center = undefined;
+    this.#sessionContext = undefined;
     this.#unsubscribe();
     this.#views.clear();
   }

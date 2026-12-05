@@ -340,6 +340,13 @@ describe("extension layer checker negative rules", () => {
 
     await expectClean(root);
   });
+
+  it("keeps the sessions pure presentation model free of host filesystem builtins", async () => {
+    const root = await extensionFixture();
+    await appendFile(path.join(root, "extensions/agents/sessions/model.ts"), '\nimport "node:fs";\n', "utf8");
+
+    await expectRule(root, "rule 7 (pure modules)");
+  });
 });
 
 async function extensionFixture(): Promise<string> {

@@ -96,12 +96,8 @@ export interface ToolDefinition {
     ctx: ExtensionContext,
   ) => Promise<ToolResult> | ToolResult;
   /**
-   * Optional/additive: a tool result renderer so the finished tool can redraw a
-   * persistent transcript card from `result.details` instead of collapsing to a
-   * one-line string. The real host (`@earendil-works/pi-coding-agent`
-   * ToolDefinition) already exposes `renderResult`/`renderCall`; this models that
-   * seam in the shim. The host requires a renderable component here; returning
-   * raw `string[]` crashes the live TUI after a tool completes.
+   * Optional/additive: renders tool results from `result.details` (matching `@earendil-works/pi-coding-agent`
+   * ToolDefinition `renderResult`/`renderCall`). The host requires a renderable component; raw `string[]` crashes TUI.
    */
   renderCall?: (args: unknown, theme: ThemeLike, context: ToolRenderContext) => CustomUiComponent;
   renderResult?: (
@@ -193,10 +189,7 @@ export interface EventResult {
     content: string;
     display?: boolean;
   };
-  /**
-   * `injectContext` was used by earlier local-only harnesses.
-   * Real Pi currently supports `systemPrompt` and `message` return shapes for this hook.
-   */
+  /** Used by earlier local harnesses; real Pi supports `systemPrompt` and `message` return shapes. */
   injectContext?: Array<{ role: string; content: string; hidden?: boolean }>;
 }
 
@@ -341,6 +334,7 @@ export interface ReplacementSessionManagerLike {
   getBranch?(): Promise<ReplacementSessionEntryLike[]> | ReplacementSessionEntryLike[];
   getSessionId?(): string;
   getSessionFile?(): string | undefined;
+  getSessionDir?(): string;
   getCwd?(): string;
   getSessionName?(): string | undefined;
 }
@@ -464,7 +458,10 @@ export interface ExtensionCommandContext extends ExtensionContext {
   reload?(): Promise<void> | void;
   newSession?(opts?: NewSessionOptionsLike): Promise<NewSessionResultLike> | NewSessionResultLike;
   fork?(opts?: NewSessionOptionsLike): Promise<NewSessionResultLike> | NewSessionResultLike;
-  switchSession?(sessionId: string): Promise<void> | void;
+  switchSession?(
+    sessionPath: string,
+    options?: { withSession?: (ctx: ReplacementSessionContext) => Promise<void> },
+  ): Promise<{ cancelled: boolean } | void> | void;
   sendMessage?(message: string, opts?: Record<string, unknown>): Promise<void> | void;
   sendUserMessage?(message: string, opts?: Record<string, unknown>): Promise<void> | void;
   /** Real Pi command primitive; optional in the shim so older/partial hosts fail closed at runtime. */

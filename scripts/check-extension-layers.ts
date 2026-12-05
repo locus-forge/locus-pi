@@ -364,6 +364,11 @@ const PURE_MODULES: readonly PureModuleEntry[] = [
     reason:
       "what a result means — JSON detachment, disposition and classification — is decided inside that core, so it stays separable from result.json persistence in workflow-result.ts.",
   },
+  {
+    module: "extensions/agents/sessions/model.ts",
+    reason:
+      "session list filtering, sorting, identity retention and preview layout stay pure and host-agnostic without filesystem I/O.",
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -948,9 +953,7 @@ function pathFromEntry(file: string, parents: ReadonlyMap<string, string>): stri
 /** Map one resolved ESM specifier onto the source file that actually holds it. */
 async function resolveSourceFile(root: string, resolved: string): Promise<string | undefined> {
   const candidates = [resolved.replace(/\.(?:mjs|js)$/, ".ts"), resolved, `${resolved}.ts`, `${resolved}/index.ts`];
-  for (const candidate of candidates) {
-    if (await fileExists(path.join(root, candidate))) return candidate;
-  }
+  for (const candidate of candidates) if (await fileExists(path.join(root, candidate))) return candidate;
   return undefined;
 }
 
@@ -959,8 +962,7 @@ async function resolveSourceFile(root: string, resolved: string): Promise<string
 // ---------------------------------------------------------------------------
 
 function resolveSpecifier(fromFile: string, specifier: string): string {
-  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(toPosix(fromFile)), specifier));
-  return resolved;
+  return path.posix.normalize(path.posix.join(path.posix.dirname(toPosix(fromFile)), specifier));
 }
 
 function isInside(candidate: string, directory: string): boolean {
@@ -973,8 +975,7 @@ function toPosix(value: string): string {
 
 async function fileExists(absolutePath: string): Promise<boolean> {
   try {
-    const entryStat = await stat(absolutePath);
-    return entryStat.isFile();
+    return (await stat(absolutePath)).isFile();
   } catch {
     return false;
   }
