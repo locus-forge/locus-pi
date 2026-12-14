@@ -4,18 +4,18 @@ type: guide
 status: active
 owner: locus-pi maintainers
 tags: [installation, getting-started]
-updated: "2026-10-07T21:05:25Z"
-source_commit: "f94a891581d1"
+updated: "2026-12-14T11:24:45Z"
+source_commit: "2469ab357683"
 update_event: "user_request"
-context: "changes=XL files=32 task=T-149"
+context: "changes=S files=2"
 description: "Describe the sequential first workflow taught by the create lesson"
 ---
 
 # Getting started
 
 Requires Node.js `>=22.19.0`, Pi `>=1.3.0`, and a configured model provider.
-Development checks use Pi `1.8.0`. Pi supplies TypeBox to loaded extensions;
-the package declares it as a peer to avoid a separate runtime copy.
+Development checks use Pi `1.10.0`. Pi supplies TypeBox to loaded extensions.
+The package declares it as a peer to avoid a separate runtime copy.
 Choose one installation source: a Git checkout or the published npm package.
 The npm release can lag this repository. Use the documentation bundled with your
 installed version when checking its available workflows and skills.
@@ -218,14 +218,30 @@ Do not run it. Project and user workflows are JavaScript with host access; path 
 
 ## Development dependency graph and release consumer verification
 
-Development checks pin all four Pi packages to `1.8.0` and Vitest to `4.1.12`.
-Pi `1.8.0` resolves its `undici` and `minimatch` dependencies without requiring
-root `overrides` in this repository or in a clean consumer project.
+Development checks pin all four Pi packages to `1.10.0` and Vitest to `4.1.12`.
+Pi 1.10.0 pins `minimatch` 11.0.9, which is affected by
+[GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w).
+This checkout uses 11.0.13 for that dependency. npm only applies overrides
+from the project root. To use the same fix in a project that installs the
+Pi SDK, merge this entry into its root `package.json` and run `npm install`.
 
-The release consumer gate installs the packed tarball with the pinned Pi `1.8.0`
-peer packages in an isolated external project, requires a clean `npm audit`
-(full and production), verifies Pi's package-filter and model-glob contracts,
-performs a real local HTTP request through both the manifest CLI and an
-unbundled diagnostic entry, and loads the full package, Workflows-only without
-skills, and Workflows-only with bundled skills through Pi's resource loader.
+```json
+{
+  "overrides": {
+    "@earendil-works/pi-coding-agent@1.10.0": {
+      "minimatch@11.0.9": "11.0.13"
+    }
+  }
+}
+```
+
+Installing locus-pi alone leaves Pi's dependency unchanged. The override
+covers the external SDK dependency. Pi controls the code bundled in its CLI.
+
+The release check installs the packed tarball with the four Pi peers in
+isolated projects, first with Pi's defaults and then with the root override.
+It requires clean full and production audits in both projects. It also checks
+package filters and model globs, sends a local HTTP request through the CLI
+and the unbundled diagnostic entry, and loads three profiles through Pi's
+resource loader (full package, Workflows alone, and Workflows with skills).
 These checks never call a paid model.
