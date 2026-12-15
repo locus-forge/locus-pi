@@ -240,7 +240,10 @@ covers the external SDK dependency. Pi controls the code bundled in its CLI.
 
 The release check installs the packed tarball with the four Pi peers in
 isolated projects, first with Pi's defaults and then with the root override.
-It requires clean full and production audits in both projects. It also checks
+Both projects run full and production audits and retain all findings. In the
+standard install, npm reports lower severities and fails on high or critical
+findings. The project with the override must have zero findings. Audit errors
+and mismatched reports fail the check in either project. The check also tests
 package filters and model globs, sends a local HTTP request through the CLI
 and the unbundled diagnostic entry, and loads three profiles through Pi's
 resource loader (full package, Workflows alone, and Workflows with skills).

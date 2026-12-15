@@ -128,3 +128,44 @@ describe("installed Pi glob consumers", () => {
     expect(result.modelCases).toEqual(["wildcard", "globstar", "nocase", "literal", "negative"]);
   });
 });
+
+describe("release consumer audit", () => {
+  const audit = async (graph: string, severity?: string, status: number | null = 0) => {
+    const { checkConsumerAudit } = await import("../../scripts/lib/release-consumer-audit.mjs");
+    const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: severity ? 1 : 0 };
+    const report = {
+      auditReportVersion: 2,
+      vulnerabilities: severity ? { dependency: { severity } } : {},
+      metadata: { vulnerabilities: severity ? { ...counts, [severity]: 1 } : counts },
+    };
+    return checkConsumerAudit(graph, JSON.stringify(report), status);
+  };
+
+  it("uses the npm threshold for each install and keeps both clean reports valid", async () => {
+    const { consumerAuditLevel } = await import("../../scripts/lib/release-consumer-audit.mjs");
+    expect(consumerAuditLevel("standard")).toBe("high");
+    expect(consumerAuditLevel("root-overrides")).toBe("info");
+    for (const graph of ["standard", "root-overrides"]) {
+      expect((await audit(graph)).metadata.vulnerabilities.total).toBe(0);
+    }
+  });
+
+  it.each(["info", "low", "moderate"])("retains %s reports and requires a clean override install", async (severity) => {
+    expect((await audit("standard", severity)).vulnerabilities.dependency.severity).toBe(severity);
+    await expect(audit("root-overrides", severity)).rejects.toThrow(/clean npm audit/);
+  });
+
+  it.each(["high", "critical", "unknown"])("rejects %s findings even with exit code zero", async (severity) => {
+    await expect(audit("standard", severity)).rejects.toThrow(/severity/i);
+  });
+
+  it("rejects failed commands, registry errors and incomplete results", async () => {
+    const { checkConsumerAudit } = await import("../../scripts/lib/release-consumer-audit.mjs");
+    await expect(audit("standard", undefined, 1)).rejects.toThrow(/npm audit failed/);
+    await expect(audit("standard", undefined, null)).rejects.toThrow(/npm audit failed/);
+    expect(() => checkConsumerAudit("standard", '{"error":"unavailable"}', 1)).toThrow(/unavailable/);
+    expect(() => checkConsumerAudit("standard", '{"auditReportVersion":2,"vulnerabilities":{}}', 0)).toThrow(
+      /Incomplete/,
+    );
+  });
+});

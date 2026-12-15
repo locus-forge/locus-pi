@@ -4,7 +4,7 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
-## [0.16.1] - 2026-12-14
+## [0.16.1] - 2026-12-15
 
 ### Changed
 

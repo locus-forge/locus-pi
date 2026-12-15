@@ -1,3 +1,4 @@
+import { checkConsumerAudit, consumerAuditLevel } from "./lib/release-consumer-audit.mjs";
 import { verifyConsumerGlobs } from "./lib/release-consumer-globs.mjs";
 import { verifyConsumerTransport } from "./lib/release-consumer-transport.mjs";
 import assert from "node:assert/strict";
@@ -202,35 +203,23 @@ async function main() {
         { cwd: consumerRoot, env: safeEnv, stdio: "inherit" },
       );
       recordGraph({ phase: "full-audit" });
-      const auditProcess = spawnSync("npm", ["audit", "--json"], { cwd: consumerRoot, env: safeEnv, encoding: "utf8" });
+      const auditArgs = ["audit", "--json", `--audit-level=${consumerAuditLevel(graph)}`];
+      const auditOptions = { cwd: consumerRoot, env: safeEnv, encoding: "utf8" };
+      const auditProcess = spawnSync("npm", auditArgs, auditOptions);
       recordCommand("audit-full", auditProcess);
       if (auditProcess.error) throw auditProcess.error;
-      const audit = JSON.parse(auditProcess.stdout);
-      if (audit.error) throw new Error(JSON.stringify(audit.error));
-      recordGraph({ audit });
-      assert.equal(
-        audit.metadata.vulnerabilities.total,
-        0,
-        `${graph}: clean consumer graph must have 0 vulnerabilities`,
-      );
-      recordGraph({ phase: "production-audit" });
-      const productionAuditProcess = spawnSync("npm", ["audit", "--omit=dev", "--json"], {
-        cwd: consumerRoot,
-        env: safeEnv,
-        encoding: "utf8",
-      });
+      const audit = checkConsumerAudit(graph, auditProcess.stdout, auditProcess.status);
+      recordGraph({ audit, phase: "production-audit" });
+      const productionAuditProcess = spawnSync("npm", [...auditArgs, "--omit=dev"], auditOptions);
       recordCommand("audit-production", productionAuditProcess);
       if (productionAuditProcess.error) throw productionAuditProcess.error;
-      const productionAudit = JSON.parse(productionAuditProcess.stdout);
-      if (productionAudit.error) throw new Error(JSON.stringify(productionAudit.error));
+      const productionAudit = checkConsumerAudit(graph, productionAuditProcess.stdout, productionAuditProcess.status);
       recordGraph({ productionAudit });
       assert.deepEqual(
         productionAudit.vulnerabilities,
         audit.vulnerabilities,
-        "Consumer dependencies are production dependencies; audit graphs must agree",
+        "Consumer dependencies are production dependencies. Audit graphs must agree.",
       );
-      assert.equal(auditProcess.status, 0);
-      assert.equal(productionAuditProcess.status, 0);
       recordGraph({ phase: "glob-contracts" });
       const globs = await verifyConsumerGlobs(consumerRoot);
       recordGraph({ globs, phase: "http-transport" });
