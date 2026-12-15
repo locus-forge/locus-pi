@@ -4,6 +4,20 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-15
+
+### Changed
+
+- Development and release checks now run against Pi 1.10.0. The minimum
+  supported Pi version remains 1.3.0.
+
+### Fixed
+
+- The `live-smoke` workflow asks each child to list files with an available
+  tool. Pi's default tools can complete the check without `find`.
+- The development checkout uses `minimatch` 11.0.13 for the Pi 1.10.0 SDK.
+  Other npm projects need their own [root override](docs/getting-started.md#development-dependency-graph-and-release-consumer-verification).
+
 ## [0.16.0] - 2026-12-05
 
 ### Added
