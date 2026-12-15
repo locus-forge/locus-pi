@@ -339,7 +339,7 @@ describe("npm public package boundary", () => {
       "schemas/extension-manifest.schema.json",
       "skills/",
     ]);
-    expect(dryRun.files).toHaveLength(312);
+    expect(dryRun.files).toHaveLength(315);
     for (const filename of [
       ...["center", "editor", "model"].map((name) => `extensions/agents/fleet/command-center/${name}.ts`),
       "extensions/_shared/agent-runtime/session/startup.ts",
@@ -377,10 +377,10 @@ describe("npm public package boundary", () => {
     }
   });
 
-  it("ships six active entrypoints, their manifests, and complete local imports", () => {
+  it("ships all six extensions, their manifests, the named review example and their local imports", () => {
+    const review = "extensions/workflows/references/examples/named-review/named-review.workflow.mjs";
     const packedPaths = new Set(dryRun.files.map((file) => file.path));
     expect(pkg.pi.extensions).toHaveLength(6);
-
     for (const entrypoint of pkg.pi.extensions) {
       const normalizedEntrypoint = entrypoint.replace(/^\.\//, "");
       const manifest = path.posix.join(path.posix.dirname(normalizedEntrypoint), "manifest.json");
@@ -388,7 +388,7 @@ describe("npm public package boundary", () => {
       expect(packedPaths.has(manifest), `missing active manifest: ${manifest}`).toBe(true);
     }
 
-    for (const localImport of localImportClosure(pkg.pi.extensions)) {
+    for (const localImport of localImportClosure([...pkg.pi.extensions, review])) {
       expect(packedPaths.has(localImport), `missing transitive local import: ${localImport}`).toBe(true);
     }
   });
