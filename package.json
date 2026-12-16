@@ -59,6 +59,7 @@
     "pack:json": "npm pack --dry-run --json --ignore-scripts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:live": "tsx tests/manual/choice-live/run.ts",
     "pack:dry": "npm pack --dry-run --ignore-scripts",
     "check:pi-host": "node scripts/check-pi-host-version.mjs",
     "test:host-loading": "vitest run tests/contracts/host/selective-package-loading.test.ts",
@@ -114,7 +115,8 @@
   },
   "overrides": {
     "@earendil-works/pi-coding-agent@1.10.0": {
-      "minimatch@11.0.9": "11.0.13"
+      "minimatch@11.0.9": "11.0.13",
+      "semver@7.8.5": "7.8.6"
     }
   }
 }

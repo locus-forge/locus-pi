@@ -1,3 +1,4 @@
+import { choiceHooks, submitChoices } from "../../../fixtures/workflow-return-acceptance.js";
 /** Requires installed Pi imports; fake session integration, not a live provider run. */
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -77,6 +78,7 @@ function bridgeHarness(
         ...(opts.onLiveExecution === undefined ? {} : { onLiveExecution: opts.onLiveExecution }),
         createSession: async (sessionOptions) => {
           counters.sessions += 1;
+          const agent = choiceHooks();
           const sessionId = counters.sessions === 1 ? "bridge-child" : `bridge-child-${counters.sessions}`;
           let active = ["read", "write", "workflow_return"];
           let emit: (event: SdkAgentSessionEventLike) => void = () => {};
@@ -86,6 +88,7 @@ function bridgeHarness(
           if (tool !== undefined) returnToolDescriptions.push(tool.description);
           return {
             session: {
+              agent,
               sessionId,
               subscribe(listener) {
                 emit = listener;
@@ -104,11 +107,9 @@ function bridgeHarness(
                   toolName: "workflow_return",
                   toolCallId: `t${counters.prompts}`,
                 });
-                const response = await tool.execute(
-                  `t${counters.prompts}`,
-                  { value: submit(counters.prompts) },
-                  new AbortController().signal,
-                );
+                const response = (
+                  await submitChoices(agent, tool, [submit(counters.prompts)], "p" + counters.prompts)
+                )[0]!;
                 feedback.push(
                   response.content
                     .filter((block) => block.type === "text")

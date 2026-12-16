@@ -13,6 +13,8 @@ export function supportsObservedOutputVersion(version: string | undefined): bool
 export interface AgentResponseAcceptance {
   /** Strict raw-protocol acceptance requires actual host hooks before any dispatch. */
   observedReturn?: AgentObservedReturn;
+  /** Provider-independent choice control. Only the SDK host can open a repair request. */
+  choiceTurn?: AgentTurnControl & { readonly repairing: boolean; denied(): void; openRepair(): void };
   executionLedger?: AgentExecutionLedger;
   toolNames: readonly string[];
   bindToolRestriction(restrict: () => void): void;
@@ -35,14 +37,22 @@ export interface AgentExecutionLedger {
   toolNames: Set<string>;
   deadline?: number;
 }
-/** The caller understands provider data; the shared host only chains lifecycle hooks. */
-export interface AgentObservedReturn {
+export interface AgentTurnBudget {
+  maxTurns: number | undefined;
+  maxToolCalls: number | undefined;
+  ledger: AgentExecutionLedger;
+}
+
+/** Hooks common to normalized Pi turns and structured raw output. */
+export interface AgentTurnControl {
   observationLost(): void;
-  initialize(): Promise<void>;
-  beforeRequest(context: unknown): void;
-  providerEvent(event: unknown, model: unknown): void;
+  beforeRequest(context: unknown, budget?: AgentTurnBudget): void;
   beforeTool(context: unknown): { block?: boolean; reason?: string; terminate?: boolean } | undefined;
   finishTurn(context: unknown): { action: "end" } | undefined;
+}
+export interface AgentObservedReturn extends AgentTurnControl {
+  initialize(): Promise<void>;
+  providerEvent(event: unknown, model: unknown): void;
 }
 interface AgentStructuredReceiptBase {
   contract: unknown;

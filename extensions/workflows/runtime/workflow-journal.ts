@@ -200,9 +200,7 @@ function isExistingFileError(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "EEXIST";
 }
 
-// ---------------------------------------------------------------------------
 // File-backed journal sink
-// ---------------------------------------------------------------------------
 
 export interface WorkflowJournalFileSink extends WorkflowJournalSink {
   /** Create the safe run root and write the first line. Throws on any failure. */
@@ -228,7 +226,7 @@ export function createWorkflowJournalSink(
 
   return {
     initialize,
-    write(line: WorkflowJournalLine): void {
+    write(line: WorkflowJournalLine, required = false): void {
       const failed =
         line.kind === "error" ||
         (line.kind === "agent_end" && ["failed", "blocked", "cancelled"].includes(line.status ?? ""));
@@ -237,8 +235,8 @@ export function createWorkflowJournalSink(
         if (!initialized) initialize(line);
         else appendWorkflowRunTextFile(runDir, journalPath, JSON.stringify(line) + "\n");
       } catch (error) {
-        // Keep the best-effort boundary, but do not claim a persisted source event.
-        if (failed) line.journalWarning = `Source journal write failed (${journalPath}): ${errorMessage(error)}`;
+        if (failed || required)
+          line.journalWarning = `Source journal write failed (${journalPath}): ${errorMessage(error)}`;
       }
       if (failed) {
         const receipt = appendProjectError(projectRoot, {
@@ -269,6 +267,7 @@ export function createWorkflowJournalSink(
         if (receipt.id !== undefined) line.errorId = receipt.id;
         if (receipt.warning !== undefined) line.errorLogWarning = receipt.warning;
       }
+      if (required && line.journalWarning) throw new Error(line.journalWarning);
     },
   };
 }
