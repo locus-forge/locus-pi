@@ -27,7 +27,7 @@ import {
   WORKFLOW_RETURN_CONTRACT,
   WORKFLOW_STRUCTURED_CALL,
   type AgentAttemptOutcome,
-  type AgentSchemaCheck,
+  type ChoiceSettlement,
   type PhysicalAgentAttempt,
   type PhysicalAgentAttemptInput,
   type WorkflowAgentRequest,
@@ -73,7 +73,7 @@ export interface WorkflowAgentCall {
   runAgentAttempt(
     prompt: string,
     opts: WorkflowInternalAgentOptions | undefined,
-    checkSchema?: (text: string) => AgentSchemaCheck,
+    choice?: ChoiceSettlement,
   ): Promise<AgentAttemptOutcome>;
 }
 
@@ -226,7 +226,7 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
   async function runAgentAttempt(
     prompt: string,
     opts: WorkflowInternalAgentOptions | undefined,
-    checkSchema?: (text: string) => AgentSchemaCheck,
+    choice?: ChoiceSettlement,
   ): Promise<AgentAttemptOutcome> {
     if (prompt.trim() === "") throw new Error("agent prompt must be non-empty");
     if (opts?.workspaceHandle !== undefined && !deps.workspaceManagerConfigured()) {
@@ -301,19 +301,7 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
       ...(opts?.label !== undefined ? { label: opts.label } : {}),
       ...(workflowSlot === undefined ? {} : { workflowSlot }),
     };
-    // T-192 W6 — one slot, one RUNNING call. A `(phase, label)` slot names one live row and
-    // one journal correlation key, so two calls occupying it at the same time would collapse
-    // two branches into a single row: the second branch's rounds would overwrite the first's
-    // and the operator would watch one line describe two agents. Sequential re-entry of the
-    // slot — the loop round that `r<N>` counts — is exactly what the slot is FOR and stays
-    // allowed, because the claim below lives only as long as the call.
-    //
-    // Claimed around the LOGICAL call and before anything is spent on it: before the replay
-    // ordinal, before the invocation charge, before `agent_start`. A refusal after the
-    // journal line would leave behind the colliding live row it exists to prevent, and a
-    // claim around each physical attempt instead would make a transport retry of one call
-    // look concurrent with itself. Only a labelled call anchors a slot, so an unlabelled one
-    // falls outside the guard rather than being exempted from it.
+    // Claim a live slot for the whole logical call, including transport retries.
     const activeSlot = workflowSlot === undefined ? undefined : { key: workflowSlot.key, label: req.label! };
     if (activeSlot !== undefined) {
       if (activeAgentSlots.has(activeSlot.key)) {
@@ -420,10 +408,13 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
             attempt,
             attempts,
             logicalCallId,
-            ...(checkSchema !== undefined ? { checkSchema } : {}),
+            ...(choice && { checkSchema: choice.check }),
             ...(replayedText !== undefined ? { replayedText } : {}),
             ...(replayedAcceptance === undefined ? {} : { replayedAcceptance }),
           });
+          // A choice is reusable only after the caller's validation and required writes.
+          // Keep physical.text canonical for replay and return the decoded member to the DSL.
+          if (physical.ok && choice) physical.outcome.text = choice.commit(physical.outcome);
         } catch (err) {
           // A THROWN failure carries no classified cause, so it is never retried. Record it so
           // the recorded sequence keeps the same ordinals as the live one: a later resume then
@@ -465,6 +456,17 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
       }
       replay?.recordAgentAttempt(lookup!, { ok: false });
       const failed = lastFailure!;
+      // Only this child's verified exhaustion may supply a fallback. A thrown error
+      // (even one from another choice) never reaches this path.
+      if (
+        choice &&
+        !failed.replayed &&
+        failed.result.status === "failed" &&
+        failed.result.failureCause === "output-contract-exhausted"
+      ) {
+        const text = choice.onExhausted(failed.callId);
+        if (text !== undefined) return { text, callId: failed.callId, replayed: false };
+      }
       if (opts?.result === "report" && !failed.replayed && isReportableAgentFailure(failed.result)) {
         emit({
           ts: nowFn(),
@@ -483,7 +485,7 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
               ? undefined
               : `Transport cannot carry structured v${req.structuredCall.contract.version}: ${failed.result.summary}`,
           )
-        : new WorkflowAgentExecutionError(failed.result);
+        : new WorkflowAgentExecutionError(failed.result, failed.callId);
     } finally {
       // Released on every exit — answer, transport exhaustion, thrown host failure, abort and
       // run deadline alike. A claim that outlived its call would refuse the next round of the

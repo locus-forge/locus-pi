@@ -338,14 +338,13 @@ class FileBackedWorkflowReplayController implements WorkflowReplayController {
       if (entry.node === undefined || call.node === undefined) return miss("unnamed-node");
       if (entry.node !== call.node) return miss("node-mismatch");
     }
-    if (structured && entry.rcv !== call.returnContractVersion) return miss("return-contract-changed");
+    if (
+      (call.returnContractVersion !== undefined && entry.rcv !== call.returnContractVersion) ||
+      (call.returnContractVersion === 3 && entry.ok && entry.structuredReceipt !== undefined)
+    )
+      return miss("return-contract-changed");
     if (entry.key !== hashCanonicalRequest(call.canonicalRequest)) {
-      // A choice whose record predates the current contract (no `rcv`, or an older one)
-      // cannot match by construction. Name that boundary rather than blaming the script.
-      const recorded = entry.rcv ?? WORKFLOW_RETURN_CONTRACT_V1;
-      return call.returnContractVersion !== undefined && recorded < call.returnContractVersion
-        ? miss("return-contract-changed")
-        : miss("key-mismatch");
+      return miss("key-mismatch");
     }
     if (!structured && !entry.ok && this.#typedRetryOrdinals?.has(ordinal)) return this.#fresh("recorded-failure");
     if (!entry.ok) return miss("recorded-failure");
