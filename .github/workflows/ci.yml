@@ -110,3 +110,36 @@ jobs:
           path: ${{ runner.temp }}/candidate/
           if-no-files-found: error
           retention-days: 7
+
+  # A completed manual run can disappear from the PR's check summary.
+  # Keep the result on the commit without giving validation a write token.
+  report-status:
+    name: Record CI result
+    needs: validate
+    if: >-
+      always() && inputs.upload-candidate != true &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login != 'dependabot[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Report locus-pi/ci on the tested commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RESULT: ${{ needs.validate.result }}
+        run: |
+          case "$RESULT" in
+            success|failure) state="$RESULT" ;;
+            *) state=error ;;
+          esac
+          gh api --silent --method POST "repos/$GITHUB_REPOSITORY/statuses/$TARGET_SHA" \
+            -f context=locus-pi/ci -f state="$state" \
+            -f description="Node 22 package contract ($RESULT)" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
