@@ -1,9 +1,12 @@
+import type { PrepareRequestContext } from "@earendil-works/pi-agent-core";
 import { isRecord } from "../agent-live-store.js";
-import type { AgentExecutionLedger } from "./agent-output-contract.js";
-import { supportsObservedOutputVersion } from "./agent-output-contract.js";
-/** Actual SDK lifecycle hooks for opt-in raw output. Legacy sessions never enter this owner. */
+import {
+  supportsObservedOutputVersion,
+  type AgentExecutionLedger,
+  type AgentTurnBudget,
+  type AgentResponseAcceptance,
+} from "./agent-output-contract.js";
 import type { SdkAgentSessionLike } from "../agent-sdk-host.js";
-import type { AgentResponseAcceptance } from "./agent-output-contract.js";
 
 const CHILD_BUDGET_PREVIOUS = Symbol("child-budget-previous-before-tool");
 
@@ -16,6 +19,7 @@ export async function installAgentOutputAdmission(
   session: SdkAgentSessionLike,
   acceptance: AgentResponseAcceptance,
   hostVersion: string | undefined,
+  budget: AgentTurnBudget,
 ): Promise<() => void> {
   const active = session.getActiveToolNames?.();
   if (
@@ -32,7 +36,7 @@ export async function installAgentOutputAdmission(
             "Use a plain text call on this transport, or run the choice call on a host that supports it.",
     );
   acceptance.bindToolRestriction(() => restrictAgentOutputTools(session, acceptance));
-  return installObservedOutputAdmission(session, acceptance, hostVersion);
+  return installTurnHooks(session, acceptance, hostVersion, budget);
 }
 
 export function restrictAgentOutputTools(session: SdkAgentSessionLike, acceptance: AgentResponseAcceptance): void {
@@ -42,31 +46,40 @@ export function restrictAgentOutputTools(session: SdkAgentSessionLike, acceptanc
     throw new Error("Child host did not enforce output-only tool restriction");
 }
 
-export async function installObservedOutputAdmission(
+async function installTurnHooks(
   session: SdkAgentSessionLike,
   acceptance: AgentResponseAcceptance,
   hostVersion: string | undefined,
+  budget: AgentTurnBudget,
 ): Promise<() => void> {
-  const port = acceptance.observedReturn;
+  const observer = acceptance.observedReturn;
+  const port = observer ?? acceptance.choiceTurn;
   if (port === undefined) return () => {};
   const agent = session.agent;
   const model = session.model as { provider?: unknown; api?: unknown } | undefined;
+  const hooks = ["finishTurn", "prepareRequest", "beforeToolCall"] as const;
   if (
-    !supportsObservedOutputVersion(hostVersion) ||
     agent === undefined ||
-    !["onProviderStreamEvent", "finishTurn", "prepareRequest", "beforeToolCall"].every((key) => key in agent) ||
-    ![agent.onProviderStreamEvent, agent.finishTurn, agent.prepareRequest, agent.beforeToolCall].every(
-      (hook) => hook === undefined || typeof hook === "function",
-    ) ||
+    !hooks.every((key) => key in agent && (agent[key] === undefined || typeof agent[key] === "function")) ||
     typeof session.abort !== "function" ||
     typeof session.getActiveToolNames !== "function" ||
-    typeof session.setActiveToolsByName !== "function" ||
-    model?.provider !== "openai-codex" ||
-    model.api !== "openai-codex-responses"
+    typeof session.setActiveToolsByName !== "function"
+  )
+    throw new Error("output-contract-unavailable: Pi turn admission, tool control and cancellation are required");
+  if (
+    observer &&
+    (!supportsObservedOutputVersion(hostVersion) ||
+      !("onProviderStreamEvent" in agent) ||
+      (agent.onProviderStreamEvent !== undefined && typeof agent.onProviderStreamEvent !== "function") ||
+      model?.provider !== "openai-codex" ||
+      model.api !== "openai-codex-responses")
   )
     throw new Error(
       "output-contract-unavailable: v4 requires Pi >=1.0.0, the openai-codex Responses route and actual raw/admission/cancellation capabilities",
     );
+  // Pi keeps the executable tool list and the model-facing system declarations separately.
+  // Request hooks can change either without changing the session's active-tool readback.
+  const currentTools = acceptance.choiceTurn ? (await import("@earendil-works/pi-ai")).getCurrentTools : undefined;
   const active = session.getActiveToolNames();
   if (!Array.isArray(active) || !active.every((name) => typeof name === "string"))
     throw new Error("Host active-tool readback unavailable");
@@ -90,36 +103,57 @@ export async function installObservedOutputAdmission(
     before: agent.beforeToolCall,
   };
   const restore = (): void => {
-    agent.onProviderStreamEvent = previous.raw;
+    if (observer) agent.onProviderStreamEvent = previous.raw;
     agent.prepareRequest = previous.prepare;
     agent.finishTurn = previous.finish;
     agent.beforeToolCall = previous.before;
   };
   const lost = (): never => {
     port.observationLost();
-    throw new AgentObservedOutputError("Raw observer replaced or lost after dispatch");
+    throw new AgentObservedOutputError("Output hooks replaced or lost after dispatch");
   };
   const raw: NonNullable<typeof agent.onProviderStreamEvent> = async (event, model) => {
     // Caller sees original protocol before a previous callback can mutate the event.
     assertHooks();
-    port.providerEvent(event, model);
+    observer?.providerEvent(event, model);
     await previous.raw?.call(agent, event, model);
     assertHooks();
   };
   const prepare: NonNullable<typeof agent.prepareRequest> = async (context, signal) => {
     assertHooks();
     const inherited = await previous.prepare?.call(agent, context, signal);
-    // A prior hook can change the effective model: inspect that actual upcoming request.
-    port.beforeRequest(inherited === undefined ? context : { ...(context as object), ...(inherited as object) });
+    const effective = inherited === undefined ? context : { ...(context as object), ...(inherited as object) };
+    if (acceptance.choiceTurn && currentTools) {
+      assertHooks();
+      const { context: request } = effective as PrepareRequestContext;
+      const available = (names: string[]) =>
+        acceptance.toolNames.every((name) => names.includes(name)) &&
+        (!acceptance.choiceTurn?.repairing || names.length === acceptance.toolNames.length);
+      if (
+        !available(session.getActiveToolNames!()) ||
+        !available(
+          (request.tools ?? []).filter((tool) => typeof tool.execute === "function").map((tool) => tool.name),
+        ) ||
+        !available(currentTools(request.messages).map((tool) => tool.name))
+      )
+        lost();
+    }
+    port.beforeRequest(effective, budget);
     return inherited;
   };
   const before: NonNullable<typeof agent.beforeToolCall> = async (context, signal) => {
     assertHooks();
     const decision = port.beforeTool(context);
     if (decision?.block === true) return decision;
-    const inherited = await previous.before?.call(agent, context, signal);
-    assertHooks();
-    return inherited;
+    try {
+      const inherited = await previous.before?.call(agent, context, signal);
+      assertHooks();
+      if (inherited?.block) acceptance.choiceTurn?.denied();
+      return inherited;
+    } catch (error) {
+      acceptance.choiceTurn?.denied();
+      throw error;
+    }
   };
   const finish: NonNullable<typeof agent.finishTurn> = async (context, signal) => {
     const inherited = await previous.finish?.call(agent, context, signal);
@@ -129,7 +163,7 @@ export async function installObservedOutputAdmission(
   const assertHooks = (): void => {
     const actualBefore = agent.beforeToolCall as typeof agent.beforeToolCall & { [CHILD_BUDGET_PREVIOUS]?: unknown };
     if (
-      agent.onProviderStreamEvent !== raw ||
+      (observer && agent.onProviderStreamEvent !== raw) ||
       agent.prepareRequest !== prepare ||
       agent.finishTurn !== finish ||
       (actualBefore !== before && actualBefore?.[CHILD_BUDGET_PREVIOUS] !== before)
@@ -137,18 +171,18 @@ export async function installObservedOutputAdmission(
       lost();
   };
   try {
-    agent.onProviderStreamEvent = raw;
+    if (observer) agent.onProviderStreamEvent = raw;
     agent.prepareRequest = prepare;
     agent.beforeToolCall = before;
     agent.finishTurn = finish;
     if (
-      agent.onProviderStreamEvent !== raw ||
+      (observer && agent.onProviderStreamEvent !== raw) ||
       agent.prepareRequest !== prepare ||
       agent.beforeToolCall !== before ||
       agent.finishTurn !== finish
     )
       throw new Error("Host lifecycle hooks cannot be installed");
-    await port.initialize();
+    await observer?.initialize();
   } catch (error) {
     restore();
     throw error;

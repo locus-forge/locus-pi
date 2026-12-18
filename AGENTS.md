@@ -100,5 +100,15 @@ allowlist.
 - Use `npm run sync:pi-host` when intentionally changing the exact Pi
   development baseline, then rerun `npm run check`.
 
+Run `npm run test:live` only when the user explicitly requests real model
+tests. It sends three synthetic reports through separate Choice workflows and
+uses paid API tokens. Keep this command outside the normal test and CI gates.
+The temporary `test` role defaults to `openai/gpt-6-luna` with
+`OPENAI_API_KEY` in the environment. To change it for one run, use
+`npm run test:live -- --model openai/gpt-6-sol`. The selector must be a
+built-in Pi `provider/id` with an environment API key. The command checks
+`accept`, `revise` and `blocked` against the run journals, then deletes its
+temporary project.
+
 File size is a growth ratchet, not a target. Do not raise an existing topology
 exception merely to fit new code.

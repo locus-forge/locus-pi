@@ -43,6 +43,7 @@ function exhaustedRuntime(runId: string) {
     runId,
     agentRunner: async (request): Promise<WorkflowAgentResult> => {
       requests.push(request);
+      for (const attempt of [1, 2]) request.onChoiceRejection?.({ attempt, reason: "missing-return" });
       return {
         ok: false,
         status: "failed",
@@ -149,7 +150,12 @@ describe("agent({ choice }) exact routing output", () => {
   it("states membership in the choice-only contract and refuses any other value", async () => {
     const choice = scriptedRuntime("agent-choice-contract", ['"accept"']);
     await expect(choice.dsl.agent("Route.", { choice: ["accept", "revise"], label: "route" })).resolves.toBe("accept");
-    expect(choice.requests[0]?.returnContract).toEqual({ version: 3, choices: ["accept", "revise"], maxAttempts: 2 });
+    expect(choice.requests[0]?.returnContract).toEqual({
+      version: 3,
+      policyRevision: 2,
+      choices: ["accept", "revise"],
+      maxAttempts: 2,
+    });
 
     for (const answer of ['"maybe"', '["accept"]', '{"value":"accept"}']) {
       const off = await scriptedRuntime("choice-off", [answer])
@@ -248,13 +254,12 @@ describe("the choice fallback as recorded provenance", () => {
     for (const failureCause of ["output-contract-exhausted", "provider-error", "output-contract-conflict"] as const) {
       const runtime = createWorkflowRuntime({
         runId: `fallback-${failureCause}`,
-        agentRunner: async () => ({
-          ok: false,
-          status: "failed",
-          summary: failureCause,
-          diagnostics: [],
-          failureCause,
-        }),
+        agentRunner: async (request) => {
+          if (failureCause === "output-contract-exhausted") {
+            for (const attempt of [1, 2]) request.onChoiceRejection?.({ attempt, reason: "nonmember" });
+          }
+          return { ok: false, status: "failed", summary: failureCause, diagnostics: [], failureCause };
+        },
       });
       const call = runtime.dsl.agent("Classify", {
         label: "route",

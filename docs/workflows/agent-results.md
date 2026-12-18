@@ -2,10 +2,10 @@
 title: Agent results and output acceptance
 type: guide
 status: active
-updated: "2026-10-06T12:27:00Z"
-source_commit: "fee5f591caaf"
+updated: "2026-12-15T23:47:09Z"
+source_commit: "7fe82e2cacc2"
 update_event: "user_request"
-context: "bounded schema authoring on the standard-tool contract"
+context: "changes=L files=22"
 description: "Exact text, exact choices, and immutable structured results with bounded checked-source consumption."
 ---
 
@@ -65,26 +65,20 @@ stored data is AVAILABLE. An invalid result is still stored and still readable.
 
 ```js
 // Plain text: the exact full answer, nothing parsed.
-const review = await agent(
-  "Review the change and write findings to the exact review.md destination assigned in the whole input.",
-  {
-    label: "review",
-  },
-);
-// One exact routing token, selected from the declared members.
-const route = await agent(`Choose the next step from this review:\n${review}`, {
-  label: "route",
-  choice: ["accept", "revise", "blocked"],
-  choiceFallback: "blocked",
+const review = await agent(`Review the work against this whole task. Report missing evidence.\n${input}`, {
+  label: "review",
 });
+// Only use a fallback if the workflow has a meaningful branch for uncertainty.
+const route = await agent(
+  `Choose accept if every check passed, revise for an actionable finding, or blocked for missing evidence.\nTask: ${input}\nReview: ${review}`,
+  { label: "route", choice: ["accept", "revise", "blocked"], choiceFallback: "blocked" },
+);
+if (route === "blocked") return { ok: false, status: "blocked", summary: "Review unresolved" };
 ```
 
-`choice` selects the v3 routing contract. Its child alone receives
-`workflow_return({ value })`; a plain child is never given that tool. The closure, not
-tool arguments, owns the call's contract and identity; the tool accepts no file path,
-call ID or routing target. The first valid proposal is fixed, identical duplicates are
-idempotent, and a contradictory second proposal fails the call with
-`output-contract-conflict`.
+A choice child receives `workflow_return({ value })`. A plain child receives no return tool.
+The caller declares the allowed members. Only the resolved value from `await agent(...)`
+can select a branch. A tool result alone is provisional.
 
 The choice v3 contract carries one package-owned same-session clarification: two submissions in
 total, the first proposal plus one correction turn. Every choice call journals
@@ -113,22 +107,20 @@ source and runtime; the package owns correction and the standard validated tool 
 
 ## Choice v3 same-session lifecycle
 
-The host creates one child session, performs the task and validates the tool proposal.
-An invalid proposal receives feedback in that session. If the turn ends without a usable
-proposal, the host sends one bounded clarification to the same session, reusing its
-history. No fresh worker or second logical workflow call is created for format repair.
-
-After submission, and before a clarification prompt, the host narrows active tools to the
-return tool and verifies readback. Changes apply to the next model turn: this is not a
-sandbox, does not roll back a dispatched tool batch, and does not provide exactly-once
-external effects. A host that cannot restrict and read back its tool set fails before
-the first prompt with `output-contract-unavailable`; there is no silent fresh-session
-fallback.
-
-Tools, assistant turns and the wall-clock deadline accumulate across clarification. The
-original outer workflow timeout remains armed. A candidate is committed only when the
-child finishes successfully; a provider error, cancellation, timeout or budget failure
-after a proposal still fails. The session is disposed once.
+1. Pi must expose the active return tool, tool restriction and readback, cancellation,
+   request preparation, pre-tool checks and turn completion. Missing capabilities fail
+   with `output-contract-unavailable` before the first prompt.
+2. The child can work before submitting. Submit the exact member alone. The runtime
+   blocks a mixed batch of work and return calls before either tool executes, in either
+   order. Earlier work is preserved. These checks cover calls in Pi's assistant message.
+3. One valid submission ends the turn without a closing model reply. Identical valid
+   duplicates with distinct call IDs count once. Conflicting returns, including a valid
+   member beside a malformed return, fail with `output-contract-conflict`.
+4. A missing return, malformed arguments, nonmember or mixed batch spends one attempt.
+   The host allows one correction in that session with only the return tool active.
+   Even a request for work consumes this last response. Queued input cannot extend it.
+5. Tool, turn and deadline limits remain cumulative. Cancellation, tool denial, a failed
+   final tool result, truncation or failed evidence storage precludes delivery.
 
 Assistant turns are SDK model cycles (`turn_start`), including normal tool use before the
 first proposal. The same cumulative `maxTurns` limit applies to plain and choice
@@ -161,11 +153,16 @@ Choice decisions emit a runtime journal log with `message: "[workflow:choice]"` 
 transport was deleted), optional attempts and fallback reason. Fallback is not ordinary
 model judgment.
 
-An explicitly declared `choiceFallback` applies only to `output-contract-exhausted`. It
-never turns provider, authorization, cancellation or infrastructure errors into a domain
-decision. With asymmetric false-negative costs, select an explicit uncertainty value or
-fail closed. `agent_end.schemaValidation` keeps its name for journal compatibility and
-reports the choice check.
+After two recoverable rejections the child fails with `output-contract-exhausted`.
+The caller gets a `WorkflowAgentExecutionError` unless an explicit `choiceFallback`
+selects a declared branch. In that case the child stays failed. The caller receives
+the fallback string. Neither case hides technical failures.
+
+In the run's `runtime/journal.ndjson`, match `runId` and `callId` across
+`[workflow:choice-rejected]` (attempt and reason in `choiceRejection`), the terminal
+event and `[workflow:choice]`. A repaired choice keeps the earlier rejection.
+The project error index at `.locus-pi/logs/errors.jsonl` is best effort.
+A failed required choice append prevents delivery and successful replay.
 
 Older journals stay readable: `schemaValidation.source: "script"` and the `script-rejected`
 cause may appear on records written while `validate` existed.
@@ -224,15 +221,14 @@ const record = await agent("Return one authoritative record id from the supplied
 
 `schema` selects v4. The removed `validate`, `repair` and `outputTransport` options fail by name before a child exists or replay begins.
 It cannot combine with choice, fallback or report mode. `output`, `returnVia` and
-`handoffs` remain removed aliases. Text, report and choice v3 defaults, return types
-and canonical replay keys remain unchanged.
+`handoffs` remain removed aliases. Choice v3 has its own replay policy revision.
 
 **Host boundary.** V4 uses the existing Pi coding-agent SDK `openai-codex` Responses
 route, with Pi **>=1.0.0 and actual raw/admission/tool/cancellation capabilities**.
 Other routes and older hosts fail `output-contract-unavailable` before prompt.
 Version alone is insufficient: callbacks must be installable and chainable, active-tool
 restriction must round-trip, and raw call identity/final arguments/terminal status must
-remain observable. Legacy text and choice continue to load on Pi 0.84.3. This route is
+remain observable. This route is
 one return tool carrying the caller's actual schema under `parameters.properties.value`.
 For the semantics-preserving subset, it requests Pi's standard
 `constrainedSampling: { type: "json_schema", strict: "prefer" }`. Pi owns model and
@@ -392,25 +388,23 @@ tools or extra verification agents to it.
 
 ## Standard exact choice — `agent({ choice })`
 
-Use `choice` when workflow JavaScript must select one small branch:
+Omit `choiceFallback` when proceeding without a valid judgment would be wrong.
+Even if `blocked` is a member, the following call throws on exhaustion.
 
 ```js
-const route = await agent("Choose the next step.", {
-  choice: ["accept", "revise", "blocked"],
-  choiceFallback: "blocked",
-});
+const route = await agent(
+  `Choose accept for a complete review, revise for findings or blocked for insufficient evidence.\n${review}`,
+  {
+    label: "route",
+    choice: ["accept", "revise", "blocked"],
+  },
+);
 ```
 
-The declaration contains at least 2 unique, non-empty strings. There is no ceiling
-on how many, and no length limit on one of them: a routing list is a statement
-about the branches the script actually has, and a runtime that refused the 33rd
-branch would be inventing a policy the consumer never asked for. The members travel in
-the return contract, and the child selects one through the acceptance tool. An
-optional `choiceFallback` must exactly equal one declared choice. The runtime
-returns it only after the in-session contract is exhausted, records a runtime-owned
-journal line with the validation errors, and never masks child execution or
-transport failures. Standard generated workflows use this form for machine routing
-and exact text for every narrative result.
+Declare at least two unique nonblank strings. The runtime imposes no member count or
+length ceiling. A fallback must exactly match a member. Use the [API example](#api)
+when a safe stop is preferable to an exception. Never use approval as the fallback
+for a gate that needs independent judgment.
 
 Name each member after the action its branch takes, and never use a word that
 also reads as a verdict for a different branch. Rework is `fix` or `revise`,
@@ -432,8 +426,8 @@ The child sees each valid `{ value: ... }` tool argument for its declared choice
 It submits one exact string without a `{ choice, reason }` object, explanation, or
 Markdown. The kickoff prompt for a choice call directs the child to the return
 tool; its final message is not the accepted result. Plain-text calls still use
-their final message. A choice recorded under an earlier return contract is a replay
-`return-contract-changed` boundary and runs fresh rather than being silently reused.
+their final message. An [older choice record](recovery-and-continuation.md#replay-across-this-release-boundary)
+can make an ordinary resume run the call again.
 
 ## Cheap one-shot decisions without a second primitive
 

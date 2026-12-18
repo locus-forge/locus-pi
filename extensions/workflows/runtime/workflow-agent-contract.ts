@@ -44,7 +44,7 @@ import type {
 export type { WorkflowUsage, WorkspaceMode } from "./workflow-journal-format.js";
 import type { WorkflowAgentRowOccurrence } from "./workflow-groups.js";
 import type { WorkflowInvocationReservation } from "./workflow-execution-state.js";
-import type { WorkflowReturnContract } from "./workflow-return.js";
+import type { ChoiceRejection, WorkflowReturnContract } from "./workflow-return.js";
 
 import type { AgentStartupEpoch, AgentStartupMark } from "../../_shared/agent-runtime/session/startup-format.js";
 
@@ -123,6 +123,8 @@ export function thrownAgentFailureCause(err: unknown): WorkflowAgentFailureCause
 export interface WorkflowAgentRequest {
   /** Host-owned immutable choice contract; only the bridge injects its return tool. */
   returnContract?: WorkflowReturnContract;
+  /** Physical call evidence only. Never included in the canonical request. */
+  onChoiceRejection?: (event: ChoiceRejection) => void;
   /** Logical v4 state; never serialized as a request field. */
   structuredCall?: WorkflowStructuredCall;
   prompt: string;
@@ -402,7 +404,10 @@ export function normalizeAgentAttempts(attempts: number | undefined): number {
 export class WorkflowAgentExecutionError extends Error {
   readonly result: WorkflowAgentResult;
 
-  constructor(result: WorkflowAgentResult) {
+  constructor(
+    result: WorkflowAgentResult,
+    readonly callId?: string,
+  ) {
     super(result.summary);
     this.name = "WorkflowAgentExecutionError";
     this.result = result;
@@ -470,6 +475,13 @@ export class SchemaValidationError extends Error {
     this.errors = errors;
     this.attempts = attempts;
   }
+}
+
+/** Validate before adopting evidence, then journal the decision before committing replay. */
+export interface ChoiceSettlement {
+  check(text: string): AgentSchemaCheck;
+  commit(outcome: AgentAttemptOutcome): string;
+  onExhausted(callId: string): string | undefined;
 }
 
 /** Choice-contract verdict for ONE child attempt of agent({ choice }). */

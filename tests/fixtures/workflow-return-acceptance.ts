@@ -1,3 +1,5 @@
+import type { SdkAgentAdmissionHooksLike } from "../../extensions/_shared/agent-runtime/agent-sdk-host.js";
+import type { ReadOnlyAgentCustomTool } from "../../extensions/_shared/agent-runtime/agent-read-only-policy.js";
 import type { AgentOutputAcceptance, AgentRunRequest } from "../../extensions/_shared/agent-runtime/agent-runner.js";
 
 /**
@@ -50,11 +52,58 @@ export function acceptWorkflowReturn(
     // acceptance loop report that rather than inventing one here.
     value = submission;
   }
-  tool.execute("tool-call-1", { value }, new AbortController().signal);
+  const id = "tool-call-1";
+  const message = { stopReason: "toolUse", content: [{ type: "toolCall", name: tool.name, id, arguments: { value } }] };
+  acceptance.choiceTurn?.beforeRequest({});
+  acceptance.choiceTurn?.beforeTool({ assistantMessage: message, toolCall: message.content[0] });
+  const result = tool.execute(id, { value }, new AbortController().signal);
+  if (result instanceof Promise) throw new Error("Scripted return must execute synchronously");
+  acceptance.choiceTurn?.finishTurn({
+    message,
+    toolResults: [{ toolCallId: id, toolName: tool.name, isError: result.isError === true, details: result.details }],
+  });
   const decision = acceptance.inspect();
   if (decision.status !== "accepted") return undefined;
   return {
     text: decision.text,
     outputAcceptance: { source: "tool", attempts: decision.attempts, toolName: "workflow_return" },
   };
+}
+
+/** Hook surface of a controlled Pi loop. Run the same order as a normalized assistant turn. */
+export function choiceHooks(): SdkAgentAdmissionHooksLike {
+  return { prepareRequest: undefined, finishTurn: undefined, beforeToolCall: undefined };
+}
+
+export async function submitChoices(
+  hooks: SdkAgentAdmissionHooksLike,
+  tool: ReadOnlyAgentCustomTool,
+  values: readonly unknown[],
+  prefix: string,
+  signal = new AbortController().signal,
+) {
+  await hooks.prepareRequest?.(
+    { context: { tools: [tool], messages: [{ role: "system", toolsAdded: [tool] }] } },
+    signal,
+  );
+  const content = values.map((value, i) => ({
+    type: "toolCall",
+    id: prefix + "-" + i,
+    name: tool.name,
+    arguments: { value },
+  }));
+  const message = { stopReason: content.length ? "toolUse" : "stop", content };
+  const toolResults = [];
+  for (const toolCall of content) {
+    const block = await hooks.beforeToolCall?.(
+      { assistantMessage: message, toolCall, args: toolCall.arguments },
+      signal,
+    );
+    const result = block?.block
+      ? { content: [{ type: "text" as const, text: block.reason ?? "refused" }], isError: true }
+      : await tool.execute(toolCall.id, toolCall.arguments, signal);
+    toolResults.push({ ...result, toolCallId: toolCall.id, toolName: tool.name, isError: result.isError === true });
+  }
+  await hooks.finishTurn?.({ message, toolResults }, signal);
+  return toolResults;
 }

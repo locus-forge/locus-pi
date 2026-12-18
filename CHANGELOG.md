@@ -4,6 +4,35 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-16
+
+### Fixed
+
+- A valid workflow choice ends the turn without a closing model reply.
+  The runtime blocks work submitted alongside `workflow_return` and allows
+  one correction in the same session.
+- After two rejected answers, a choice raises `WorkflowAgentExecutionError`
+  unless the caller set `choiceFallback` to a declared option. Listing
+  `blocked` alone sets no default. Tool failures, conflicting answers,
+  cancellation and exhausted budgets still stop the call.
+- The run journal ties rejections and the final decision to the same
+  `callId`. Check `choiceDecision.source` to distinguish a model choice
+  from a fallback.
+- The development checkout uses `semver` 7.8.6 for the Pi 1.10.0 SDK.
+  Other projects can apply the [root overrides](docs/getting-started.md#development-dependency-graph-and-release-consumer-verification).
+
+### Changed
+
+- Resuming an older run can repeat a choice and the steps that follow it.
+  Review earlier side effects before resuming.
+
+### Added
+
+- The [named-review example](docs/workflows/source-shape.md#keep-each-reviewer-in-a-separate-module)
+  shows how to run two reviewers in parallel, each in its own module.
+- Contributors can explicitly run `npm run test:live` with a replaceable
+  model to check three choice outcomes. Normal checks make no paid calls.
+
 ## [0.16.1] - 2026-12-15
 
 ### Changed

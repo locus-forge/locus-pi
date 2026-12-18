@@ -4,10 +4,10 @@ type: guide
 status: active
 owner: locus-pi maintainers
 tags: [installation, getting-started]
-updated: "2026-12-14T11:24:45Z"
-source_commit: "2469ab357683"
+updated: "2026-12-16T00:27:28Z"
+source_commit: "b6a5a670bdf9"
 update_event: "user_request"
-context: "changes=S files=2"
+context: "changes=S files=4"
 description: "Describe the sequential first workflow taught by the create lesson"
 ---
 
@@ -219,30 +219,32 @@ Do not run it. Project and user workflows are JavaScript with host access; path 
 ## Development dependency graph and release consumer verification
 
 Development checks pin all four Pi packages to `1.10.0` and Vitest to `4.1.12`.
-Pi 1.10.0 pins `minimatch` 11.0.9, which is affected by
-[GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w).
-This checkout uses 11.0.13 for that dependency. npm only applies overrides
-from the project root. To use the same fix in a project that installs the
-Pi SDK, merge this entry into its root `package.json` and run `npm install`.
+Pi 1.10.0 pins two dependencies that have newer security fixes. This checkout
+uses [minimatch 11.0.13](https://github.com/advisories/GHSA-3924-r96c-gp9w)
+and [semver 7.8.6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
+npm applies overrides only from the project root. To use the same fixes in a
+project that installs the Pi SDK, merge these entries into its root
+`package.json` and run `npm install`.
 
 ```json
 {
   "overrides": {
     "@earendil-works/pi-coding-agent@1.10.0": {
-      "minimatch@11.0.9": "11.0.13"
+      "minimatch@11.0.9": "11.0.13",
+      "semver@7.8.5": "7.8.6"
     }
   }
 }
 ```
 
-Installing locus-pi alone leaves Pi's dependency unchanged. The override
-covers the external SDK dependency. Pi controls the code bundled in its CLI.
+Installing locus-pi alone leaves Pi's dependencies unchanged. The overrides
+cover the external SDK dependencies. Pi controls the code bundled in its CLI.
 
 The release check installs the packed tarball with the four Pi peers in
-isolated projects, first with Pi's defaults and then with the root override.
+isolated projects, first with Pi's defaults and then with the root overrides.
 Both projects run full and production audits and retain all findings. In the
 standard install, npm reports lower severities and fails on high or critical
-findings. The project with the override must have zero findings. Audit errors
+findings. The project with the overrides must have zero findings. Audit errors
 and mismatched reports fail the check in either project. The check also tests
 package filters and model globs, sends a local HTTP request through the CLI
 and the unbundled diagnostic entry, and loads three profiles through Pi's
