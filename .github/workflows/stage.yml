@@ -55,7 +55,7 @@ jobs:
           path: ${{ runner.temp }}/candidate
 
       - name: Verify exact candidate bytes and package identity
-        run: node scripts/release-candidate.mjs verify "$RUNNER_TEMP/candidate"
+        run: node scripts/release-candidate.mjs verify "$RUNNER_TEMP/candidate" --stable-only
 
       - name: Require an existing public npm package
         env:

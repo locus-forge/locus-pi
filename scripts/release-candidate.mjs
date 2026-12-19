@@ -3,9 +3,14 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const [command, directory] = process.argv.slice(2);
-if (!directory || !["pack", "verify"].includes(command)) {
-  throw new Error("usage: node scripts/release-candidate.mjs <pack|verify> <candidate-directory>");
+const [command, directory, mode, ...extra] = process.argv.slice(2);
+if (
+  !directory ||
+  !["pack", "verify"].includes(command) ||
+  (mode !== undefined && mode !== "--stable-only") ||
+  extra.length
+) {
+  throw new Error("usage: node scripts/release-candidate.mjs <pack|verify> <candidate-directory> [--stable-only]");
 }
 
 const candidateDirectory = path.resolve(directory);
@@ -38,8 +43,16 @@ if (command === "pack") {
 }
 
 const evidence = JSON.parse(readFileSync(evidencePath, "utf8"));
-if (evidence.name !== "@locus-forge/locus-pi" || !/^\d+\.\d+\.\d+$/u.test(evidence.version)) {
+const releaseVersion = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-next\.(?:0|[1-9]\d*))?$/u;
+if (
+  evidence.name !== "@locus-forge/locus-pi" ||
+  typeof evidence.version !== "string" ||
+  !releaseVersion.test(evidence.version)
+) {
   throw new Error("candidate identity is invalid");
+}
+if (mode === "--stable-only" && evidence.version.includes("-")) {
+  throw new Error("expected a stable candidate");
 }
 if (!/^[\w.+-]+\.tgz$/u.test(evidence.filename) || path.basename(evidence.filename) !== evidence.filename) {
   throw new Error("candidate filename is invalid");
@@ -53,5 +66,8 @@ if (`sha512-${createHash("sha512").update(bytes).digest("base64")}` !== evidence
 const tarManifest = JSON.parse(execFileSync("tar", ["-xOzf", tarball, "package/package.json"], { encoding: "utf8" }));
 if (tarManifest.name !== evidence.name || tarManifest.version !== evidence.version) {
   throw new Error("candidate tarball package identity mismatch");
+}
+if (Object.hasOwn(tarManifest, "tag") || Object.hasOwn(tarManifest.publishConfig ?? {}, "tag")) {
+  throw new Error("Candidate must not override the npm dist-tag");
 }
 console.log(`Verified ${evidence.name}@${evidence.version}: ${tarball} (${evidence.sha256})`);

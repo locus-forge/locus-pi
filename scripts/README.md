@@ -36,15 +36,27 @@ The composite gates that bind them together:
   compatibility validation.
 - `npm run check` — `check:fast` plus formatting, published Markdown links,
   the generated public catalogs, repository hygiene, and release
-  metadata. The canonical gate:
-  deterministic, offline, and read-only, and exactly what CI runs. Everything
-  CI adds after it needs the network (`npm audit`, the clean external consumer
-  install) or the runner environment (`pi --version`, the real pack candidate).
+  metadata. This deterministic, offline check runs locally and in full CI.
 - `npm run check:push` — `check`, the topology size ratchet (`check:topology`),
   and a dry-run pack. The tracked `pre-push` hook runs this. The topology check
   reports a skip when the local Locus CLI is unavailable.
 
 ## CI gates
+
+Run `npm run hooks:install` after cloning. Check that
+`git config --get core.hooksPath` prints `.githooks` and both hooks are executable.
+Install Gitleaks and ripgrep on the development machine.
+
+| Trigger                                                     | Checks                                                                                                                                  |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Local commit                                                | Block direct commits to `dev` and `main`, format staged files, check whitespace and secrets, run TypeScript                             |
+| Local push                                                  | Block direct pushes to either base branch and run `npm run check:push`                                                                  |
+| PR to `dev` or push to `dev`                                | Install locked dependencies without scripts, check manifests and release metadata, enforce branch policy on PRs                         |
+| PR to `main`, push to `main`, manual CI or stable candidate | Run the complete checks, production audit, Pi host check, archive validation and clean consumer installs. Enforce release policy on PRs |
+
+Automatic dev checks do not attest that local hooks ran. For a change made
+without hooks, run the full local checks or dispatch the full CI workflow
+on the exact branch before merging.
 
 ### Release candidate and external consumer
 
@@ -61,38 +73,64 @@ Pi's real resource loader.
 The install receives an isolated home and npm config, with credential-like
 environment variables removed. No link to the source checkout is used.
 
-### Production npm release
+### Manual npm releases
 
-The manual `publish.yml` workflow uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
-with the `npm-production` environment restricted to `main`. The npm publisher
-must allow direct publication from this repository, workflow and environment.
+Only an explicit dispatch of `publish.yml` on `main` can publish directly.
+Configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+for this repository and workflow with the `npm-production` environment
+restricted to the `main` branch. Pushes, merges and tags run no publication.
+
+#### Preview from dev
+
+Prepare an unused `X.Y.Z-next.N` in `package.json` and the lockfile with a
+matching dated entry in `CHANGELOG.md`. Verify the commit, run the full local
+checks and test the packed candidate before dispatch. Record the current
+`latest` version. Keep both branches and npm tags fixed during publication.
 
 ```bash
-# Warning: this publicly publishes @locus-forge/locus-pi as latest. A version cannot be reused.
-# The stable X.Y.Z version, dated changelog and annotated vX.Y.Z tag must match the current main commit.
+# Run from the tested dev checkout. Publication is public and irreversible.
+dev_sha=$(git rev-parse HEAD)
+version=$(node -p 'require("./package.json").version')
+git fetch origin dev &&
+  test "$dev_sha" = "$(git rev-parse origin/dev)" &&
+  gh workflow run publish.yml --repo locus-forge/locus-pi --ref main \
+    -f channel=next -f version="$version" -f dev_sha="$dev_sha"
+```
+
+The preview uses a separate read-only build for the requested dev commit.
+The trusted workflow stays on `main`. Check the source commit in the run
+and compare the public archive with the locally tested dev package.
+Install with `npm install @locus-forge/locus-pi@next` in a clean project
+and confirm `latest` still points to the recorded stable version.
+
+#### Stable from main
+
+```bash
+# This publishes a public stable version as latest. A version cannot be reused.
+# Match X.Y.Z, the dated changelog and the annotated vX.Y.Z tag to current main.
 gh workflow run publish.yml --repo locus-forge/locus-pi --ref main -f version='<VERSION>'
 ```
 
-CI builds and tests one archive. A read-only job verifies its manifest and
-passes its integrity value to the publication job. Only that job can request
-an OIDC token. It uses no checkout or package hooks. It checks the branch,
-tag, registry and archive again before publishing with provenance.
+Full CI builds and tests the stable candidate. Keep the release tag and
+branch fixed during publication. The separate staging workflow accepts
+only stable candidates.
 
-Keep `main`, the release tag and `latest` unchanged until the run finishes.
-The concurrency group serializes this workflow only. Pause other promotions
-and approvals during that window.
+#### Verification and recovery
 
-A final job checks the public version, `latest`, `dist.integrity` and provenance
-metadata. To accept the release, install the exact registry version in a
-clean project and verify its signatures with `npm audit signatures`. Confirm
-that its attestation identifies this workflow, the release commit and the
-tested archive.
+Both channels verify the candidate in a read-only job. Only the isolated
+publication job can request an OIDC token. It uses no checkout or package
+hooks. It checks the target, registry and archive again before publishing
+with provenance. The concurrency group serializes this workflow only.
 
-After any failure or timeout, even if the final job was skipped, check the
-exact version and `dist.integrity` on npm first. If published, compare it with
-the tested archive and verify provenance without publishing again. If the
-version is absent, resolve the failure and start a new dispatch. A rerun can
-collide with the first upload or refer to an expired artifact.
+The final job checks the registry version, dist-tags, archive integrity
+and provenance metadata. Verify signatures with `npm audit signatures`
+in a clean install. Confirm that provenance identifies the trusted workflow
+run and its commit on `main`.
+
+If any job fails, check the exact version, dist-tags and archive on npm
+before retrying. npm can accept an upload several minutes before the file
+becomes available. After an accepted upload, retry only the read-only
+verification. Never send an accepted version again.
 
 ### Persistent commit status
 
