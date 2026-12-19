@@ -32,6 +32,14 @@ jobs:
     permissions:
       contents: read
 
+    # Only automatic dev checks are short. Dispatches and release candidates
+    # always run the complete package contract.
+    env:
+      QUICK_DEV: >-
+        ${{ inputs.upload-candidate != true &&
+            ((github.event_name == 'pull_request' && github.base_ref == 'dev') ||
+             (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+
     steps:
       - name: Check out source
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
@@ -51,6 +59,7 @@ jobs:
       # one retry for a transient failure, and a step timeout so a mirror that
       # hangs anyway cannot consume the whole job (it twice did, at 20 minutes).
       - name: Install workflow system dependency
+        if: &full-checks env.QUICK_DEV != 'true'
         timeout-minutes: 5
         run: |
           if command -v rg >/dev/null 2>&1; then
@@ -79,21 +88,29 @@ jobs:
           GITHUB_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: npm run check:pull-request
 
+      - name: Check dev manifests and release metadata
+        if: env.QUICK_DEV == 'true'
+        run: npm run check:manifests && npm run check:release
+
       # The one deterministic gate: formatting, manifests, layers, workflow
       # source shape, types, Pi host coherence, tests, published
       # links, repository inventory, and release metadata. Anything CI runs
       # beyond this step needs the network or the runner environment, which is
       # exactly why it is not inside `check`.
       - name: Run the canonical gate
+        if: *full-checks
         run: npm run check
 
       - name: Audit production dependencies
+        if: *full-checks
         run: npm audit --omit=dev
 
       - name: Confirm the installed Pi peer
+        if: *full-checks
         run: ./node_modules/.bin/pi --version
 
       - name: Pin npm CLI for candidate packing
+        if: *full-checks
         env:
           NPM_CONFIG_USERCONFIG: /dev/null
         run: |
@@ -101,9 +118,11 @@ jobs:
           test "$(npm --version)" = "11.19.1"
 
       - name: Build and verify the real npm candidate
+        if: *full-checks
         run: node scripts/release-candidate.mjs pack "$RUNNER_TEMP/candidate"
 
       - name: Test clean external Pi installs from the candidate
+        if: *full-checks
         run: node scripts/release-consumer-smoke.mjs "$RUNNER_TEMP/candidate"
 
       - name: Upload verified candidate for same-run staging or release

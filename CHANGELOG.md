@@ -4,6 +4,20 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+## [0.16.4-next.0] - 2026-12-19
+
+### Added
+
+- Install previews with `npm install @locus-forge/locus-pi@next`. A manual
+  GitHub Actions release packages a specific `dev` commit. The default
+  installation continues to follow the stable `latest` channel.
+
+### Changed
+
+- Automatic GitHub checks for `dev` now focus on branch policy, manifests
+  and release metadata. The local pre-push hook runs the full test suite.
+  The full GitHub checks still run for `main` and stable publication.
+
 ## [0.16.3] - 2026-12-19
 
 ### Changed
