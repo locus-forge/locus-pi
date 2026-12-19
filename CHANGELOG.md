@@ -4,6 +4,14 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-19
+
+### Changed
+
+- Stable releases can now publish the tested package directly from GitHub
+  Actions through npm trusted publishing. The release workflow checks the
+  version and annotated tag against `main` and publishes with provenance.
+
 ## [0.16.2] - 2026-12-16
 
 ### Fixed
