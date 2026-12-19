@@ -93,10 +93,13 @@ allowlist.
 
 - Run focused tests while editing.
 - Run `npm run check:fast` for the local inner loop.
-- Run `npm run check` for the canonical deterministic repository gate used by
-  CI.
+- Run `npm run check` for the full deterministic repository checks. Automatic
+  checks on `dev` cover branch policy, manifests and release metadata. GitHub
+  runs the full suite on `main` and during stable publication.
 - Run `npm run check:push` before opening or updating a pull request; it adds
-  the topology growth ratchet and a dry-run package check.
+  the topology growth ratchet and a dry-run package check. The installed
+  pre-push hook runs this command. See the [CI guide](scripts/README.md#ci-gates)
+  for hook setup and manual releases.
 - Use `npm run sync:pi-host` when intentionally changing the exact Pi
   development baseline, then rerun `npm run check`.
 

@@ -8,6 +8,60 @@ import { describe, expect, it } from "vitest";
 const script = path.resolve("scripts/release-candidate.mjs");
 
 describe("npm release candidate", () => {
+  it.each(["1.2.3", "1.2.4-next.0", "1.2.4-next.12"])("verifies %s and keeps staging stable-only", (version) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "locus-pi-version-"));
+    try {
+      const dest = path.join(directory, "candidate");
+      writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name: "@locus-forge/locus-pi", version }));
+      const invoke = (...args: string[]) =>
+        execFileSync(process.execPath, [script, ...args], { cwd: directory, stdio: "pipe" });
+      invoke("pack", dest);
+      invoke("verify", dest);
+      const stage = () => invoke("verify", dest, "--stable-only");
+      if (version.includes("-")) expect(stage).toThrow(/expected a stable candidate/);
+      else expect(stage).not.toThrow();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([{ tag: "next" }, { publishConfig: { tag: "next" } }])(
+    "refuses a stable archive that overrides the requested tag via %j",
+    (override) => {
+      const directory = mkdtempSync(path.join(tmpdir(), "locus-pi-dist-tag-"));
+      try {
+        const dest = path.join(directory, "candidate");
+        writeFileSync(
+          path.join(directory, "package.json"),
+          JSON.stringify({ name: "@locus-forge/locus-pi", version: "1.2.3", ...override }),
+        );
+        const run = (command: string) =>
+          execFileSync(process.execPath, [script, command, dest, "--stable-only"], { cwd: directory, stdio: "pipe" });
+        expect(() => run("pack")).toThrow(/override the npm dist-tag/);
+        expect(() => run("verify")).toThrow(/override the npm dist-tag/);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("rejects other channels and malformed preview versions before accepting an archive", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "locus-pi-bad-version-"));
+    try {
+      for (const version of ["1.2.3-rc.0", "1.2.3-next", "01.2.3-next.0", "1.2.3-next.00", "1.2.3-next.0+foo"]) {
+        writeFileSync(
+          path.join(directory, "candidate.json"),
+          JSON.stringify({ name: "@locus-forge/locus-pi", version }),
+        );
+        expect(() => execFileSync(process.execPath, [script, "verify", directory], { stdio: "pipe" })).toThrow(
+          /candidate identity is invalid/,
+        );
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("binds the staged filename, package identity, and bytes to pack evidence", () => {
     const directory = mkdtempSync(path.join(tmpdir(), "locus-pi-candidate-test-"));
     try {
