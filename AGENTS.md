@@ -42,7 +42,7 @@ output, credentials, or workstation-specific paths.
 | `AGENTS.md` | Public repository guidance and navigation for agents | tracked |
 | `CLAUDE.md` | Claude Code pointer to this file | tracked |
 | `package.json` | Package boundary, extension entrypoints, scripts, and dependency contracts | tracked |
-| `.github/` | CI policy, pull-request template, and staged-release automation | tracked |
+| `.github/` | CI policy, pull-request template, and npm release workflows | tracked |
 | `docs/` | Cross-cutting user guides and workflow references | tracked |
 | `extensions/` | Pi extensions, shared runtime layers, manifests, and co-located manuals | tracked |
 | `examples/workflows/` | Packaged workflow examples and task workflows | tracked |

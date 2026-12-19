@@ -61,6 +61,39 @@ Pi's real resource loader.
 The install receives an isolated home and npm config, with credential-like
 environment variables removed. No link to the source checkout is used.
 
+### Production npm release
+
+The manual `publish.yml` workflow uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+with the `npm-production` environment restricted to `main`. The npm publisher
+must allow direct publication from this repository, workflow and environment.
+
+```bash
+# Warning: this publicly publishes @locus-forge/locus-pi as latest. A version cannot be reused.
+# The stable X.Y.Z version, dated changelog and annotated vX.Y.Z tag must match the current main commit.
+gh workflow run publish.yml --repo locus-forge/locus-pi --ref main -f version='<VERSION>'
+```
+
+CI builds and tests one archive. A read-only job verifies its manifest and
+passes its integrity value to the publication job. Only that job can request
+an OIDC token. It uses no checkout or package hooks. It checks the branch,
+tag, registry and archive again before publishing with provenance.
+
+Keep `main`, the release tag and `latest` unchanged until the run finishes.
+The concurrency group serializes this workflow only. Pause other promotions
+and approvals during that window.
+
+A final job checks the public version, `latest`, `dist.integrity` and provenance
+metadata. To accept the release, install the exact registry version in a
+clean project and verify its signatures with `npm audit signatures`. Confirm
+that its attestation identifies this workflow, the release commit and the
+tested archive.
+
+After any failure or timeout, even if the final job was skipped, check the
+exact version and `dist.integrity` on npm first. If published, compare it with
+the tested archive and verify provenance without publishing again. If the
+version is absent, resolve the failure and start a new dispatch. A rerun can
+collide with the first upload or refer to an expired artifact.
+
 ### Persistent commit status
 
 Look for `locus-pi/ci` on the PR head commit. It links to the Actions run
@@ -69,7 +102,8 @@ reports the result of `validate`. Only a successful validation reports success.
 
 Pushes, manual runs and same-repository PRs use an isolated job with
 `statuses: write` and no checkout. Fork PRs, Dependabot runs and npm staging
-skip that job. If the status is missing, check Actions for the exact commit.
+or release candidate runs skip that job. If the status is missing, check Actions
+for the exact commit.
 
 ### check-extension-layers.ts
 

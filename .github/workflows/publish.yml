@@ -1,0 +1,324 @@
+name: Publish npm release
+run-name: Publish @locus-forge/locus-pi ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact stable X.Y.Z release version of @locus-forge/locus-pi to publish.
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: npm-production-publish
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Validate release target and registry state
+    if: github.repository == 'locus-forge/locus-pi' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out release metadata
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Use Node 22.19.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.19.0
+
+      - name: Check release metadata
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          node --input-type=module <<'EOF'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+
+          const version = process.env.RELEASE_VERSION;
+          const name = "@locus-forge/locus-pi";
+          const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+          const lock = JSON.parse(readFileSync("package-lock.json", "utf8"));
+          assert(manifest.name === name && manifest.version === version, "Unexpected package.json identity");
+          assert.equal(manifest.repository?.url, "git+https://github.com/locus-forge/locus-pi.git", "Unexpected repository.url");
+          assert.deepEqual(manifest.publishConfig, { access: "public", registry: "https://registry.npmjs.org/" });
+          for (const pkg of [lock, lock.packages?.[""]]) {
+            assert(pkg?.name === name && pkg.version === version, "Unexpected package-lock.json identity");
+          }
+          const prefix = "## [" + version + "] - ";
+          const heading = readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/).find(line => line.startsWith(prefix));
+          const date = heading?.slice(prefix.length);
+          assert(/^\d{4}-\d{2}-\d{2}$/.test(date) && !isNaN(Date.parse(date)) &&
+            new Date(date).toISOString().startsWith(date), "Missing dated heading in CHANGELOG.md");
+          EOF
+
+      # Repeat the identical remote checks immediately before publishing.
+      # This step runs without repository code, including in the OIDC job.
+      - &check-target
+        name: Check main, annotated tag and registry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import assert from "node:assert/strict";
+
+          const { GITHUB_EVENT_NAME, GITHUB_REPOSITORY, GITHUB_REF, GITHUB_SHA: sha, RELEASE_VERSION: version } = process.env;
+          const name = "@locus-forge/locus-pi";
+          const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+          assert.equal(GITHUB_EVENT_NAME, "workflow_dispatch");
+          assert.equal(GITHUB_REPOSITORY, "locus-forge/locus-pi");
+          assert.equal(GITHUB_REF, "refs/heads/main");
+          assert.match(sha, /^[0-9a-f]{40}$/);
+          assert.match(version, stable, "Expected stable X.Y.Z");
+          const github = endpoint => {
+            try {
+              return JSON.parse(execFileSync("gh", ["api", "repos/" + GITHUB_REPOSITORY + "/git/" + endpoint]));
+            } catch {
+              throw new Error("GitHub API lookup failed for " + endpoint);
+            }
+          };
+          const response = await fetch("https://registry.npmjs.org/@locus-forge%2Flocus-pi", {
+            headers: { "cache-control": "no-cache" }, signal: AbortSignal.timeout(15000), redirect: "error"
+          });
+          assert.equal(response.status, 200, "Registry HTTP " + response.status);
+          const pkg = await response.json();
+          assert.equal(pkg.name, name);
+          assert(pkg.versions && typeof pkg.versions === "object" && !Array.isArray(pkg.versions));
+          const prior = Object.keys(pkg.versions);
+          const latest = pkg["dist-tags"]?.latest;
+          assert(prior.length && typeof latest === "string" && stable.test(latest), "Invalid registry state");
+          assert(!Object.hasOwn(pkg.versions, version), "duplicate release refused");
+          assert(pkg.time && typeof pkg.time === "object" && !Array.isArray(pkg.time), "Invalid registry time");
+          assert(!Object.hasOwn(pkg.time, version), "duplicate release refused");
+          const current = pkg.versions[latest];
+          assert(Object.hasOwn(pkg.versions, latest) && current?.name === name && current.version === latest &&
+            Object.hasOwn(pkg.time, latest) && Number.isFinite(Date.parse(pkg.time[latest])), "Inconsistent registry latest");
+          const compare = (a, b) => {
+            const left = a.split("."), right = b.split(".");
+            for (const i of [0, 1, 2]) {
+              if (left[i] !== right[i]) return BigInt(left[i]) > BigInt(right[i]) ? 1 : -1;
+            }
+            return 0;
+          };
+          assert(compare(version, latest) > 0, "downgrade/stale release refused");
+          const highest = prior.filter(v => stable.test(v)).sort(compare).at(-1);
+          assert(highest && compare(version, highest) > 0, "highest published stable version " + highest);
+          // Read the moving branch last, after the registry and annotated tag.
+          const tagName = "v" + version;
+          const ref = github("ref/tags/" + tagName);
+          assert.equal(ref.ref, "refs/tags/" + tagName, "missing exact remote tag");
+          assert(ref.object?.type === "tag" && /^[0-9a-f]{40}$/.test(ref.object.sha), "expected annotated tag");
+          const tag = github("tags/" + ref.object.sha);
+          assert(tag.tag === tagName && tag.sha === ref.object.sha &&
+            tag.object?.type === "commit" && tag.object.sha === sha, "tag drift");
+          const main = github("ref/heads/main");
+          assert(main.ref === "refs/heads/main" && main.object?.type === "commit" && main.object.sha === sha, "ref drift");
+          console.log("Preflight verified " + name + "@" + version + " on " + sha);
+          EOF
+
+  candidate:
+    name: Build and smoke-test release candidate
+    needs: preflight
+    if: github.repository == 'locus-forge/locus-pi' && github.ref == 'refs/heads/main'
+    # The reusable CI workflow declares a status job (skipped when upload-candidate is true)
+    # while keeping validation read-only.
+    permissions:
+      contents: read
+      statuses: write
+    uses: ./.github/workflows/ci.yml
+    with:
+      upload-candidate: true
+
+  verify:
+    name: Verify same-run candidate and bind outputs
+    needs:
+      - preflight
+      - candidate
+    if: github.repository == 'locus-forge/locus-pi' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      integrity: ${{ steps.bind.outputs.integrity }}
+    steps:
+      - name: Check out release verification tooling
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Use Node 22.19.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.19.0
+
+      - name: Download candidate from this workflow run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Verify candidate bytes with repository verifier
+        shell: bash
+        run: node scripts/release-candidate.mjs verify "$RUNNER_TEMP/candidate"
+
+      - name: Bind verified candidate metadata to job outputs
+        id: bind
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          CANDIDATE_DIR: ${{ runner.temp }}/candidate
+        run: |
+          node --input-type=module <<'EOF'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import { createHash } from "node:crypto";
+          import { appendFileSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+          import { join } from "node:path";
+
+          const { RELEASE_VERSION: version, CANDIDATE_DIR: dir } = process.env;
+          const name = "@locus-forge/locus-pi";
+          const filename = "locus-forge-locus-pi-" + version + ".tgz";
+          assert.deepEqual(readdirSync(dir).filter(f => f.endsWith(".tgz")), [filename], "expected exactly one tarball");
+          const file = join(dir, filename);
+          const metadata = join(dir, "candidate.json");
+          for (const path of [file, metadata]) assert(lstatSync(path).isFile(), "expected regular non-symlink file");
+          const evidence = JSON.parse(readFileSync(metadata));
+          assert(evidence.name === name && evidence.version === version && evidence.filename === filename);
+          const bytes = readFileSync(file);
+          const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");
+          assert.equal(integrity, evidence.integrity, "tarball integrity mismatch");
+          const manifest = JSON.parse(execFileSync("tar", ["-xOzf", file, "package/package.json"]));
+          assert.equal(manifest.name, name);
+          assert.equal(manifest.version, version);
+          assert.deepEqual(manifest, JSON.parse(readFileSync("package.json")), "Archive manifest differs from checkout");
+          appendFileSync(process.env.GITHUB_OUTPUT, "integrity=" + integrity + "\n");
+          EOF
+
+  publish:
+    name: Publish verified tarball via OIDC
+    needs: verify
+    if: github.repository == 'locus-forge/locus-pi' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Use Node 22.19.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.19.0
+
+      - name: Download verified candidate from this workflow run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Install pinned npm 11.19.1 without scripts
+        shell: bash
+        env:
+          NPM_CONFIG_USERCONFIG: /dev/null
+        run: |
+          npm install --global --ignore-scripts --registry=https://registry.npmjs.org/ npm@11.19.1
+          test "$(npm --version)" = "11.19.1"
+
+      - *check-target
+
+      - name: Publish verified tarball to npm via OIDC
+        shell: bash
+        env:
+          NPM_CONFIG_USERCONFIG: /dev/null
+          RELEASE_VERSION: ${{ inputs.version }}
+          EXPECTED_TARBALL_INTEGRITY: ${{ needs.verify.outputs.integrity }}
+          CANDIDATE_DIR: ${{ runner.temp }}/candidate
+        run: |
+          node --input-type=module <<'EOF'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import { createHash } from "node:crypto";
+          import { appendFileSync, lstatSync, readFileSync } from "node:fs";
+          import { join } from "node:path";
+
+          const env = process.env;
+          assert(!env.NODE_AUTH_TOKEN && !env.NPM_TOKEN &&
+            !Object.entries(env).some(([key, value]) => /^npm_config_.*auth/i.test(key) && value),
+            "Unexpected static npm credentials");
+          assert.equal(execFileSync("npm", ["--version"], { encoding: "utf8" }).trim(), "11.19.1", "expected npm CLI 11.19.1");
+          // Preserve npm's own downgrade protection by leaving its default tag implicit.
+          assert.equal(execFileSync("npm", ["config", "get", "tag"], {encoding: "utf8"}).trim(), "latest");
+          const file = join(env.CANDIDATE_DIR, "locus-forge-locus-pi-" + env.RELEASE_VERSION + ".tgz");
+          assert(lstatSync(file).isFile(), "Expected a regular tarball");
+          const integrity = "sha512-" + createHash("sha512").update(readFileSync(file)).digest("base64");
+          assert.equal(integrity, env.EXPECTED_TARBALL_INTEGRITY, "tarball integrity mismatch");
+          execFileSync("npm", ["publish", file, "--ignore-scripts", "--access", "public",
+            "--provenance", "--registry=https://registry.npmjs.org/"], { stdio: "inherit" });
+          try {
+            appendFileSync(env.GITHUB_STEP_SUMMARY, "Published @locus-forge/locus-pi@" + env.RELEASE_VERSION + "\n");
+          } catch {
+            console.warn("npm succeeded but the run summary was unavailable. Check the registry result.");
+          }
+          EOF
+
+  verify-registry:
+    name: Verify published npm version and provenance metadata
+    needs:
+      - verify
+      - publish
+    if: github.repository == 'locus-forge/locus-pi' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Use Node 22.19.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.19.0
+
+      - name: Verify published latest version, integrity, and provenance metadata
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          EXPECTED_TARBALL_INTEGRITY: ${{ needs.verify.outputs.integrity }}
+        run: |
+          node --input-type=module <<'EOF'
+          import assert from "node:assert/strict";
+          const { RELEASE_VERSION: version, EXPECTED_TARBALL_INTEGRITY: expected } = process.env;
+          const name = "@locus-forge/locus-pi";
+          for (const delay of [0, 5, 10, 15, 20, 25]) {
+            await new Promise(resolve => setTimeout(resolve, delay * 1000));
+            let pkg;
+            try {
+              const response = await fetch("https://registry.npmjs.org/@locus-forge%2Flocus-pi", {
+                headers: { "cache-control": "no-cache" }, signal: AbortSignal.timeout(15000), redirect: "error"
+              });
+              if (response.status !== 200) continue;
+              pkg = await response.json();
+            } catch { continue; }
+            const published = pkg?.versions?.[version];
+            if (!published?.dist?.integrity) continue;
+            assert.equal(published.dist.integrity, expected, "published integrity mismatch");
+            if (pkg.name !== name || published.name !== name || published.version !== version ||
+                pkg["dist-tags"]?.latest !== version) continue;
+            const info = published.dist.attestations;
+            if (info?.provenance?.predicateType === "https://slsa.dev/provenance/v1" &&
+                info.url?.startsWith("https://registry.npmjs.org/-/npm/v1/attestations/")) {
+              console.log("Verified registry metadata", name, version, info.provenance.predicateType);
+              process.exit(0);
+            }
+          }
+          throw new Error("Registry did not confirm latest, integrity and provenance attestation");
+          EOF
