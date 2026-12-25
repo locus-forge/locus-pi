@@ -114,7 +114,18 @@ export interface FeatureInternalEntry {
 }
 
 export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
-  ...["graph", "layout", "document", "browser/client", "sessions", "projection", "run/evidence"].map((module) => ({
+  ...[
+    "graph",
+    "layout",
+    "document",
+    "browser/client",
+    "sessions",
+    "projection",
+    "run/evidence",
+    "server",
+    "run/lifecycle",
+    "pi/surface",
+  ].map((module) => ({
     module: `extensions/workflows/visualizer/${module}.ts`,
     owner: "extensions/workflows",
     facade: "extensions/workflows/visualizer/index.ts",

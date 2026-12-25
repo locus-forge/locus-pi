@@ -56,6 +56,7 @@ import {
   persistCommandWorkflowTranscript,
 } from "./command/receipts.js";
 import { createWorkflowTranscript, registerWorkflowTranscriptRenderers } from "./transcript/workflow-transcript.js";
+import { createWorkflowViewerController, registerWorkflowViewTool } from "./visualizer/index.js";
 
 interface WorkflowCommandSurface {
   widget?: CommandWidgetPresentation;
@@ -64,6 +65,7 @@ interface WorkflowCommandSurface {
 
 export default function workflows(pi: ExtensionAPI): void {
   registerWorkflowTranscriptRenderers(pi);
+  const viewer = createWorkflowViewerController();
   const completedRunIds = new Set<string>();
   let pendingWidget: CommandWidgetPresentation | undefined;
   let pendingStatusClear: (() => void) | undefined;
@@ -126,6 +128,7 @@ export default function workflows(pi: ExtensionAPI): void {
   };
   const commandLauncher = createWorkflowCommandLauncher({
     pi,
+    runScript: (options) => viewer.runScript(options),
     createObserver(request, preparation) {
       const surface: WorkflowCommandSurface = {
         clearStatus: setWorkflowLaunchStatus(
@@ -148,7 +151,8 @@ export default function workflows(pi: ExtensionAPI): void {
         onRunStart({ runId, runDir }) {
           startedRun = { runId, runDir };
           sessionRunIds.add(runId);
-          const announcement = transcript.start(runId, runDir);
+          const viewerUrl = viewer.liveUrl(runId);
+          const announcement = transcript.start(runId, runDir, viewerUrl);
           // The run boundary is published while the session is still idle from
           // the launch check; a busy session gets no banner rather than a
           // steered parent agent.
@@ -160,6 +164,7 @@ export default function workflows(pi: ExtensionAPI): void {
               },
               scope: "workflow",
               declaredStages: preparation.declaredStages,
+              ...(viewerUrl === undefined ? {} : { viewerUrl }),
               ...(request.continuation === undefined
                 ? {}
                 : { continuationSourceRunId: request.continuation.originRunId }),
@@ -176,7 +181,8 @@ export default function workflows(pi: ExtensionAPI): void {
         },
         async onResult(result, isCurrent) {
           completedRunIds.add(result.runId);
-          const transcriptCompletion = transcript.finish(result);
+          const viewerHtmlPath = viewer.consumeSettledHtmlPath(result.runId);
+          const transcriptCompletion = transcript.finish(result, viewerHtmlPath);
           if (preparation.hasUI && panel) {
             panel.finish(result);
             cleanupPanel();
@@ -206,10 +212,11 @@ export default function workflows(pi: ExtensionAPI): void {
             return;
           }
           completedRunIds.add(startedRun.runId);
+          const viewerHtmlPath = viewer.consumeSettledHtmlPath(startedRun.runId);
           const published = await persistCommandWorkflowTranscript(
             pi,
             request.ctx,
-            transcript.fail(error, startedRun.runId, startedRun.runDir),
+            transcript.fail(error, startedRun.runId, startedRun.runDir, viewerHtmlPath),
             isCurrent,
           );
           if (!published && isCurrent()) throw new Error("Workflow terminal receipt was not published.");
@@ -317,6 +324,7 @@ export default function workflows(pi: ExtensionAPI): void {
     installWarningEscapeDismissal(ctx, "workflows");
     resetWorkflowLiveExecutions();
     disposeSessionPanels();
+    void viewer.disposeAll();
     sessionRunIds.clear();
     completedRunIds.clear();
     pendingWidget = undefined;
@@ -332,11 +340,13 @@ export default function workflows(pi: ExtensionAPI): void {
     catalogLaunches.clear();
     submittedCatalogLaunches.clear();
     await commandLauncher.shutdown();
+    await viewer.disposeAll();
     unpinTransientUiKey(pi, WORKFLOW_LIVE_WIDGET_KEY);
   });
 
   registerWorkflowTool(pi, {
     commandLauncher,
+    viewer,
     resolveCatalogLaunchSelection: ({ catalogSelectionId, name }) => {
       if (catalogSelectionId !== undefined) {
         const selected = catalogLaunches.get(catalogSelectionId);
@@ -357,10 +367,12 @@ export default function workflows(pi: ExtensionAPI): void {
     onRunCompleted: (runId) => completedRunIds.add(runId),
   });
   registerWorkflowSourceCheckTool(pi);
+  registerWorkflowViewTool(pi, viewer);
   registerFusionSurface(pi);
 
   registerWorkflowCommands(pi, {
     commandLauncher,
+    viewer,
     pumpCurrentHandoffs,
     rememberCompletionContext,
     completionContext: () => ({

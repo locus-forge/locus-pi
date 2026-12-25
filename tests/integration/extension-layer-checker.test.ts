@@ -73,6 +73,9 @@ describe("extension layer checker negative rules", () => {
   it.each([
     "visualizer/sessions",
     "visualizer/graph",
+    "visualizer/server",
+    "visualizer/run/lifecycle",
+    "visualizer/pi/surface",
     "source/profiles/workflow-source-dataflow",
     "source/profiles/workflow-source-profile",
   ])("rejects cross-feature imports of %s", async (owner) => {

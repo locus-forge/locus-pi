@@ -80,7 +80,8 @@ function presentAttempt(input: ViewerOptions, attempt: AttemptEvidence, dialogue
 }
 
 function project(input: ViewerOptions, dialogues?: Excerpt[]) {
-  const { graph, attempts, status, runDir } = readViewerEvidence(input);
+  const evidence = readViewerEvidence(input);
+  const { graph, attempts, status, runDir } = evidence;
   const agents = flattenGraph(graph.nodes).filter((node) => node.kind === "agent");
   const logical = new Map<string, LogicalCall>();
   const iterations = new Map<string, number>();
@@ -134,30 +135,53 @@ function project(input: ViewerOptions, dialogues?: Excerpt[]) {
     }
   }
   const state: ViewerState = { graph, scene: layoutWorkflowGraph(graph.nodes), status, runId: input.runId, calls };
-  return { runDir, state };
+  return { runDir, state, watchDirs: evidence.watchDirs, authorizedRunIds: evidence.authorizedRunIds };
 }
 
 export function projectWorkflowRun(input: ViewerOptions): ViewerState {
   return project(input).state;
 }
 
-export function readWorkflowTranscript(
+export function projectWorkflowRunForServer(input: ViewerOptions): {
+  state: ViewerState;
+  watchDirs: readonly string[];
+  authorizedRunIds: ReadonlySet<string>;
+} {
+  const { state, watchDirs, authorizedRunIds } = project(input);
+  return { state, watchDirs, authorizedRunIds };
+}
+
+export function readAuthorizedWorkflowTranscript(
   input: ViewerOptions & { evidenceRunId: string; callId: string; cursor?: number; limit?: number },
 ) {
   const { cursor = 0, limit = 40 } = input;
   if (!Number.isSafeInteger(cursor) || cursor < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
     throw new RangeError("Invalid transcript page");
-  const attempt = readViewerEvidence(input).attempts.find(
-    (a) => a.evidenceRunId === input.evidenceRunId && a.callId === input.callId,
-  );
-  if (!attempt) return { status: "unavailable" as const, items: [], nextCursor: null };
+  const evidence = readViewerEvidence(input);
+  if (!evidence.authorizedRunIds.has(input.evidenceRunId)) return { authorized: false as const };
+  const attempt = evidence.attempts.find((a) => a.evidenceRunId === input.evidenceRunId && a.callId === input.callId);
+  if (!attempt)
+    return {
+      authorized: true as const,
+      page: { status: "unavailable" as const, items: [] as DialogueItem[], nextCursor: null as number | null },
+    };
   const { items, telemetry } = readConversation(input.projectRoot, attempt, input.lookup);
   return {
-    status: telemetry.status,
-    telemetry,
-    items: items.slice(cursor, cursor + limit),
-    nextCursor: cursor + limit < items.length ? cursor + limit : null,
+    authorized: true as const,
+    page: {
+      status: telemetry.status,
+      telemetry,
+      items: items.slice(cursor, cursor + limit),
+      nextCursor: cursor + limit < items.length ? cursor + limit : null,
+    },
   };
+}
+
+export function readWorkflowTranscript(
+  input: ViewerOptions & { evidenceRunId: string; callId: string; cursor?: number; limit?: number },
+) {
+  const read = readAuthorizedWorkflowTranscript(input);
+  return read.authorized ? read.page : { status: "unavailable" as const, items: [], nextCursor: null };
 }
 
 const excerptLimit = 256 * 1024;

@@ -400,6 +400,12 @@ Missing or invalid source, failed review and exhaustion forbid execution. Native
 prose does not attest file delivery. This handoff requires no stored source digest; runtime-owned
 snapshot integrity and launch-confirmation identity remain separate contracts.
 
+In interactive Build, once `node --check` and `workflow_check_source` pass, build the
+offline HTML preview with `workflow_view` (`mode: "source"`) or `/workflows view source <target>`
+and include its clickable preview link alongside the checked files, check results, and launch
+command before execution. Skip preview generation for design-only pauses or headless CI checks;
+hand-authored `<name>-pipeline.svg` diagrams remain strictly opt-in on explicit SVG requests.
+
 A successful Build returns `/workflows run <name> -- <execution input>` (use the qualified child ref when needed).
 For a different declared input form, return its corresponding invocation.
 Create-only stops there. Create-and-run continues through

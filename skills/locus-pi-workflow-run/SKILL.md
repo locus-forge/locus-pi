@@ -65,6 +65,8 @@ A rejected pre-start value has no admitted launch binding to recover from later.
 ## Native Pi path
 
 Read the [workflow tool contract](../../docs/workflows/running.md#workflow-tool-programmatic).
+When a pre-run graph preview is requested before launch, reuse an existing checked preview or build one
+with `workflow_view` (`mode: "source"`) or `/workflows view source <target>`.
 Supply exactly one of `name` or `scriptPath`, plus the explicit `input` or `inputValue`
 selected from the target's contract and any required options.
 Do not spawn Pi or translate the request into a slash command when the structured tool exists.
@@ -108,7 +110,10 @@ whose first character is `-`; quoting cannot make it a valid option value. Prese
 
 Interpret only `message_end` records with `message.role == "custom"` and
 `message.customType == "locus-workflow-run"`. Require `workflow_start` or `workflow_rejected` within
-30 seconds. Capture the real run id and `journalPath`; keep Pi alive until `workflow_end`.
+30 seconds. Capture the real run id and `journalPath`; under non-blocking JSON supervision, relay
+`details.viewerUrl` from `workflow_start` immediately while the workflow is running instead of waiting
+for completion, and keep Pi alive until `workflow_end`. Return finalized `details.viewerHtmlPath` on
+`workflow_end` when present. Viewer bind, write, or shutdown errors have zero bearing on workflow truth.
 A parent assistant turn, missing fields or missing receipts is a protocol failure, not model-prose fallback.
 Require `resultPersisted` and reconcile the receipt with the actual persisted result before claiming success.
 A zero process exit, partial artifact or old result is insufficient. An `awaiting_operator` result reports

@@ -16,6 +16,26 @@ export {
   type ViewerOptions,
 } from "./projection.js";
 export type { ViewerDisplayLookup, ViewerDisplay, DialogueItem } from "./sessions.js";
+export {
+  startWorkflowViewerServer,
+  type LiveViewerRunBinding,
+  type LiveViewerServer,
+  type LiveViewerServerOptions,
+} from "./server.js";
+export {
+  createWorkflowViewerController,
+  liveWorkflowDisplayLookup,
+  type ActiveWorkflowViewerEntry,
+  type WorkflowViewerController,
+  type WorkflowViewerControllerOptions,
+  type WorkflowViewerMetadata,
+} from "./run/lifecycle.js";
+export {
+  formatTerminalViewerLine,
+  handleWorkflowViewCommand,
+  registerWorkflowViewTool,
+  workflowViewCompletions,
+} from "./pi/surface.js";
 
 export function renderWorkflowSourcePreview(input: { projectRoot: string; target: string; workingDirectory?: string }) {
   const { projectRoot, target, workingDirectory } = input;

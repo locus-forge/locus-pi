@@ -66,6 +66,7 @@ import {
   workflowConfirmationDetails,
   workflowInputJSON,
 } from "./workflow-launch-confirmation.js";
+import type { WorkflowViewerController } from "../visualizer/index.js";
 export { workflowConfirmationDetails, WORKFLOW_LAUNCH_CONFIRM_TIMEOUT_MS } from "./workflow-launch-confirmation.js";
 
 /** First removed budget option named by a raw tool argument object, if any. */
@@ -92,6 +93,8 @@ export interface WorkflowToolDependencies {
   onRunStarted: (runId: string) => void;
   /** Records a settled run id so the session can prune its live rows later. */
   onRunCompleted: (runId: string) => void;
+  /** Optional launch-scoped live HTML viewer controller. */
+  viewer?: WorkflowViewerController;
 }
 
 export function registerWorkflowTool(pi: ExtensionAPI, deps: WorkflowToolDependencies): void {
@@ -297,8 +300,9 @@ export function registerWorkflowTool(pi: ExtensionAPI, deps: WorkflowToolDepende
           // Preserve the runner's durable failed-run evidence for resolution errors.
         }
       }
-      const launched = commandLauncher.attach<RunWorkflowScriptResult>(ctx, signal, async (background) =>
-        runWorkflowScript({
+      let activeViewerUrl: string | undefined;
+      const launched = commandLauncher.attach<RunWorkflowScriptResult>(ctx, signal, async (background) => {
+        const runOptions = {
           pi,
           ctx,
           signal: background.signal,
@@ -320,22 +324,25 @@ export function registerWorkflowTool(pi: ExtensionAPI, deps: WorkflowToolDepende
           ...(launch.resumeFromRunId !== undefined ? { resumeFromRunId: launch.resumeFromRunId } : {}),
           ...(launch.recoverInterrupted === undefined ? {} : { recoverInterrupted: launch.recoverInterrupted }),
           ...(launch.force === true ? { force: true as const } : {}),
-          // Same default as the command surface: in a headless (`print`/`json`)
-          // host there is no operator to reach, so the mode is on unless the
-          // caller explicitly passes `noOperator: false`.
           ...((launch.noOperator ?? isOneShotHostMode(ctx)) ? { noOperator: true as const } : {}),
-          onRunStart: ({ runId, runDir }) => {
+          onRunStart: ({ runId, runDir }: { runId: string; runDir: string }) => {
             background.setRunId(runId);
             deps.onRunStarted(runId);
-            transcript.start(runId, runDir);
+            activeViewerUrl = deps.viewer?.liveUrl(runId);
+            transcript.start(runId, runDir, activeViewerUrl);
+            const startText =
+              activeViewerUrl === undefined
+                ? `workflow started\nrunDir: ${runDir}`
+                : `workflow started\nLive view: ${activeViewerUrl}\nrunDir: ${runDir}`;
             update({
-              content: [{ type: "text", text: `workflow started\nrunDir: ${runDir}` }],
+              content: [{ type: "text", text: startText }],
               details: {
                 workflowName,
                 status: "running",
                 runId,
                 runDir,
                 agentRows: [],
+                ...(activeViewerUrl === undefined ? {} : { viewerUrl: activeViewerUrl }),
                 ...(taskTitle === undefined ? {} : { taskTitle }),
               },
             });
@@ -343,14 +350,11 @@ export function registerWorkflowTool(pi: ExtensionAPI, deps: WorkflowToolDepende
           onEvent: (line: WorkflowJournalLine) => {
             applyWorkflowJournalLineToAgentLiveStore(line, getProjectRoot(ctx));
             transcript.event(line);
-            // Stream renderable `content`, not just `details`: in the interactive TUI the pi SDK's
-            // ToolExecutionComponent renders streamed updates via getTextOutput(result.content) — a
-            // content-less partial makes it throw `reading 'filter'` on a detached emit tick, which the
-            // workflow host-net then mis-attributes as ok:false on an otherwise-successful run. The live
-            // agent rows double as the progress text the model/user see for this tool call.
             const liveAgents = renderAgentLiveRowsText();
+            const progressText =
+              activeViewerUrl === undefined ? liveAgents : `Live view: ${activeViewerUrl}\n${liveAgents}`;
             update({
-              content: [{ type: "text", text: liveAgents }],
+              content: [{ type: "text", text: progressText }],
               details: {
                 workflowName,
                 status: "running",
@@ -358,12 +362,14 @@ export function registerWorkflowTool(pi: ExtensionAPI, deps: WorkflowToolDepende
                 lastEvent: line,
                 liveAgents,
                 agentRows: snapshotWorkflowToolCardAgents(line.runId),
+                ...(activeViewerUrl === undefined ? {} : { viewerUrl: activeViewerUrl }),
                 ...(taskTitle === undefined ? {} : { taskTitle }),
               },
             });
           },
-        }),
-      );
+        };
+        return deps.viewer === undefined ? runWorkflowScript(runOptions) : deps.viewer.runScript(runOptions);
+      });
       if (!launched.ok) {
         return errorResult("workflow: this extension session is stale; retry after Pi finishes reloading", {
           owner: "workflows",
@@ -372,14 +378,15 @@ export function registerWorkflowTool(pi: ExtensionAPI, deps: WorkflowToolDepende
       const settlement = await launched.run.terminal;
       if (settlement.status === "rejected") throw settlement.error;
       const res = settlement.value;
-      const transcriptCompletion = transcript.finish(res);
+      const viewerHtmlPath = deps.viewer?.consumeSettledHtmlPath(res.runId);
+      const transcriptCompletion = transcript.finish(res, viewerHtmlPath);
       const cardAgents = snapshotWorkflowToolCardAgents(res.runId);
       deps.onRunCompleted(res.runId);
 
       // Tool execution may still be inside Pi's streaming turn. Persist the
       // bounded lifecycle through this one native toolResult instead of an
       // out-of-band sendMessage that could schedule or corrupt a model turn.
-      const summary = renderWorkflowToolResult(res, transcriptCompletion.digest);
+      const summary = renderWorkflowToolResult(res, transcriptCompletion.digest, viewerHtmlPath);
       const transcriptDetails = {
         surface: "tool",
         eventKind: transcriptCompletion.eventKind,
@@ -399,6 +406,7 @@ export function registerWorkflowTool(pi: ExtensionAPI, deps: WorkflowToolDepende
         transcript: transcriptDetails,
         runId: res.runId,
         runDir: res.runDir,
+        ...(viewerHtmlPath === undefined ? {} : { viewerHtmlPath }),
         ...(res.workspaceDir !== undefined ? { workspaceDir: res.workspaceDir } : {}),
         ...(res.workspacePhysicalIdentity !== undefined
           ? { workspacePhysicalIdentity: res.workspacePhysicalIdentity }
@@ -449,13 +457,14 @@ export function registerWorkflowTool(pi: ExtensionAPI, deps: WorkflowToolDepende
  * artifact/persistence metadata around it, but do not repeat success/failure or
  * error text before the final workflow_end line.
  */
-function renderWorkflowToolResult(res: RunWorkflowScriptResult, digest: string): string {
+function renderWorkflowToolResult(res: RunWorkflowScriptResult, digest: string, viewerHtmlPath?: string): string {
   const disposition = workflowResultDisposition(res);
   const firstLine =
     disposition.status === "awaiting_operator"
       ? `workflow ${res.runId} · ${disposition.status} · ${disposition.summary}`
       : `workflow ${res.runId} · ${disposition.status}`;
   const lines = [firstLine, `runDir: ${res.runDir}`];
+  if (viewerHtmlPath !== undefined) lines.push(`viewer: ${viewerHtmlPath}`);
   if (res.workspaceDir !== undefined) lines.push(`workspaceDir: ${res.workspaceDir}`);
   lines.push(`outputsDir: ${workflowRunOutputsDir(res.runDir)}`);
 
@@ -497,7 +506,10 @@ function renderWorkflowToolResultCard(
     if (typeof details.primaryOutputPath === "string")
       technicalLines.push(`primary output: ${details.primaryOutputPath}`);
     if (typeof details.resultTextPath === "string") technicalLines.push(`workflow result: ${details.resultTextPath}`);
+    if (typeof details.viewerHtmlPath === "string") technicalLines.push(`viewer: ${details.viewerHtmlPath}`);
   }
+  const viewerUrl =
+    typeof details.viewerUrl === "string" && details.viewerUrl.trim() !== "" ? details.viewerUrl : undefined;
   if (
     typeof details.summary === "string" &&
     status !== "running" &&
@@ -517,6 +529,7 @@ function renderWorkflowToolResultCard(
     {
       workflowName,
       status,
+      ...(viewerUrl === undefined ? {} : { viewerUrl }),
       ...(taskTitle === undefined ? {} : { taskTitle }),
       ...(inputJSON === undefined ? {} : { inputJSON }),
       agents: readWorkflowToolCardAgents(details.agentRows),

@@ -20,6 +20,7 @@ import {
 import { WORKFLOW_WORKSPACES_STORAGE_PREFIX } from "../runtime/workflow-run-layout.js";
 import { listExampleNames } from "../operator/operator-ui.js";
 import { listWorkflowCatalogTargets } from "../runtime/workflow-discovery.js";
+import { workflowViewCompletions } from "../visualizer/index.js";
 
 export function workflowArgumentCompletions(
   rawPrefix: string,
@@ -42,6 +43,7 @@ export function workflowArgumentCompletions(
   if (!prefix.includes(" ")) return matchingCompletions(rootCommands, prefix);
   if (prefix.startsWith("list ")) return null;
   if (prefix.startsWith("doctor ")) return workflowDoctorCompletions(prefix);
+  if (prefix.startsWith("view ")) return workflowViewCompletions(prefix, projectRoot, workingDirectory);
 
   const runIds = (): string[] => listWorkflowRunIds(projectRoot).slice(0, 20);
   const rootRunIds = (): string[] => listWorkflowRootRunIds(projectRoot).slice(0, 20);

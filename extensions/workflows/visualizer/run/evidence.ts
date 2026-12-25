@@ -12,8 +12,10 @@ import {
   assertWorkflowRunId,
   readWorkflowRunFile,
   resolveWorkflowRunDir,
+  workflowRunArtifactsDir,
   workflowRunDir,
   workflowRunFileExists,
+  workflowRunRuntimeDir,
   workflowRunRuntimeFile,
   workflowStorageRootRunId,
 } from "../../runtime/workflow-run-layout.js";
@@ -41,11 +43,13 @@ interface ChildLink {
   sha: string;
   skipped: boolean;
 }
-interface RunEvidence {
+export interface RunEvidence {
   graph: WorkflowGraph;
   runDir: string;
   status: string;
   attempts: AttemptEvidence[];
+  authorizedRunIds: ReadonlySet<string>;
+  watchDirs: readonly string[];
 }
 
 function childLink(line: WorkflowJournalLine): ChildLink | undefined {
@@ -142,6 +146,8 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
         ? "unavailable"
         : "running");
   const { lines, diagnostics } = readWorkflowRunJournalState(projectRoot, runId, runDir);
+  const authorizedRunIds = new Set<string>([runId]);
+  const watchDirs = new Set<string>([workflowRunRuntimeDir(runDir)]);
   let graph: WorkflowGraph;
   try {
     const frozen = snapshot(projectRoot, runId, runDir, settled);
@@ -149,10 +155,14 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
   } catch {
     graph = extractWorkflowGraph("", runId);
     graph.warnings = ["Workflow snapshot unavailable"];
-    return { graph, status, runDir, attempts: [] };
+    return { graph, status, runDir, attempts: [], authorizedRunIds, watchDirs: [...watchDirs] };
   }
   if (diagnostics.length) graph.warnings.push("Some journal records are unavailable");
   const attempts = physicalAttempts(runDir, lines, settled);
+  for (const attempt of attempts) {
+    if (!attempt.terminal)
+      watchDirs.add(path.join(workflowRunArtifactsDir(runDir), "transcripts", attempt.callId, ".sessions"));
+  }
   const nodes = flattenGraph(graph.nodes);
   for (const node of nodes) node.evidenceRunId = runId;
   markProgress(nodes, lines, settled);
@@ -190,11 +200,20 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
       invocation.status = childStatus;
       invocation.badge = [link.key, childStatus, ...child.warnings].join(" · ");
       invocation.lanes.push(child.nodes);
-      attempts.push(...physicalAttempts(childDir, journal.lines, done));
+      authorizedRunIds.add(childId);
+      const childAttempts = physicalAttempts(childDir, journal.lines, done);
+      attempts.push(...childAttempts);
+      if (!done) {
+        watchDirs.add(workflowRunRuntimeDir(childDir));
+        for (const attempt of childAttempts) {
+          if (!attempt.terminal)
+            watchDirs.add(path.join(workflowRunArtifactsDir(childDir), "transcripts", attempt.callId, ".sessions"));
+        }
+      }
     } catch {
       invocation.status = "unavailable";
       invocation.badge = "unavailable";
     }
   }
-  return { graph, runDir, status, attempts };
+  return { graph, runDir, status, attempts, authorizedRunIds, watchDirs: [...watchDirs] };
 }

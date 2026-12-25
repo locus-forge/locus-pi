@@ -16,6 +16,7 @@ import {
   type AgentLiveRow,
   type AgentLiveStatus,
 } from "../../_shared/agent-runtime/agent-live-store.js";
+import type { AgentSessionDisplay } from "../../_shared/agent-runtime/session/state.js";
 import { readWorkflowArtifactRecord } from "./workflow-artifacts.js";
 import type { WorkflowJournalLine } from "./workflow-runtime.js";
 
@@ -41,9 +42,33 @@ export function workflowLiveExecutionCount(): number {
   return workflowLiveExecutions().size;
 }
 
+const workflowSdkExecutions = new Map<string, AgentLiveExecutionHandle>();
+
+/** Bind one active SDK child execution handle strictly to its `(runId, callId)` pair. */
+export function trackWorkflowCallExecution(
+  runId: string,
+  callId: string,
+  execution: AgentLiveExecutionHandle,
+): () => void {
+  const key = `${runId}\u0000${callId}`;
+  workflowSdkExecutions.set(key, execution);
+  return () => {
+    if (workflowSdkExecutions.get(key) === execution) workflowSdkExecutions.delete(key);
+  };
+}
+
+/** Read live SDK session display metrics by `(runId, callId)` without label collisions. */
+export function workflowCallSessionDisplay(runId: string, callId: string): AgentSessionDisplay | undefined {
+  const execution = workflowSdkExecutions.get(`${runId}\u0000${callId}`);
+  if (execution === undefined || !agentLiveStore.isExecutionAuthorityCurrent(execution)) return undefined;
+  const display = agentLiveStore.sessionDisplay(execution);
+  return Object.keys(display).length === 0 ? undefined : display;
+}
+
 /** Drop process-shared writer authority at a workflow session boundary. */
 export function resetWorkflowLiveExecutions(): void {
   workflowLiveExecutions().clear();
+  workflowSdkExecutions.clear();
 }
 
 /**
@@ -332,6 +357,9 @@ export function clearWorkflowRunLiveRows(runId: string): number {
   const prefix = `${runId}\u0000`;
   for (const key of workflowLiveExecutions().keys()) {
     if (key.startsWith(prefix)) workflowLiveExecutions().delete(key);
+  }
+  for (const key of workflowSdkExecutions.keys()) {
+    if (key.startsWith(prefix)) workflowSdkExecutions.delete(key);
   }
   return agentLiveStore.removeRows(workflowRunLiveRowIds(runId));
 }

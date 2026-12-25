@@ -19,6 +19,7 @@ import {
   type AgentLiveRow,
   type AgentLiveStatus,
 } from "../../_shared/agent-runtime/agent-live-store.js";
+import { formatTerminalViewerLine } from "../visualizer/index.js";
 
 const SPINNER_FRAMES = ["⠿", "⠻", "⠽", "⠾"] as const;
 /**
@@ -60,6 +61,8 @@ export interface WorkflowToolCardAgent {
 export interface WorkflowToolCardModel {
   workflowName: string;
   status: WorkflowToolCardStatus;
+  /** Complete loopback viewer URL shown untruncated while running (collapsed and expanded). */
+  viewerUrl?: string;
   /** The operator-facing task the workflow is working on (its semantic input). */
   taskTitle?: string;
   /** Bounded canonical typed input from this call; never copied into persisted result details. */
@@ -152,6 +155,9 @@ export class WorkflowToolCardComponent implements CustomUiComponent {
     const technicalWidth = Math.max(1, safeWidth - 2);
     const lines = [
       this.#rail(this.#renderHeader(technicalWidth), safeWidth),
+      ...(this.#model.status === "running" && this.#model.viewerUrl !== undefined
+        ? [`${this.#fg(TECHNICAL_TONE, "│")} ${formatTerminalViewerLine(this.#model.viewerUrl)}`]
+        : []),
       ...this.#renderInputJSON(technicalWidth, safeWidth),
       ...this.#renderTaskTitle(technicalWidth, safeWidth),
       ...this.#renderAgentRows(technicalWidth, safeWidth),

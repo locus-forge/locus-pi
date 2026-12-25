@@ -35,7 +35,7 @@ import { discoverAgentDefinitions } from "../../_shared/agent-runtime/agents.js"
 import { loadModelRolesState } from "../../_shared/model/model-settings.js";
 import { resolveLiveModelDisplay } from "../../_shared/model/live-model-display.js";
 import { workflowSlotKey, WORKFLOW_SHAPED_TRANSPORT_REFUSAL } from "./workflow-agent-contract.js";
-import { workflowAgentLiveRowId, workflowAgentLiveChildRowId } from "./workflow-live.js";
+import { trackWorkflowCallExecution, workflowAgentLiveRowId, workflowAgentLiveChildRowId } from "./workflow-live.js";
 import type {
   WorkflowAgentPreflight,
   WorkflowAgentRunner,
@@ -601,6 +601,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
       noMcp: permissionMode === "restricted",
     };
     let liveExecution: AgentLiveExecutionHandle | undefined;
+    let releaseLiveExecution: (() => void) | undefined;
     // ONE wall clock per child, and the host receives THE SAME NUMBER the author wrote.
     //
     // What used to happen here: the declared fuse was divided by the turn count, a
@@ -629,6 +630,10 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
       live,
       onLiveExecution: (execution) => {
         liveExecution = execution;
+        if (options.workflowRunId !== undefined && req.callId !== undefined) {
+          releaseLiveExecution?.();
+          releaseLiveExecution = trackWorkflowCallExecution(options.workflowRunId, req.callId, execution);
+        }
       },
       ...(req.maxToolCalls !== undefined ? { maxToolCalls: req.maxToolCalls } : {}),
       ...(childTimeoutMs !== undefined ? { childTimeoutMs } : {}),
@@ -721,6 +726,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
         ...(evidenceDestinations !== undefined ? { resultArtifactsDir: evidenceDestinations.resultArtifactsDir } : {}),
       });
     } finally {
+      releaseLiveExecution?.();
       cancelFuse?.();
       signal.removeEventListener("abort", abortFromRun);
     }

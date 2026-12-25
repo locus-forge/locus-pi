@@ -138,6 +138,7 @@ export function createHarness(
     theme?: ThemeLike;
     mode?: "tui" | "rpc" | "json" | "print";
     isStreaming?: boolean;
+    liveViewer?: boolean;
   } = {},
 ): Harness {
   const commands = new Map<string, CommandOptions>();
@@ -156,6 +157,7 @@ export function createHarness(
   const statuses = new Map<string, string>();
   const entries: CustomEntry[] = [];
   const settings = new Map<string, unknown>();
+  if (opts.liveViewer !== true) settings.set("locus.workflowLiveViewer", false);
   const registeredProviders = new Map<string, ProviderConfigLike>();
   const selectQueue: string[] = [];
   const selectCalls: Array<{ title: string; options: Array<string | { value: string; label?: string }> }> = [];

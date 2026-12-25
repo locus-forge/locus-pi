@@ -30,25 +30,25 @@ Choose internal files within narrower Task bounds. Verify the Git root before au
 
 ## Reading map
 
-1. [design-and-build.md](../locus-pi-workflow-create/references/design-and-build.md#design-contract) — Design the graph.
-2. [worked-decisions.md](references/worked-decisions.md) — Choose the worked case.
-3. [DSL/API reference](../locus-pi-workflow-create/references/dsl.md#dsl-surface-v0) (`dsl.md`) — Methods used in Build.
-4. [source-boundary.md](../locus-pi-workflow-create/references/source-boundary.md) — Source and handoff limits before Build.
+1. [design-and-build.md](../locus-pi-workflow-create/references/design-and-build.md#design-contract) — Design.
+2. [worked-decisions.md](references/worked-decisions.md) — Worked case.
+3. [DSL/API reference](../locus-pi-workflow-create/references/dsl.md#dsl-surface-v0) (`dsl.md`) — Build API.
+4. [source-boundary.md](../locus-pi-workflow-create/references/source-boundary.md) — Source limits.
 
-- [design-and-build.md](../locus-pi-workflow-create/references/design-and-build.md#folder-level-context) — Assign execution paths.
-- [design-and-build.md](../locus-pi-workflow-create/references/design-and-build.md#plan-the-product-work) — Later roles need a plan.
-- [design-and-build.md](../locus-pi-workflow-create/references/design-and-build.md#review-decisions-and-completion) — Acceptance evidence.
-- [agentic-approaches.md](../locus-pi-workflow-create/references/agentic-approaches.md#choose-an-approach) — Choose a different graph.
-- [worked-decisions.md](references/worked-decisions.md#brief-detail-with-a-real-dependency) — A tool dependency dictates order.
-- [source-boundary.md](../locus-pi-workflow-create/references/source-boundary.md#structured-results) — Branch on a result.
-- [source-shape.md](../../docs/workflows/source-shape.md#machine-enforced-standard-source-shape) — Explain a rejected source shape.
-- [models.md](../../docs/workflows/models.md) — Verify an authorized route override.
-- [budgets.md](../../docs/workflows/budgets.md#run-budget) — Set a run bound.
-- [repair-and-continue.md](../locus-pi-workflow-create/references/repair-and-continue.md) — Repair a stopped run.
-- [error-diagnostics.md](../../docs/workflows/error-diagnostics.md) — Identify a run failure.
-- [locus-pi-workflow-run/SKILL.md](../locus-pi-workflow-run/SKILL.md) — Run or continue checked source.
-- [create.md](../../docs/workflows/create.md#choose-an-authoring-route) — Select a lesson.
-- [workflow manual](../../docs/workflows/index.md) (`docs/workflows/index.md`) — Browse package docs.
+- [design-and-build.md](../locus-pi-workflow-create/references/design-and-build.md#folder-level-context) — Context paths.
+- [design-and-build.md](../locus-pi-workflow-create/references/design-and-build.md#plan-the-product-work) — Product plan.
+- [design-and-build.md](../locus-pi-workflow-create/references/design-and-build.md#review-decisions-and-completion) — Acceptance.
+- [agentic-approaches.md](../locus-pi-workflow-create/references/agentic-approaches.md#choose-an-approach) — Other graphs.
+- [worked-decisions.md](references/worked-decisions.md#brief-detail-with-a-real-dependency) — Tool order.
+- [source-boundary.md](../locus-pi-workflow-create/references/source-boundary.md#structured-results) — Result routing.
+- [source-shape.md](../../docs/workflows/source-shape.md#machine-enforced-standard-source-shape) — Rejected shape.
+- [models.md](../../docs/workflows/models.md) — Route override.
+- [budgets.md](../../docs/workflows/budgets.md#run-budget) — Run bound.
+- [repair-and-continue.md](../locus-pi-workflow-create/references/repair-and-continue.md) — Repair run.
+- [error-diagnostics.md](../../docs/workflows/error-diagnostics.md) — Run failure.
+- [locus-pi-workflow-run/SKILL.md](../locus-pi-workflow-run/SKILL.md) — Run source.
+- [create.md](../../docs/workflows/create.md#choose-an-authoring-route) — Lesson route.
+- [workflow manual](../../docs/workflows/index.md) (`docs/workflows/index.md`) — Manual.
 
 ## Example for a settled approach
 
@@ -106,14 +106,14 @@ Use caller-supplied items for `pipeline()`. Check the DSL before saved child reu
 
 ## Source checks and delivery
 
-1. Run `node --check <exact-path>` and `workflow_check_source` with a project-relative path and `mode: "orchestration-only"`.
-   If unavailable, run the same non-executing gate from the package checkout.
-   `npm run check:workflow-source -- --mode orchestration-only <exact-path>`
-2. Check before final formatting. Keep failed versions and diagnostics. Fix the cause and rerun both checks.
-   Never import unchecked source. An unavailable or failed gate means Build failed; never report success after skipping it.
+1. Run `node --check <exact-path>` and `workflow_check_source` (`mode: "orchestration-only"`, project-relative path),
+   or the same non-executing gate: `npm run check:workflow-source -- --mode orchestration-only <exact-path>`.
+2. Check before formatting; fix failures and rerun both. Never import unchecked source.
+   An unavailable or failed gate means Build failed; never report success after skipping it.
 3. Required evidence stays binding. Corrections require fresh review.
    Do not repeat full review of accepted unchanged work and evidence. Expand checks only for a named requirement/risk.
-4. Return exact checked files, check results and `/workflows run <name> -- <execution input>`.
-   Create-only stops here. Authorized create-and-run uses the run skill without repeat approval.
-   Pause after design only when asked. `Build design:` and `Build approved design:` use the supplied design.
-   Repair keeps the confirmed prefix and rechecks the new source. Replay reuses answers; reopen required files.
+4. In interactive Build, after checks pass, run `workflow_view` (`mode: "source"`) or `/workflows view source <target>`
+   and return its preview link beside checked files, checks and `/workflows run <name> -- <execution input>` (skip in
+   design-only/headless CI; `<name>-pipeline.svg` stays opt-in). Create-only stops here; create-and-run uses the run
+   skill without repeat approval. Pause after design only when asked; `Build design:` / `Build approved design:` use
+   the supplied design. Repair keeps the confirmed prefix and rechecks source; replay reuses answers — reopen files.

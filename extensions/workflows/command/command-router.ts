@@ -53,6 +53,7 @@ import type { WorkflowCommandLauncher } from "../launch/workflow-command-launche
 import { handleWorkflowRunCommand } from "./run.js";
 import { createWorkflowDoctor } from "./skill-doctor/doctor.js";
 import { fillWorkflowEditor, prepareWorkflowEditorHandoff } from "./workflow-editor-handoff.js";
+import { handleWorkflowViewCommand, type WorkflowViewerController } from "../visualizer/index.js";
 
 /** Canonical ordered root menu data for the `/workflows` command. */
 const WORKFLOW_MENU_DESCRIPTIONS = {
@@ -100,6 +101,7 @@ export interface WorkflowCommandRouterDependencies {
   actionableRunIds: (projectRoot: string) => string[];
   /** Replace any prior catalog launch binding after a successful editor handoff. */
   rememberCatalogLaunchSelection: (intent: WorkflowBrowserIntent, catalogSelectionId?: string) => void;
+  viewer?: WorkflowViewerController;
 }
 
 export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommandRouterDependencies): void {
@@ -112,8 +114,7 @@ export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommand
     const projectRoot = getProjectRoot(ctx);
     rememberCompletionContext(ctx);
 
-    // Bare `/workflows` is the interactive command chooser. Noninteractive
-    // hosts receive the same grammar as a read-only block instead of a prompt.
+    // Bare `/workflows` opens the interactive command chooser or falls back to help.
     if (text === "") {
       if (workflowMenuAvailable(ctx)) {
         await openWorkflowCommandMenu(
@@ -279,10 +280,7 @@ export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommand
     const statusMatch = /^status\s+(\S+)$/.exec(text);
     if (statusMatch !== null) {
       const selector = statusMatch[1] ?? "";
-      // The chat digest and the live panel head a run with its short suffix
-      // (`run #98cc`), so that is what an operator has in front of them; the run
-      // list and detail widgets print full ids. Both resolve here, and an id that
-      // matches several runs is named as such rather than reported as missing.
+      // Resolve both short suffixes (`run #98cc`) and full ids; refuse ambiguity explicitly.
       const resolved = resolveWorkflowRunId(projectRoot, selector);
       if (resolved.status === "ambiguous") {
         setOperatorWidget(ctx, "workflows", ambiguousWorkflowRunBlock(selector, resolved));
@@ -321,6 +319,7 @@ export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommand
     }
 
     if (/^(?:doctor|skills)(?:\s|$)/u.test(text)) return doctor(text, ctx, projectRoot);
+    if (/^view(?:\s|$)/u.test(text)) return handleWorkflowViewCommand(text, ctx, projectRoot, deps.viewer);
 
     const stopMatch = /^stop(?:\s+(\S+))?$/.exec(text);
     if (stopMatch !== null) {
