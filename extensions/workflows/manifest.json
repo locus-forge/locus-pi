@@ -147,6 +147,9 @@
   "risk": "critical",
   "docsPath": "extensions/workflows/README.md",
   "tests": [
+    "tests/extensions/workflows/visualizer/client.test.ts",
+    "tests/extensions/workflows/visualizer/graph.test.ts",
+    "tests/extensions/workflows/visualizer/projection.test.ts",
     "tests/extensions/workflows/authoring/workflow-authoring-contract.test.ts",
     "tests/extensions/workflows/tool/workflow-source-check-tool.test.ts",
     "tests/contracts/host/workflow-error-results.test.ts",

@@ -1,0 +1,270 @@
+import {
+  appendFileSync,
+  chmodSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  projectWorkflowRun,
+  readWorkflowTranscript,
+  writeWorkflowRunSnapshotHtml,
+} from "../../../../extensions/workflows/visualizer/index.js";
+import { embeddedJson } from "../../../../extensions/workflows/visualizer/document.js";
+import { flattenGraph } from "../../../../extensions/workflows/visualizer/graph.js";
+import {
+  replaceWorkflowRunFileAtomically,
+  workflowRunViewerMetadataPath,
+  workflowRunViewerHtmlPath,
+} from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
+import { assistant, conversation, embedded, hostile, jsonl, roots, runFixture, simple } from "./fixtures.js";
+
+afterEach(roots.cleanup);
+const callId = "call-0001";
+const slotKey = "opaque/value.7";
+it("orders two logical passes independently of three physical attempts, journal rounds and same-session corrections", () => {
+  const { input, log, store } = runFixture();
+  for (const [i, logicalCallId] of ["first", "first", "second"].entries()) {
+    const base = { callId: "call-" + i, slotKey, attempt: i === 1 ? 2 : 1, attempts: 2, logicalCallId };
+    log("agent_start", { ...base, requestedModel: "requested", modelRole: "review" });
+    log("agent_end", {
+      ...base,
+      round: 10 + i,
+      status: i === 0 ? "failed" : "completed",
+      executedModel: "actual",
+      thinking: "high",
+      outputAcceptance: { attempts: 2, source: "tool", toolName: "workflow_return" },
+    });
+  }
+  const { calls } = projectWorkflowRun(input);
+  expect(calls.map((c) => [c.iteration, c.attempts.length])).toEqual([
+    [1, 2],
+    [2, 1],
+  ]);
+  expect(calls[0]!.attempts[1]).toMatchObject({
+    round: 11,
+    attempt: 2,
+    outputAcceptance: { attempts: 2 },
+    requestedModel: "requested",
+    executedModel: "actual",
+    thinking: "high",
+  });
+  expect(calls[0]?.nodeId).toBe(calls[1]?.nodeId);
+  for (const callId of ["legacy", "first"]) log("agent_end", { callId, status: "completed", slotKey });
+  const replay = store.recordAgentEvidence({
+    callId: "replay",
+    name: "prior",
+    text: "prior answer",
+    replayed: true,
+    replaySourceRunId: "prior-run",
+  });
+  log("agent_end", { callId: "replay", slotKey, replayed: true, answerArtifact: replay.answer, status: "completed" });
+  const all = projectWorkflowRun(input).calls;
+  expect(all.map((c) => c.iteration)).toEqual([1, 2, 3, 4, 5]);
+  const last = all.at(-1)!.attempts[0]!;
+  expect(last).toMatchObject({ status: "replayed", replaySourceRunId: "prior-run" });
+  expect(last).not.toHaveProperty("executedModel");
+  expect(last).not.toHaveProperty("usage");
+  expect(readWorkflowTranscript({ ...input, evidenceRunId: input.runId, callId: "replay" }).items).toEqual([
+    { kind: "recorded answer", text: "prior answer" },
+  ]);
+});
+it("stops live reads on a thrown retry or evidence-adoption error and on settlement without agent_end", () => {
+  const { input, log, live, settle } = runFixture();
+  const lookup = vi.fn(() => ({ contextTokens: 50 }));
+  const retry = { attempts: 2, logicalCallId: "logical" };
+  log("agent_end", { callId: "previous", slotKey, status: "failed", attempt: 1, ...retry });
+  log("agent_start", { callId, slotKey, attempt: 2, ...retry });
+  live(callId, conversation("active"));
+  expect(projectWorkflowRun({ ...input, lookup }).calls[0]!.attempts[1]!.telemetry.status).toBe("ready");
+  log("error", { callId, message: "threw", attempt: 2, ...retry });
+  log("agent_start", { callId: "adopt", slotKey });
+  live("adopt", conversation("untrusted"));
+  log("error", { callId: "adopt", message: "adoption failed", source: "runtime", executedModel: "host" });
+  lookup.mockClear();
+  const state = projectWorkflowRun({ ...input, lookup });
+  expect(state.calls[0]!.attempts).toHaveLength(2);
+  expect(state.calls[1]!.attempts[0]).toMatchObject({ executedModel: "host", error: "adoption failed" });
+  for (const a of state.calls.flatMap((c) => c.attempts))
+    expect(a).toMatchObject({ terminal: true, status: "failed", telemetry: { status: "unavailable" } });
+  expect(lookup).not.toHaveBeenCalled();
+  log("agent_start", { callId: "dangling", slotKey });
+  live("dangling", conversation("stale"));
+  settle("failed");
+  const dangling = projectWorkflowRun({ ...input, lookup }).calls.at(-1)!.attempts[0]!;
+  expect(dangling).toMatchObject({ terminal: true, telemetry: { status: "unavailable" } });
+  expect(lookup).not.toHaveBeenCalled();
+});
+it("reads complete lines, counts active-branch compactions, rejects invalid post-compaction usage and cuts over to verified bytes", () => {
+  const { input, log, live, end } = runFixture();
+  log("agent_start", { callId });
+  const page = (cursor = 0, limit = 40) =>
+    readWorkflowTranscript({ ...input, evidenceRunId: input.runId, callId, cursor, limit });
+  expect(page().status).toBe("starting");
+  const first = conversation("hello") + jsonl(assistant("a", "u", "stop", 451));
+  const compaction = jsonl({
+    id: "c",
+    type: "compaction",
+    parentId: "a",
+    firstKeptEntryId: "u",
+    tokensBefore: 451,
+    summary: "summary",
+  });
+  const file = live(callId, first + compaction.slice(0, -1));
+  expect(page().telemetry?.contextTokens).toBe(451);
+  appendFileSync(file, "\n");
+  expect(page().telemetry).toMatchObject({ contextTokens: null, tokensBefore: [451] });
+  appendFileSync(file, jsonl(assistant("b", "c", "aborted", 500), assistant("d", "b", "error", 601)));
+  expect(page().telemetry?.contextTokens).toBeNull();
+  appendFileSync(file, jsonl(assistant("e", "d", "stop", 25)));
+  expect(page().telemetry?.contextTokens).toBe(25);
+  appendFileSync(
+    file,
+    jsonl(
+      { id: "off", parentId: "e", type: "compaction", firstKeptEntryId: "e", tokensBefore: 300, summary: "inactive" },
+      { id: "second", parentId: "e", type: "compaction", firstKeptEntryId: "e", tokensBefore: 25, summary: "second" },
+      assistant("f", "second", "stop", 16),
+    ),
+  );
+  expect(page().telemetry).toMatchObject({ contextTokens: 16, compactionCount: 2, tokensBefore: [451, 25] });
+  const lookup = vi.fn(() => ({ contextTokens: 12, contextWindow: 100, contextPercent: 12 }));
+  expect(projectWorkflowRun({ ...input, lookup }).calls[0]?.attempts[0]?.telemetry.contextPercent).toBe(12);
+  expect(lookup).toHaveBeenCalledWith(input.runId, callId);
+  expect(page(0, 1)).toMatchObject({ items: [{ kind: "user", text: "hello" }], nextCursor: 1 });
+  expect(page(2, 1).items[0]?.kind).toBe("compaction");
+  expect(() => page(-1)).toThrow();
+  const settled = end(callId, conversation("verified"));
+  expect(page().items[0]?.text).toBe("verified");
+  appendFileSync(settled, "changed");
+  expect(page().status).toBe("unavailable");
+  unlinkSync(settled);
+  expect(page().status).toBe("unavailable");
+});
+it("refuses live session symlinks", () => {
+  const { input, live, log } = runFixture();
+  log("agent_start", { callId });
+  const file = live(callId, conversation("safe"));
+  const outside = path.join(roots.temporaryRoot(), "outside");
+  writeFileSync(outside, conversation("private"));
+  unlinkSync(file);
+  symlinkSync(outside, file);
+  expect(readWorkflowTranscript({ ...input, evidenceRunId: input.runId, callId }).status).toBe("unavailable");
+});
+it("binds parallel live children only from runtime records, then verifies settled sources and resumed siblings with identical call IDs", () => {
+  const parent = `export default async function run(dsl){await dsl.parallel([()=>dsl.invokeWorkflow({key:"a",child:"a"}),()=>dsl.invokeWorkflow({key:"b",child:"b"})]);}`;
+  const root = runFixture(parent);
+  const { projectRoot, runId } = root.input;
+  const location = { storageRootRunId: runId, kind: "child" } as const;
+  const a = runFixture(simple, "old-a", projectRoot, location),
+    b = runFixture(simple, "old-b", projectRoot, location);
+  const childLine = (r: typeof a, key: string, skip = false) =>
+    `[workflow:child-${skip ? "skip" : "start"}] key="${key}" ${skip ? "sourceRunId" : "runId"}=${r.input.runId} childScriptSha256=${r.scriptIdentity.scriptSha256}`;
+  for (const [child, key] of [
+    [a, "a"],
+    [b, "b"],
+  ] as const) {
+    root.log("log", { source: "runtime", message: childLine(child, key) });
+    child.log("agent_start", { callId, slotKey });
+    child.live(callId, conversation("live " + key));
+    writeFileSync(child.sourcePath, "export default 4");
+  }
+  writeFileSync(root.sourcePath, "export default 5");
+  expect(projectWorkflowRun(root.input).calls.map((c) => c.evidenceRunId)).toEqual(["old-a", "old-b"]);
+  expect(readWorkflowTranscript({ ...root.input, evidenceRunId: "old-b", callId }).items[0]?.text).toBe("live b");
+  a.end(callId, conversation("old answer"));
+  a.settle();
+  b.end(callId, conversation("b answer"));
+  b.settle();
+  root.settle();
+  expect(projectWorkflowRun(root.input).calls).toHaveLength(2);
+  const resume = runFixture(parent, "resume", projectRoot, { ...location, kind: "attempt" });
+  const fresh = runFixture(simple, "new-b", projectRoot, location);
+  fresh.log("agent_start", { callId, slotKey });
+  fresh.live(callId, conversation("new answer"));
+  resume.log("log", { source: "script", message: childLine(b, "b") });
+  resume.log("log", { source: "runtime", message: childLine(a, "a", true) });
+  resume.log("log", { source: "runtime", message: childLine(fresh, "b") });
+  const view = () => projectWorkflowRun(resume.input);
+  const transcript = (evidenceRunId: string) => readWorkflowTranscript({ ...resume.input, evidenceRunId, callId });
+  expect(view().calls.map((c) => c.iteration)).toEqual([1, 1]);
+  expect(transcript("old-a").items[0]?.text).toBe("old answer");
+  expect(transcript("new-b").items[0]?.text).toBe("new answer");
+  expect(transcript("old-b").status).toBe("unavailable");
+  expect(transcript("../old-a").status).toBe("unavailable");
+  chmodSync(fresh.scriptIdentity.snapshotPath, 0o600);
+  writeFileSync(fresh.scriptIdentity.snapshotPath, "tampered");
+  expect(transcript("new-b").status).toBe("unavailable");
+  expect(flattenGraph(view().graph.nodes).find((n) => n.child === "b")?.badge).toBe("unavailable");
+  chmodSync(a.scriptIdentity.snapshotPath, 0o600);
+  writeFileSync(a.scriptIdentity.snapshotPath, "tampered");
+  expect(transcript("old-a").status).toBe("unavailable");
+});
+it.each(["completed", "failed", "cancelled", "awaiting_operator"])("replaces the initial snapshot on %s", (status) => {
+  const { input, runDir, settle } = runFixture();
+  const file = writeWorkflowRunSnapshotHtml(input);
+  expect(file).toBe(workflowRunViewerHtmlPath(runDir));
+  expect(embedded(file).status).toBe("running / initial snapshot");
+  const initial = statSync(file).ino;
+  settle(status);
+  expect(writeWorkflowRunSnapshotHtml(input)).toBe(file);
+  expect(embedded(file).status).toBe(status);
+  expect(statSync(file).ino).not.toBe(initial);
+});
+it("bounds escaped excerpts across calls and renders hostile prompts, model selectors and tool data as text", () => {
+  const { input, log, end, settle } = runFixture();
+  for (const id of ["one", "two"]) {
+    log("agent_start", { callId: id, requestedModel: hostile });
+    const tool = {
+      ...assistant("tool", "u"),
+      message: {
+        ...assistant("tool", "u").message,
+        content: [{ type: "toolCall", name: "hostile", arguments: { value: hostile } }],
+      },
+    };
+    const result = {
+      type: "message",
+      id: "result",
+      parentId: "tool",
+      message: { role: "toolResult", toolName: "hostile", content: [{ type: "text", text: hostile.repeat(2500) }] },
+    };
+    end(id, conversation(hostile) + jsonl(tool, result, assistant("final", "result")), { executedModel: hostile });
+  }
+  settle();
+  const file = writeWorkflowRunSnapshotHtml(input);
+  const state = embedded(file);
+  expect(state.truncated).toBe(true);
+  expect(state.excerpts).toHaveLength(2);
+  expect(Buffer.byteLength(embeddedJson(state.excerpts))).toBeLessThanOrEqual(256 * 1024);
+  for (const entry of state.excerpts!) {
+    expect(entry.items.map((i) => i.kind)).toEqual([
+      "user",
+      "tool call · hostile",
+      "tool result · hostile",
+      "assistant",
+    ]);
+    expect(entry.items.at(-1)?.text).toBe("answer");
+    expect(entry.items[2]!.text.length).toBeGreaterThan(10000);
+  }
+  expect(readFileSync(file, "utf8")).not.toMatch(/<img|<svg onload|<\/script><script>|innerHTML/u);
+});
+it("opens private temp files for both creation and replacement", () => {
+  const { runDir } = runFixture();
+  const destination = workflowRunViewerMetadataPath(runDir);
+  for (const value of ["first", "second"]) {
+    replaceWorkflowRunFileAtomically(runDir, destination, value, {
+      mode: 0o600,
+      beforeRename() {
+        const directory = path.dirname(destination);
+        const temporary = readdirSync(directory).find((n) => n.startsWith(".viewer.json.tmp-"))!;
+        expect(statSync(path.join(directory, temporary)).mode & 0o777).toBe(0o600);
+      },
+    });
+    expect(statSync(destination).mode & 0o777).toBe(0o600);
+    expect(readFileSync(destination, "utf8")).toBe(value);
+  }
+});
