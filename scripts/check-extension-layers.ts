@@ -111,17 +111,10 @@ const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
   ],
 };
 
-// ---------------------------------------------------------------------------
-// Feature-internal facade (rule 6)
-// ---------------------------------------------------------------------------
-
+// Feature-internal facades and their private modules (rule 6)
 const WORKFLOW_READ_FACADE = "extensions/workflows/run/run-read.ts";
 const WORKFLOW_LOCATION_FACADE = "extensions/workflows/runtime/workflow-output.ts";
 const WORKFLOW_AGENT_BRIDGE_FACADE = "extensions/workflows/runtime/workflow-agent-bridge.ts";
-
-// ---------------------------------------------------------------------------
-// Feature-internal modules (rule 6)
-// ---------------------------------------------------------------------------
 
 interface FeatureInternalEntry {
   readonly module: string;
@@ -137,6 +130,12 @@ const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
     facade: "extensions/workflows/command/skills.ts",
     reason: "The workflow skill installer owns physical destinations, staged writes and rollback.",
   })),
+  {
+    module: "extensions/agents/side-chat/session.ts",
+    owner: "extensions/agents",
+    facade: "extensions/agents/side-chat/chat.ts",
+    reason: "The temporary Pi conversation belongs to its parent chat and must never be launched as an agent.",
+  },
   {
     module: "extensions/agents/fleet/command-center/model.ts",
     owner: "extensions/agents",

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { canSwitchChats } from "./editor.js";
 import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import {
   activityStore,
@@ -18,9 +19,14 @@ import {
   type CenterRow,
   type ProjectContexts,
 } from "./model.js";
-export { compactWorkflowPath, commandCenterCounts, commandCenterRows } from "./model.js";
+export { compactWorkflowPath, commandCenterCounts, commandCenterNavigationRows, commandCenterRows } from "./model.js";
 export { agentActivityLabel } from "../../../_shared/agent-runtime/activity-store.js";
 export type { CenterRow } from "./model.js";
+
+export interface CommandCenterSideChat {
+  status(): string | undefined;
+  open(): void;
+}
 
 const quiet = (text: string) => `\x1b[38;5;147m${text}\x1b[39m`;
 const violet = (text: string) => `\x1b[38;5;141m${text}\x1b[39m`;
@@ -30,7 +36,7 @@ function statusColor(text: string): string {
     ? 203
     : /waiting|queued|needs input/.test(text)
       ? 221
-      : /running/.test(text)
+      : /running|ready/.test(text)
         ? 84
         : 147;
   return `\x1b[38;5;${color}m${text}\x1b[39m`;
@@ -54,8 +60,12 @@ export class AgentsCommandCenter implements Component {
     private readonly store: ActivityStore = activityStore,
     selected?: string,
     private readonly theme?: ThemeLike,
+    private readonly side?: CommandCenterSideChat,
   ) {
     this.#selected = selected;
+  }
+  #rows(): CenterRow[] {
+    return commandCenterNavigationRows(this.store, this.#projects, this.side?.status());
   }
   invalidate(): void {}
   get selectedKey(): string | undefined {
@@ -91,17 +101,16 @@ export class AgentsCommandCenter implements Component {
       const delta = matchesKey(data, "up") ? -1 : 1;
       if (this.#focus === "details") this.#detailOffset = Math.max(0, this.#detailOffset + delta);
       else {
-        const rows = commandCenterNavigationRows(this.store, this.#projects).filter((row) => row.kind !== "gap");
+        const rows = this.#rows().filter((row) => row.kind !== "gap");
         const index = rows.findIndex((row) => row.key === this.#selected);
         this.#selected = rows[(index + delta + rows.length) % rows.length]?.key;
         this.#detailOffset = 0;
       }
       this.#notice = "";
     } else if (matchesKey(data, "enter")) {
-      const row = commandCenterNavigationRows(this.store, this.#projects).find(
-        (candidate) => candidate.key === this.#selected,
-      );
+      const row = this.#rows().find((candidate) => candidate.key === this.#selected);
       if (row?.kind === "main") this.choose("main");
+      else if (row?.kind === "side") this.side?.open();
       else if (row?.agent) this.choose(row.agent);
       else if (row) this.#focus = "details";
       else this.#notice = "Selection no longer available. Choose another row.";
@@ -111,8 +120,8 @@ export class AgentsCommandCenter implements Component {
   render(width: number): string[] {
     const safeWidth = Math.max(1, width),
       height = Math.max(5, this.height());
-    const rows = commandCenterNavigationRows(this.store, this.#projects);
-    const empty = rows.length === 1;
+    const rows = this.#rows();
+    const empty = !rows.some((row) => row.kind === "project" || row.kind === "workflow" || row.kind === "agent");
     if (this.#selected === undefined)
       this.#selected = rows.find((r) => r.kind === "workflow" || r.kind === "agent")?.key ?? rows[0]?.key;
     const selected = rows.find((row) => row.key === this.#selected);
@@ -136,11 +145,13 @@ export class AgentsCommandCenter implements Component {
     const detailTitle =
       selected?.kind === "main"
         ? "Main Conversation"
-        : selected?.projectPath
-          ? "Project Details"
-          : selected?.workflow
-            ? "Workflow Details"
-            : "Agent Details";
+        : selected?.kind === "side"
+          ? "Side Chat"
+          : selected?.projectPath
+            ? "Project Details"
+            : selected?.workflow
+              ? "Workflow Details"
+              : "Agent Details";
     const treeHeading = (this.#focus === "tree" ? "› " : "  ") + "Agents / Workflows";
     const detailHeading = (this.#focus === "details" ? "› " : "  ") + detailTitle;
     const treeTitle =
@@ -170,23 +181,30 @@ export class AgentsCommandCenter implements Component {
         const label =
           row.kind === "main"
             ? "Main conversation"
-            : row.projectPath
-              ? `Project: ${path.basename(row.projectPath) || row.projectPath}`
-              : row.agent
-                ? `${row.agent.row.displayName ?? row.agent.row.agentName ?? "agent"} — ${row.agent.row.title ?? row.agent.row.request ?? row.agent.row.label}`
-                : compactWorkflowPath(row.workflow!.sourcePath, row.workflow!.projectRoot, available);
+            : row.kind === "side"
+              ? statusWidth || !row.sideStatus
+                ? "Side chat"
+                : `Side chat · ${row.sideStatus}`
+              : row.projectPath
+                ? `Project: ${path.basename(row.projectPath) || row.projectPath}`
+                : row.agent
+                  ? `${row.agent.row.displayName ?? row.agent.row.agentName ?? "agent"} — ${row.agent.row.title ?? row.agent.row.request ?? row.agent.row.label}`
+                  : compactWorkflowPath(row.workflow!.sourcePath, row.workflow!.projectRoot, available);
         const name = truncateToWidth(clean(label).replace(/\s*\n\s*/g, " "), available);
-        const state = row.agent
-          ? agentActivityLabel(row.agent).replace("inactive · history", "inactive")
-          : row.workflow
-            ? workflowActivityLabel(row.workflow)
-            : "";
+        const state =
+          row.kind === "side"
+            ? (row.sideStatus ?? "")
+            : row.agent
+              ? agentActivityLabel(row.agent).replace("inactive · history", "inactive")
+              : row.workflow
+                ? workflowActivityLabel(row.workflow)
+                : "";
         left =
           pad(quiet(prefix) + (row.projectPath || row.workflow ? quiet(name) : name), nameWidth) +
           (statusWidth ? " " + statusColor(truncateToWidth(state, statusWidth)) : "");
         left = pad(truncateToWidth(left, leftWidth), leftWidth);
         if (selectedRow) left = this.theme?.bg?.("userMessageBg", left) ?? `\x1b[48;2;38;34;48m${left}\x1b[49m`;
-      } else if (empty && i === 1) left = quiet("No agent sessions or workflows yet.");
+      } else if (empty && this.#offset + i === rows.length) left = quiet("No agent sessions or workflows yet.");
       left = pad(truncateToWidth(left, leftWidth), leftWidth);
       const right = details[this.#detailOffset + i] ?? "";
       output.push(split ? `${left}${violet(" │ ")}${right}` : this.#focus === "details" ? right : left);
@@ -196,9 +214,11 @@ export class AgentsCommandCenter implements Component {
       ? "No selection"
       : selected.kind === "main"
         ? "Enter main"
-        : selected.agent
-          ? `Enter ${selected.agent.current ? "session" : "history"}`
-          : "Enter details";
+        : selected.kind === "side"
+          ? "Enter side chat"
+          : selected.agent
+            ? `Enter ${selected.agent.current ? "session" : "history"}`
+            : "Enter details";
     const arrows = this.#focus === "tree" ? "select" : "scroll";
     const controls =
       [
@@ -245,6 +265,15 @@ export class AgentsCommandCenter implements Component {
         "",
         field("Enter", "return to the main Pi conversation"),
         quiet("Agents and workflows keep running; Left on an empty editor or /ps reopens this center."),
+      ];
+    if (row?.kind === "side")
+      return [
+        "Side chat",
+        "",
+        quiet("Status: ") + statusColor(row.sideStatus ?? "idle"),
+        field("Enter", "open the side chat"),
+        ...(canSwitchChats() ? [field("F2", "switch between main and side chat from either editor")] : []),
+        quiet("Main conversation, agents, and workflows keep running; Esc closes this menu."),
       ];
     if (row?.projectPath)
       return [

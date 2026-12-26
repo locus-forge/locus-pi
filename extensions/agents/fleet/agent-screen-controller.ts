@@ -1,3 +1,4 @@
+import { SideChat } from "../side-chat/chat.js";
 import { coerceTheme } from "../../_shared/host/render-profile.js";
 import type { ExtensionContext } from "../../_shared/host/pi-api.js";
 import { buildSessionBrowserContext } from "../sessions/catalog.js";
@@ -12,13 +13,20 @@ export class AgentScreenController {
   #done: ((result: AgentScreenExitResult) => void) | undefined;
   #opening = false;
   #shutdown = false;
+  readonly side = new SideChat(
+    async (ctx, ready) => {
+      await this.open(ctx, { sideChat: ready });
+    },
+    () => {
+      if (this.#done) this.#lease?.screen.requestRender();
+    },
+  );
 
   async open(
     ctx: ExtensionContext,
-    targetOrOptions: string | AgentScreenOpenOptions = "",
+    targetOrOptions: string | (AgentScreenOpenOptions & { sideChat?: () => void }) = "",
   ): Promise<AgentScreenExitResult> {
-    const opts: AgentScreenOpenOptions =
-      typeof targetOrOptions === "string" ? { target: targetOrOptions } : targetOrOptions;
+    const opts = typeof targetOrOptions === "string" ? { target: targetOrOptions } : targetOrOptions;
     const target = opts.target ?? "";
     if (this.#shutdown || ctx.mode !== "tui" || !ctx.hasUI || ctx.ui.custom === undefined) return { kind: "closed" };
     if (target === "main") {
@@ -29,14 +37,20 @@ export class AgentScreenController {
       canResume: opts.canResume === true,
       sourceEpoch: opts.sourceEpoch ?? 0,
     });
-    if (this.#screen !== undefined && this.#done !== undefined) {
-      this.#screen.setSessionContext(sessionContext);
-      if (target === "") {
-        this.#screen.list("", {
+    const activate = async (screen: AgentScreen) => {
+      screen.setSessionContext(sessionContext);
+      if (opts.sideChat) {
+        screen.showSide();
+        opts.sideChat();
+      } else if (target === "") {
+        screen.list("", {
           ...(opts.initialTab !== undefined ? { initialTab: opts.initialTab } : {}),
           ...(opts.initialSearchQuery !== undefined ? { initialSearchQuery: opts.initialSearchQuery } : {}),
         });
-      } else await this.#screen.select(target);
+      } else await screen.select(target);
+    };
+    if (this.#screen && this.#done) {
+      await activate(this.#screen);
       return { kind: "closed" };
     }
     if (this.#opening) return { kind: "closed" };
@@ -55,9 +69,9 @@ export class AgentScreenController {
               (message) => ctx.ui.notify(message, "error"),
               coerceTheme(theme),
               (intent) => this.close(false, { kind: "resume", intent }),
+              this.side,
             );
           this.#screen = screen;
-          screen.setSessionContext(sessionContext);
           this.#done = (exitResult) => done(exitResult);
           // Pi mounts its inert slot in the next microtask. The child owns the terminal afterwards.
           queueMicrotask(() =>
@@ -66,12 +80,7 @@ export class AgentScreenController {
               void (async () => {
                 try {
                   lease.start();
-                  if (target === "") {
-                    screen.list("", {
-                      ...(opts.initialTab !== undefined ? { initialTab: opts.initialTab } : {}),
-                      ...(opts.initialSearchQuery !== undefined ? { initialSearchQuery: opts.initialSearchQuery } : {}),
-                    });
-                  } else await screen.select(target);
+                  await activate(screen);
                 } catch (error) {
                   this.close();
                   ctx.ui.notify(`Agent screen failed: ${String(error)}`, "error");
@@ -98,6 +107,7 @@ export class AgentScreenController {
     const lease = this.#lease;
     if (shutdown) {
       this.#screen?.dispose();
+      this.side.dispose();
       this.#screen = undefined;
       this.#lease = undefined;
     }

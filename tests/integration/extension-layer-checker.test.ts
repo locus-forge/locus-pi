@@ -23,6 +23,11 @@ describe("extension layer checker negative rules", () => {
     );
     await expectRule(root, "rule 6 (feature-internal facade)");
   });
+  it("keeps the side chat SDK session internal to agents", async () => {
+    const root = await extensionFixture();
+    await appendFile(path.join(root, "extensions/model/index.ts"), '\nimport "../agents/side-chat/session.js";\n');
+    await expectRule(root, "rule 6 (feature-internal facade)");
+  });
   it("keeps Command Center row and repository projection behind the agents facade", async () => {
     const root = await extensionFixture();
     await appendFile(

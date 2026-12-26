@@ -1,3 +1,5 @@
+import { SideChatView } from "../side-chat/view.js";
+import type { SideChat } from "../side-chat/chat.js";
 import { guardCommandCenterInput } from "./command-center/editor.js";
 import { AgentsCommandCenter } from "./command-center/center.js";
 import { CommandCenterShell } from "./command-center/shell.js";
@@ -44,7 +46,8 @@ interface AgentView {
 /** One independent viewport and draft per execution. Group rows are never agents. */
 export class AgentScreen {
   #views = new Map<string, AgentView>();
-  #active: string | undefined;
+  #active: string | SideChatView | undefined;
+  #sideView: SideChatView | undefined;
   #generation = 0;
   #closed = false;
   #center: CommandCenterShell | undefined;
@@ -57,6 +60,7 @@ export class AgentScreen {
     private readonly reportError: (message: string) => void = () => {},
     private readonly theme?: ThemeLike,
     private readonly onResumeIntent?: (intent: ResumeIntent) => void,
+    private readonly side?: SideChat,
   ) {
     const changed = () => {
       if (!this.#closed) this.tui.requestRender();
@@ -170,6 +174,32 @@ export class AgentScreen {
     this.tui.requestRender(true);
   }
 
+  showSide(): void {
+    const side = this.side;
+    if (this.#closed || !side?.session) return;
+    if (!this.#sideView || this.#sideView.session !== side.session) {
+      this.#sideView = new SideChatView(
+        side.session,
+        side,
+        this.tui,
+        this.#sessionContext?.cwd ?? process.cwd(),
+        () => this.list(),
+        this.returnMain,
+        () => {
+          side.close();
+          this.#sideView = undefined;
+          this.returnMain();
+        },
+      );
+    }
+    this.#center?.dispose();
+    this.#center = undefined;
+    this.#active = this.#sideView;
+    this.tui.setLayoutRoot(this.#sideView.root);
+    this.tui.setFocus(this.#sideView.input);
+    this.tui.requestRender(true);
+  }
+
   setSessionContext(context: SessionBrowserContext | undefined): void {
     this.#sessionContext = context;
   }
@@ -190,7 +220,7 @@ export class AgentScreen {
     activityStore.capture();
     if (notice) this.reportError(notice);
     this.#center?.dispose();
-    const prior = this.#active === undefined ? undefined : this.#views.get(this.#active);
+    const prior = typeof this.#active === "string" ? this.#views.get(this.#active) : this.#active;
     const dismiss = () => {
       this.#center?.dispose();
       this.#center = undefined;
@@ -213,8 +243,11 @@ export class AgentScreen {
       dismiss,
       () => this.tui.requestRender(),
       activityStore,
-      [...activityStore.agents.values()].find((a) => a.row.id === this.#active && a.current)?.key,
+      this.#active instanceof SideChatView
+        ? "side"
+        : [...activityStore.agents.values()].find((a) => a.row.id === this.#active && a.current)?.key,
       this.theme,
+      this.side ? { status: () => this.side?.status(), open: () => this.showSide() } : undefined,
     );
     const sessions = new SessionsBrowser({
       context: this.#sessionContext ?? { cwd: process.cwd(), canResume: false, sourceEpoch: 0 },
@@ -340,6 +373,7 @@ export class AgentScreen {
     this.#sessionContext = undefined;
     this.#unsubscribe();
     this.#views.clear();
+    this.#sideView = undefined;
   }
 }
 
