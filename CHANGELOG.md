@@ -4,6 +4,12 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+### Added
+
+- Ask a follow-up in a separate, temporary chat with `/side`, `/btw` or `/btv`.
+  Use F2 or the Agents menu to switch conversations while replies continue.
+  In the side chat, `/close` discards the chat and returns to main.
+
 ## [0.16.4-next.0] - 2026-12-19
 
 ### Added

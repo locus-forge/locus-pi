@@ -138,6 +138,12 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
     reason: "The workflow skill installer owns physical destinations, staged writes and rollback.",
   })),
   {
+    module: "extensions/agents/side-chat/session.ts",
+    owner: "extensions/agents",
+    facade: "extensions/agents/side-chat/chat.ts",
+    reason: "The temporary Pi conversation belongs to its parent chat and must never be launched as an agent.",
+  },
+  {
     module: "extensions/agents/fleet/command-center/model.ts",
     owner: "extensions/agents",
     facade: "extensions/agents/fleet/command-center/center.ts",

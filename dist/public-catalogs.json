@@ -14,7 +14,10 @@
         "ps",
         "sessions",
         "exit",
-        "agent settings"
+        "agent settings",
+        "side",
+        "btw",
+        "btv"
       ],
       "hooks": ["session_start", "session_shutdown", "before_agent_start", "input", "agent_settled"],
       "risk": "high"

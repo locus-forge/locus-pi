@@ -1,3 +1,4 @@
+import { registerSideCommands } from "./side-chat/chat.js";
 import { loadActivityLimit } from "./fleet/activity-settings.js";
 import { activityStore } from "../_shared/agent-runtime/activity-store.js";
 import { installCommandCenterEditor } from "./fleet/command-center/editor.js";
@@ -41,6 +42,7 @@ export default function agents(pi: ExtensionAPI): void {
     }
   });
   registerAgentSpawnTools(pi);
+  registerSideCommands(pi, () => screen.side);
   // A fresh/reloaded Pi session used to get a fresh module-local store. Preserve
   // that lifecycle now that the store is process-shared across package entrypoints.
   pi.on("session_start", async (_event, ctx) => {
@@ -67,11 +69,19 @@ export default function agents(pi: ExtensionAPI): void {
     }
     activityStore.capture();
     stopCenterBindings = agentLiveStore.retainSessions
-      ? installCommandCenterEditor(ctx, () => {
-          void screen
-            .open(ctx, { initialTab: "agents", canResume: false, sourceEpoch: agentSessionAuthority.capture() })
-            .catch((error) => ctx.ui.notify(String(error), "error"));
-        })
+      ? installCommandCenterEditor(
+          ctx,
+          () => {
+            void screen
+              .open(ctx, { initialTab: "agents", canResume: false, sourceEpoch: agentSessionAuthority.capture() })
+              .catch((error) => ctx.ui.notify(String(error), "error"));
+          },
+          () => {
+            if (!screen.side.session) return false;
+            void screen.side.open(ctx, "");
+            return true;
+          },
+        )
       : () => {};
   });
   pi.on("session_shutdown", async (_event, ctx) => {
