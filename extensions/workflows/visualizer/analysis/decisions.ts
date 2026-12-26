@@ -1,7 +1,17 @@
 import { isWorkflowResultExplicitFailure } from "../../runtime/workflow-outcome.js";
 import type { SgNode } from "@ast-grep/napi";
-import { standardBindingOf, type StandardLexicalBinding } from "../../source/workflow-source-bindings.js";
-import { staticObjectKey, unwrapParentheses } from "../../source/workflow-source-literals.js";
+import {
+  ownedStandardDslCall,
+  standardBindingOf,
+  standardCallArguments,
+  type StandardLexicalBinding,
+} from "../../source/workflow-source-bindings.js";
+import {
+  parentOutsideParentheses,
+  readWorkflowLiteralData,
+  staticObjectKey,
+  unwrapParentheses,
+} from "../../source/workflow-source-literals.js";
 import type { WorkflowJSONSchema } from "../../runtime/structured-results/schema.js";
 import { structuredRequiredField, structuredLiteralValue } from "../../source/workflow-source-structured.js";
 import type { GraphNode } from "../graph.js";
@@ -15,6 +25,21 @@ export interface DecisionSubject {
 export type Decision = { subject: DecisionSubject; yes: string[] } | { round: true; labels: [string, string] };
 const unwrap = (expr: SgNode | null | undefined) => unwrapParentheses(expr ?? undefined);
 
+// Reusing the same list as a DSL option does not expose it to an arbitrary caller.
+function isReadOnlyOption(ref: SgNode) {
+  const pair = parentOutsideParentheses(ref);
+  const shorthand = ref.kind() === "shorthand_property_identifier";
+  if (!shorthand && pair?.kind() !== "pair") return false;
+  const key = shorthand ? ref.text() : staticObjectKey(pair?.field("key"));
+  const obj = shorthand ? pair : pair?.parent();
+  const call = obj?.parent()?.parent();
+  if (obj?.kind() !== "object" || call?.kind() !== "call_expression") return false;
+  const method = ownedStandardDslCall(ref.getRoot().root(), call);
+  const args = standardCallArguments(call);
+  if (method === "invokeWorkflow") return key === "keys" && args[0]?.id() === obj.id();
+  return method === "agent" && (key === "choice" || key === "schema") && args[1]?.id() === obj.id();
+}
+
 export function createDecisionReader(
   bindings: StandardLexicalBinding[],
   declarations: SgNode[],
@@ -27,32 +52,54 @@ export function createDecisionReader(
     const decl = declarations.find((d) => d.id() === b.bindingId);
     return decl?.field("name")?.kind() === "identifier" ? decl : undefined;
   }
-  // An enum cannot be treated as exhaustive after the result object escapes
-  // to an unknown caller or is mutated via an alias.
-  function readOnly(decl: SgNode): boolean {
+  // A const binding does not freeze its value. Only trust a container at
+  // the inspected use if no other reference (including aliases) can change it.
+  let references: SgNode[] | undefined;
+  function readOnly(decl: SgNode, use?: number): boolean {
     const name = decl.field("name");
     if (name?.kind() !== "identifier") return false;
-    const refs = decl
+    references ??= decl
       .getRoot()
       .root()
-      .findAll({ rule: { kind: "identifier" } });
-    return refs.every((ref) => {
-      if (ref.text() !== name.text() || declaration(ref)?.id() !== decl.id()) return true;
+      .findAll({
+        rule: { any: [{ kind: "identifier" }, { kind: "shorthand_property_identifier" }] },
+      });
+    return references.every((ref) => {
+      if (ref.id() === use || ref.text() !== name.text() || declaration(ref)?.id() !== decl.id()) return true;
+      if (isReadOnlyOption(ref)) return true;
       let access = ref;
-      while (access.parent()?.kind() === "member_expression" && access.parent()?.field("object")?.id() === access.id())
-        access = access.parent()!;
-      const parent = access.parent();
+      let parent = access.parent();
+      while (
+        parent?.kind() === "parenthesized_expression" ||
+        (parent?.kind() === "member_expression" && parent.field("object")?.id() === access.id())
+      ) {
+        access = parent;
+        parent = access.parent();
+      }
       if (parent?.kind() === "variable_declarator" && parent.parent()?.children()[0]?.kind() === "const")
-        return readOnly(parent);
-      if (access === ref) return false;
-      return [
-        "binary_expression",
-        "switch_statement",
-        "parenthesized_expression",
-        "template_substitution",
-        "return_statement",
-      ].includes(String(parent?.kind()));
+        return readOnly(parent, use);
+      // Copying a literal result into another object cannot write its top-level flags.
+      // Parentheses alone do not turn the container into a field read.
+      if (unwrap(access)?.id() === ref.id())
+        return use !== undefined && parent?.kind() === "spread_element" && parent.parent()?.kind() === "object";
+      return ["binary_expression", "switch_statement", "template_substitution", "return_statement"].includes(
+        String(parent?.kind()),
+      );
     });
+  }
+  function literal(node: SgNode, keepExpression = true): unknown {
+    function resolve(ref: SgNode) {
+      const decl = declaration(ref);
+      if (decl?.parent()?.children()[0]?.kind() !== "const") return;
+      const init = unwrap(decl.field("value"));
+      if ((init?.kind() === "array" || init?.kind() === "object") && !readOnly(decl, node.id())) return;
+      return init;
+    }
+    try {
+      return readWorkflowLiteralData(node.kind() === "shorthand_property_identifier" ? resolve(node) : node, resolve);
+    } catch {
+      return keepExpression ? node.text() : undefined;
+    }
   }
   function subject(expr: SgNode | null | undefined, fields: string[] = []): DecisionSubject | undefined {
     const node = unwrap(expr);
@@ -131,38 +178,73 @@ export function createDecisionReader(
     if (!match || !key || !(key.literals ?? key.values).includes(match.value)) return;
     return { subject: key, yes: key.values.filter((v) => (v === String(match.value)) === (op === "===")) };
   }
-  return { subject, condition };
+  return { subject, condition, literal };
 }
 
-export function failedResult(result: SgNode, literal: (node: SgNode, keepExpression?: boolean) => unknown) {
-  if (result.kind() !== "object") return isWorkflowResultExplicitFailure(literal(result));
-  const keys = ["status", "ok", "partial"];
-  let flags: Record<string, unknown> = {};
-  // Later properties can override a failure signal. Preserve known fields
-  // across literal spreads, and discard assumptions across unknown spreads.
+export function resultFacts(
+  result: SgNode,
+  literal: (node: SgNode, keepExpression?: boolean) => unknown,
+): Pick<GraphNode, "failedResult" | "returnInfo"> {
+  const keys = ["status", "ok", "partial", "reason", "summary"];
+  let fields: Record<string, unknown> = {};
+  let expressions: Record<string, string> = {};
+  // A dynamic expression is useful as a label but cannot prove a failure.
+  function set(key: string, value: unknown, source?: SgNode) {
+    fields[key] = value;
+    if (value === undefined && source) expressions[key] = source.text();
+    else delete expressions[key];
+  }
+  function clear() {
+    fields = {};
+    expressions = {};
+  }
+  function resultKey(item: SgNode) {
+    if (item.kind() === "shorthand_property_identifier") return item.text();
+    const key = item.field("key");
+    if (key?.kind() !== "computed_property_name") return staticObjectKey(key);
+    const expression = key.children().find((n) => n.isNamed() && n.kind() !== "comment");
+    const value = expression && literal(expression, false);
+    return typeof value === "string" || typeof value === "number" ? String(value) : undefined;
+  }
+  // Later properties override earlier ones. An unknown spread or computed
+  // property invalidates both the classification and its display labels.
   function apply(object: SgNode) {
+    if (object.kind() !== "object") {
+      const value = literal(object, false);
+      if (value === undefined) clear();
+      else if (value && typeof value === "object") {
+        for (const key of keys) if (Object.hasOwn(value, key)) set(key, (value as Record<string, unknown>)[key]);
+      }
+      return;
+    }
     for (const item of object.children().filter((n) => n.isNamed() && n.kind() !== "comment")) {
       if (item.kind() === "spread_element") {
         const source = unwrap(item.children().find((n) => n.isNamed() && n.kind() !== "comment"));
-        if (source?.kind() === "object") apply(source);
-        else {
-          const value = source && literal(source, false);
-          if (value && typeof value === "object") {
-            for (const key of keys) if (Object.hasOwn(value, key)) flags[key] = (value as Record<string, unknown>)[key];
-          } else if (value === undefined) flags = {};
-        }
+        if (source) apply(source);
+        else clear();
         continue;
       }
       const shorthand = item.kind() === "shorthand_property_identifier";
-      const key = shorthand ? item.text() : staticObjectKey(item.field("key"));
+      const key = resultKey(item);
       if (key === undefined) {
-        flags = {};
+        clear();
         continue;
       }
       const value = shorthand ? item : item.field("value");
-      if (keys.includes(key)) flags[key] = value ? literal(value) : undefined;
+      if (keys.includes(key)) set(key, value ? literal(value, false) : undefined, value ?? undefined);
     }
   }
   apply(result);
-  return isWorkflowResultExplicitFailure(flags);
+  const status = typeof fields.status === "string" ? fields.status : expressions.status;
+  const summary = typeof fields.summary === "string" ? fields.summary : undefined;
+  const reason = (typeof fields.reason === "string" ? fields.reason : expressions.reason) || summary;
+  const info = {
+    ...(typeof fields.ok === "boolean" ? { ok: fields.ok } : {}),
+    ...(status ? { status } : {}),
+    ...(reason ? { reason } : expressions.summary ? { summaryRef: expressions.summary } : {}),
+  };
+  return {
+    ...(isWorkflowResultExplicitFailure(fields) ? { failedResult: true } : {}),
+    ...(Object.keys(info).length ? { returnInfo: info } : {}),
+  };
 }

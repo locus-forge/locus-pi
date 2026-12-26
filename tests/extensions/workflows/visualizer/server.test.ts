@@ -160,6 +160,7 @@ describe("capability-gated loopback workflow viewer HTTP+SSE server", () => {
     expect(bootstrap.status).toBe(200);
     expect(bootstrap.headers["cache-control"]).toBe("no-store");
     expect(bootstrap.headers["content-security-policy"]).toContain("default-src 'none'");
+    expect(bootstrap.headers["content-security-policy"]).toContain("frame-src 'self'");
     expect(bootstrap.body).not.toContain("SECRET_PROMPT");
     expect(bootstrap.body).not.toContain('id="state"');
 
@@ -180,6 +181,8 @@ describe("capability-gated loopback workflow viewer HTTP+SSE server", () => {
       "/runs/root/events",
       "/api/runs/root/calls/call-0001/transcript",
       "/runs/root/api/runs/root/calls/call-0001/transcript",
+      "/api/runs/root/calls/call-0001/pi.html",
+      "/runs/root/api/runs/root/calls/call-0001/pi.html",
     ]) {
       const denied = await rawRequest({ port: server.port, path: evidencePath, headers: { Host: host } });
       expect(denied.status, evidencePath).toBe(401);
@@ -327,7 +330,7 @@ describe("capability-gated loopback workflow viewer HTTP+SSE server", () => {
       headers: { Host: `127.0.0.1:${server.port}` },
     });
     const ids = new Map<string, SafeDomElement>();
-    for (const match of bootstrap.body.matchAll(/ id="(\w+)"/gu)) ids.set(match[1]!, new SafeDomElement(match[1]!));
+    for (const match of bootstrap.body.matchAll(/ id="([\w-]+)"/gu)) ids.set(match[1]!, new SafeDomElement(match[1]!));
     let cookieJar = "";
     const browserFetch = async (
       rel: string,
@@ -414,7 +417,7 @@ describe("capability-gated loopback workflow viewer HTTP+SSE server", () => {
     run.settle("failed");
     const htmlPath = writeWorkflowRunSnapshotHtml({ ...run.input, settledStatus: "failed" });
     await server.finalize("failed");
-    await vi.waitFor(() => expect(ids.get("status")!.textContent).toBe("failed"));
+    await vi.waitFor(() => expect(ids.get("status")!.textContent).toBe("Workflow failed"));
     expect(readFileSync(htmlPath, "utf8")).not.toMatch(/<\/script><script>|<img onerror|<svg onload/u);
     liveStream?.abort();
   });

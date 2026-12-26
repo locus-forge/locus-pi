@@ -1,7 +1,9 @@
+import { projectDiagram } from "./render/diagram.js";
 import { flattenGraph, type GraphNode } from "./graph.js";
 import {
   edgeMarkerForStatus,
   projectDisplayGraph,
+  projectSequence,
   type DisplayChildDisposition,
   type DisplayNode,
   type DisplayParallelNode,
@@ -21,6 +23,8 @@ import { measureBranch, measureFrame } from "./render/control.js";
 import type { callback } from "./render/routes.js";
 
 export interface SceneCard {
+  nodeId?: string;
+  logicalId?: string;
   id: string;
   kind: string;
   eyebrow: string;
@@ -39,10 +43,13 @@ export interface SceneCard {
   height: number;
   lines: string[];
   detail: string;
+  exitNote?: string;
   choices?: PlacedChoice[];
 }
 
 export interface SceneBar {
+  stage?: string;
+  stageNodeId?: string;
   id: string;
   nodeId: string;
   role: "fork" | "join";
@@ -56,6 +63,8 @@ export interface SceneBar {
 }
 
 export interface SceneFrame {
+  stage?: string;
+  stageNodeId?: string;
   id: string;
   nodeId: string;
   kind: "workflow" | "pipeline" | "loop";
@@ -74,6 +83,7 @@ export interface SceneEdge {
   fromId?: string;
   toId?: string;
   transition?: string;
+  routeId?: string;
   path: string;
   kind: "flow" | "fork" | "join" | "feedback" | "branch";
   status?: string;
@@ -92,8 +102,9 @@ export interface Scene {
 }
 
 /** Measure bottom-up from the agent-first display projection. */
-export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
-  const displayNodes = projectDisplayGraph(nodes.filter((n) => n.line !== 0));
+export function layoutWorkflowGraph(nodes: GraphNode[], mode: "workflow" | "run" = "workflow"): Scene {
+  const diagram = mode === "workflow";
+  const displayNodes = diagram ? projectDiagram(nodes) : projectDisplayGraph(nodes.filter((n) => n.line !== 0));
   const scene: Scene = { width: 0, height: 0, cardWidth: CARD_WIDTH, cards: [], bars: [], frames: [], edges: [] };
   const statusById = new Map<string, string>();
   const pushEdge: DrawContext["pushEdge"] = (
@@ -105,6 +116,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
     fromId?,
     toId?,
     transition?,
+    routeId?,
   ) =>
     scene.edges.push({
       id,
@@ -115,8 +127,9 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
       ...(fromId ? { fromId } : {}),
       ...(toId ? { toId } : {}),
       ...(transition ? { transition } : {}),
+      ...(routeId ? { routeId } : {}),
     });
-  const ctx = { scene, statusById, pushEdge };
+  const ctx = { scene, statusById, pushEdge, diagram };
 
   const emptyBox = (id: string): Box => ({
     width: PASS_THROUGH_WIDTH,
@@ -146,7 +159,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
           cursorY += box.height;
           const next = boxes[index + 1];
           if (next && !box.terminates) {
-            const labelText = stepLabels?.[index + 1];
+            const labelText = diagram ? undefined : stepLabels?.[index + 1];
             pushEdge(
               `${box.exitId}-next-${index}`,
               next.entryId,
@@ -155,7 +168,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
               labelText ? { x, y: cursorY + Math.round(FLOW_GAP / 2), text: labelText } : undefined,
               box.exitId,
               next.entryId,
-              "sequence",
+              box.exitId === "__workflow_start__" ? "entry" : stepLabels ? "pipeline-stage" : "sequence",
             );
           }
           cursorY += FLOW_GAP;
@@ -190,13 +203,14 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
   }
 
   function measureParallel(node: DisplayParallelNode): Box {
-    const forkH = 34;
-    const joinH = 10;
+    const compact = diagram && !node.mapped;
+    const forkH = compact ? 0 : 34;
+    const joinH = compact ? 0 : 10;
     const laneBoxes = node.lanes.map(measureCallback);
     const totalCols = laneBoxes.reduce((acc, box) => acc + box.width + COL_GAP, 0) - COL_GAP;
     const maxLaneH = laneBoxes.length ? Math.max(...laneBoxes.map((box) => box.height)) : 0;
     const hasJoin = !node.terminates;
-    const barMinWidth = Math.max(CARD_WIDTH, Math.min(540, node.title.length * 7.5 + 48));
+    const barMinWidth = compact ? CARD_WIDTH : Math.max(CARD_WIDTH, Math.min(540, node.title.length * 7.5 + 48));
     const width = Math.max(barMinWidth, totalCols);
     const height = forkH + FLOW_GAP + maxLaneH + (hasJoin ? FLOW_GAP + joinH : 0);
     return {
@@ -230,22 +244,23 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
             role,
             kind: "parallel",
             ...statusPart,
+            ...(node.stage ? { stage: node.stage, stageNodeId: node.stageNodeId! } : {}),
             x: barLeft,
             y: barY,
             width: barWidth,
             height: barH,
             ...(label ? { label } : {}),
           });
-        pushBar("fork", y, forkH, node.title);
+        if (!compact) pushBar("fork", y, forkH, node.title);
         laneBoxes.forEach((box, index) => {
           const mid = mids[index]!;
           const lane = node.lanes[index]!;
           pushEdge(
             `${node.id}-fork-${index}`,
             box.entryId || node.id,
-            `M${mid} ${y + forkH}V${laneTop - 2}`,
+            compact ? `M${x} ${y}H${mid}V${laneTop - 2}` : `M${mid} ${y + forkH}V${laneTop - 2}`,
             "fork",
-            lane.label ? { x: mid, y: y + forkH + Math.round(FLOW_GAP / 2), text: lane.label } : undefined,
+            !diagram && lane.label ? { x: mid, y: y + forkH + Math.round(FLOW_GAP / 2), text: lane.label } : undefined,
             node.id,
             box.entryId || node.id,
             "parallel-fork",
@@ -255,7 +270,9 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
             pushEdge(
               `${node.id}-join-${index}`,
               box.exitId || node.id,
-              `M${mid} ${laneTop + box.height}V${joinY - 2}`,
+              compact
+                ? `M${mid} ${laneTop + box.height}V${joinY}H${x}`
+                : `M${mid} ${laneTop + box.height}V${joinY - 2}`,
               "join",
               undefined,
               box.exitId,
@@ -264,7 +281,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
             );
           }
         });
-        if (hasJoin) pushBar("join", joinY, joinH);
+        if (hasJoin && !compact) pushBar("join", joinY, joinH);
       },
     };
   }
@@ -290,10 +307,10 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
   // calls inspectable without inventing edges to the predicted paths.
   const visible = new Set(scene.cards.map((c) => c.id));
   let bottom = 32 + tree.height;
-  for (const n of flattenGraph(nodes)) {
+  for (const n of diagram ? [] : flattenGraph(nodes)) {
     if (n.kind !== "agent" || visible.has(n.id) || (!n.status && n.line !== 0)) continue;
     const recorded = n.line === 0 ? n : { ...n, badge: "Recorded · outside predicted path" };
-    const box = measureSequence(projectDisplayGraph([recorded]));
+    const box = measureSequence(projectSequence([recorded], { allowFoldTrailingReturn: false }));
     bottom += FLOW_GAP;
     box.draw(center, bottom);
     bottom += box.height;
@@ -302,7 +319,8 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
   for (const edge of scene.edges) {
     const st = statusById.get(edge.target) ?? "";
     if (st) edge.status = st;
-    edge.markerEnd = edge.kind === "join" ? "none" : edgeMarkerForStatus(edge.kind, st);
+    edge.markerEnd =
+      edge.kind === "join" || edge.transition === "loop-entry" ? "none" : edgeMarkerForStatus(edge.kind, st);
   }
   return scene;
 }

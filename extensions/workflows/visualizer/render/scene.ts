@@ -1,3 +1,14 @@
+import {
+  buildAgentDetail,
+  cleanBranchCondition,
+  cleanDisplayTitle,
+  cleanRouteLabel,
+  firstCommentSentence,
+  humanizeChildName,
+  shortChildName,
+  exitPresentation,
+  compactLoopCondition,
+} from "./text.js";
 import { type RouteCheck, analyzeRoutes, callback, callbackStops, loopStops } from "./routes.js";
 import type { GraphNode } from "../graph.js";
 
@@ -5,6 +16,7 @@ export interface DisplayChoice {
   id: string;
   label: string;
   chosen?: boolean;
+  fallback?: boolean;
 }
 
 export interface DisplayChildDisposition {
@@ -28,9 +40,11 @@ export interface DisplayCardNode {
   statusLabel?: string;
   childDisposition?: DisplayChildDisposition;
   detail: string;
+  exitNote?: string;
   choices?: DisplayChoice[];
   compact?: boolean;
   terminates?: boolean;
+  outcome?: "success" | "failure";
   exitKind?: "return" | "throw" | "break" | "continue" | "switch-break" | "result";
 }
 
@@ -57,13 +71,14 @@ export interface DisplayParallelNode {
   stage?: string;
   stageNodeId?: string;
   status?: string;
+  mapped?: boolean;
   lanes: Array<ReturnType<typeof callback> & { label?: string }>;
   terminates?: boolean;
 }
 
 export interface DisplayBranchNode {
   type: "branch";
-  branchKind: "if" | "switch";
+  branchKind: "if" | "switch" | "round-limit";
   id: string;
   title: string;
   stage?: string;
@@ -71,6 +86,7 @@ export interface DisplayBranchNode {
   status?: string;
   checks?: RouteCheck[];
   decision?: DisplayCardNode;
+  comment?: string;
   test?: GraphNode["decision"];
   subject?: GraphNode["subject"];
   lanes: Array<{
@@ -142,52 +158,6 @@ export function edgeMarkerForStatus(kind: string, status: string): string {
   return "url(#arrow)";
 }
 
-function shortChildName(raw: string): string {
-  const trimmed = raw.trim().replace(/^['"]|['"]$/gu, "");
-  const parts = trimmed
-    .replace(/\.workflow\.mjs$/u, "")
-    .split("/")
-    .filter((p) => p && p !== "." && p !== "..");
-  return parts.at(-1) ?? trimmed;
-}
-function humanizeChildName(raw: string): string {
-  const base = shortChildName(raw).replace(/[-_]+/gu, " ").trim();
-  return base ? base[0]!.toUpperCase() + base.slice(1) : raw;
-}
-function cleanRouteLabel(raw: string): string {
-  const trimmed = raw.trim();
-  return /^["']([^"']+)["']$/u.exec(trimmed)?.[1] ?? trimmed;
-}
-function summarizeExitTitle(node: GraphNode): string {
-  if (node.kind !== "return") return node.title;
-  const raw = node.title.trim();
-  const statusMatch = /\bstatus\s*:\s*["']([^"']+)["']/u.exec(raw);
-  const reasonMatch = /\b(?:reason|summary)\s*:\s*["']([^"']+)["']/u.exec(raw);
-  if (statusMatch && reasonMatch) return `${statusMatch[1]} · ${reasonMatch[1]}`;
-  return (
-    reasonMatch?.[1] ??
-    (statusMatch ? `return ${statusMatch[1]}` : raw.replace(/^return\s+/u, "").replace(/;\s*$/u, "") || "return")
-  );
-}
-function cleanDisplayTitle(raw: string): string {
-  const trimmed = raw.trim();
-  return /^`([\s\S]+)`$/u.exec(trimmed)?.[1]!.trim() ?? trimmed;
-}
-function cleanBranchCondition(raw: string): string {
-  const trimmed = raw.replace(/\s+/gu, " ").trim();
-  return trimmed.startsWith("(") && trimmed.endsWith(")") ? trimmed.slice(1, -1).trim() : trimmed;
-}
-function buildAgentDetail(node: GraphNode, extra?: string): string {
-  const role = node.options?.modelRole ?? node.options?.model;
-  const thinking = node.options?.thinking;
-  const model =
-    typeof role === "string" && typeof thinking === "string" && !role.includes(":")
-      ? `${role}:${thinking}`
-      : typeof role === "string"
-        ? role
-        : undefined;
-  return [extra, model, node.badge].filter(Boolean).join(" · ");
-}
 function peelRoute(rawLane: GraphNode[], requireTail: boolean): { route?: GraphNode; rest: GraphNode[] } {
   if (rawLane[0]?.kind === "route" && (!requireTail || rawLane.length > 1)) {
     return { route: rawLane[0], rest: rawLane.slice(1) };
@@ -209,6 +179,7 @@ function makeCard(
             id: route.id,
             label: route.title,
             ...(route.status === "completed" ? { chosen: true } : {}),
+            ...(route.fallback ? { fallback: true } : {}),
           }))
       : undefined;
   const detail =
@@ -236,7 +207,8 @@ function makeCard(
     id: node.id,
     kind: node.kind,
     eyebrow: EYEBROWS[node.kind] ?? node.kind.toUpperCase(),
-    title: overrides.title ?? (isExit ? summarizeExitTitle(node) : cleanDisplayTitle(node.title)),
+    ...(isExit ? exitPresentation(node) : { title: cleanDisplayTitle(node.title) }),
+    ...(overrides.title ? { title: overrides.title } : {}),
     ...(status ? { status, statusLabel: displayStatusBadge(status) } : {}),
     detail,
     ...(choices && choices.length ? { choices } : {}),
@@ -329,18 +301,20 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
   }
 
   if (node.kind === "parallel") {
-    const concurrency = node.options?.concurrency ? ` · ×${node.options.concurrency}` : "";
     const lanes = (node.options?.count === 0 ? [] : node.lanes).map((rawLane) => {
       const { route, rest } = peelRoute(rawLane, true);
       const steps = projectSequence(rest, { allowFoldTrailingReturn: true, scope: "group" });
       return { ...(route ? { label: cleanRouteLabel(route.title) } : {}), ...callback(steps) };
     });
     const count = node.options?.mapped ? node.options.count : lanes.length;
+    const cap = node.options?.concurrency;
+    const concurrency = typeof cap === "number" && (typeof count !== "number" || cap < count) ? ` · ×${cap}` : "";
     const suffix =
       count === undefined ? "parallel · per item" : `${count} parallel ${count === 1 ? "branch" : "branches"}`;
     const base = node.title && node.title !== "parallel" ? `${node.title} · ${suffix}` : suffix;
     return {
       type: "parallel",
+      mapped: !!node.options?.mapped,
       id: node.id,
       title: base + concurrency,
       ...(node.status ? { status: node.status } : {}),
@@ -373,11 +347,11 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
   }
   if (node.kind === "loop") {
     const bound = typeof node.options?.bound === "number" ? node.options.bound : undefined;
-    const cond = node.title.replace(/\s+/gu, " ").trim();
+    const cond = firstCommentSentence(node.comment) ?? compactLoopCondition(node.title);
     const title = node.options?.collection
       ? cond + (bound === undefined ? "" : ` · ${bound} items`)
       : bound !== undefined
-        ? `Loop (max ${bound})`
+        ? `Loop (max ${bound})` + (node.comment ? " · " + cond : "")
         : `Loop · ${cond}`;
     const steps =
       bound === 0
@@ -419,7 +393,8 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
       type: "branch",
       branchKind: node.kind,
       id: node.id,
-      title: cleanBranchCondition(node.title),
+      title: cleanBranchCondition(node.title, node.comment),
+      ...(node.comment ? { comment: node.comment } : {}),
       lanes,
       ...(checks ? { checks } : {}),
       ...(node.decision ? { test: node.decision } : {}),
@@ -435,7 +410,7 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
 }
 
 export function projectSequence(nodes: GraphNode[], ctx: SequenceContext): DisplayNode[] {
-  const trimmed = nodes.filter((node) => node.kind !== "helpers");
+  const trimmed = nodes.filter((node) => !["helpers", "publishArtifact", "publishPrimaryArtifact"].includes(node.kind));
   if (
     ctx.allowFoldTrailingReturn &&
     trimmed.length > 1 &&
@@ -457,7 +432,11 @@ export function projectSequence(nodes: GraphNode[], ctx: SequenceContext): Displ
   };
 
   for (let i = 0; i < trimmed.length; i += 1) {
-    const current = trimmed[i]!;
+    let current = trimmed[i]!;
+    // A summary that forwards the preceding agent's own output adds no new destination.
+    const ref = current.returnInfo?.summaryRef;
+    if (ref && ref !== trimmed[i - 1]?.outputVar)
+      current = { ...current, returnInfo: { ...current.returnInfo, reason: ref } };
     if (current.kind === "phase") {
       if (pendingPhase) out.push(makeCard(pendingPhase));
       pendingPhase = current;
@@ -471,6 +450,8 @@ export function projectSequence(nodes: GraphNode[], ctx: SequenceContext): Displ
     if (
       current.kind === "return" &&
       current.title === "return" &&
+      !current.failedResult &&
+      !current.returnInfo &&
       previous?.type === "card" &&
       (previous.kind === "agent" ||
         previous.kind === "awaitOperator" ||
@@ -482,7 +463,15 @@ export function projectSequence(nodes: GraphNode[], ctx: SequenceContext): Displ
       previous.exitKind = ctx.scope ? "result" : "return";
       continue;
     }
-    emit(projectNode(current, ctx));
+    const item = projectNode(current, ctx);
+    if (
+      item.type === "branch" &&
+      item.branchKind === "if" &&
+      !item.checks?.some((check) => check.steps.length) &&
+      item.lanes.every((l) => !l.steps.length)
+    )
+      continue;
+    emit(item);
   }
   if (pendingPhase) out.push(makeCard(pendingPhase));
   return analyzeRoutes(out);
@@ -492,5 +481,15 @@ export function projectDisplayGraph(nodes: GraphNode[]): DisplayNode[] {
   const steps = projectSequence(nodes, { allowFoldTrailingReturn: true });
   const tail = steps.at(-1);
   if (tail?.type === "branch") tail.final = true;
+  if (steps.length)
+    steps.unshift({
+      type: "card",
+      id: "__workflow_start__",
+      kind: "start",
+      title: "Workflow start",
+      eyebrow: "START",
+      compact: true,
+      detail: "",
+    });
   return steps;
 }

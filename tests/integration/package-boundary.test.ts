@@ -339,7 +339,7 @@ describe("npm public package boundary", () => {
       "schemas/extension-manifest.schema.json",
       "skills/",
     ]);
-    expect(packedPaths).toHaveLength(318 + 19);
+    expect(packedPaths).toHaveLength(318 + 28);
     for (const filename of [
       ...["center", "editor", "model"].map((name) => `extensions/agents/fleet/command-center/${name}.ts`),
       ...["chat", "session", "view"].map((name) => `extensions/agents/side-chat/${name}.ts`),

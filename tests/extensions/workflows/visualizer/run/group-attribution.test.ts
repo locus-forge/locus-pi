@@ -41,11 +41,11 @@ it("scopes duplicate-label agent matching to uniquely correlated groups and fall
     const active = projectWorkflowRun(run.input);
     expect(groupStatuses(active, opts.groupKind)).toEqual(opts.expectedActive);
     if (opts.groupKind === "parallel") {
-      expect(active.scene.bars.filter((b) => b.role === "fork").map((b) => b.status ?? "")).toEqual(
+      expect(active.runOverview!.bars.filter((b) => b.role === "fork").map((b) => b.status ?? "")).toEqual(
         opts.expectedActive,
       );
     } else {
-      expect(active.scene.frames.filter((f) => f.kind === "pipeline").map((f) => f.status ?? "")).toEqual(
+      expect(active.runOverview!.frames.filter((f) => f.kind === "pipeline").map((f) => f.status ?? "")).toEqual(
         opts.expectedActive,
       );
     }
@@ -88,11 +88,11 @@ it("scopes duplicate-label agent matching to uniquely correlated groups and fall
     const failed = projectWorkflowRun(run.input);
     expect(groupStatuses(failed, opts.groupKind)).toEqual(opts.expectedFailed);
     if (opts.groupKind === "parallel") {
-      expect(failed.scene.bars.filter((b) => b.role === "fork").map((b) => b.status ?? "")).toEqual(
+      expect(failed.runOverview!.bars.filter((b) => b.role === "fork").map((b) => b.status ?? "")).toEqual(
         opts.expectedFailed,
       );
     } else {
-      expect(failed.scene.frames.filter((f) => f.kind === "pipeline").map((f) => f.status ?? "")).toEqual(
+      expect(failed.runOverview!.frames.filter((f) => f.kind === "pipeline").map((f) => f.status ?? "")).toEqual(
         opts.expectedFailed,
       );
     }

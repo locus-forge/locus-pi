@@ -1,10 +1,10 @@
+import { truncateText } from "./text.js";
 import type { DisplayBranchNode, DisplayFrameNode, DisplayNode } from "./scene.js";
 import {
   CARD_WIDTH,
   COL_GAP,
   PASS_THROUGH_WIDTH,
   measureCard,
-  truncateText,
   type Box,
   type DrawContext,
   type FlowHooks,
@@ -69,23 +69,30 @@ export function measureBranch(
 ): Box {
   const { pushEdge, statusById } = ctx;
   const targets = new Map<string, Landing>();
-  const header = node.checks
-    ? measureChecks(ctx, node, measureSequence, targets)
-    : measureCard(
-        ctx,
-        node.decision ?? {
-          type: "card",
-          kind: node.branchKind,
-          id: node.id,
-          title: node.title,
-          compact: true,
-          detail: "",
-          eyebrow: node.branchKind === "if" ? "BRANCH" : "SWITCH",
-          ...(node.stage ? { stage: node.stage } : {}),
-          ...(node.stageNodeId ? { stageNodeId: node.stageNodeId } : {}),
-          ...(node.status ? { status: node.status } : {}),
-        },
-      );
+  const decision =
+    node.decision && !ctx.diagram && node.comment
+      ? { ...node.decision, detail: [node.decision.detail, node.comment].filter(Boolean).join(" · ") }
+      : node.decision;
+  const limit = node.branchKind === "round-limit";
+  const header: Box = limit
+    ? { width: 0, height: 0, entryId: node.id, exitId: node.id, terminates: false, draw() {} }
+    : node.checks
+      ? measureChecks(ctx, node, measureSequence, targets)
+      : measureCard(
+          ctx,
+          decision ?? {
+            type: "card",
+            kind: node.branchKind === "switch" ? "switch" : "if",
+            id: node.id,
+            title: node.title,
+            compact: true,
+            detail: "",
+            eyebrow: node.branchKind === "if" ? "Condition" : "Switch",
+            ...(node.stage ? { stage: node.stage } : {}),
+            ...(node.stageNodeId ? { stageNodeId: node.stageNodeId } : {}),
+            ...(node.status ? { status: node.status } : {}),
+          },
+        );
   const lanes = node.lanes.map((lane) => {
     const body = measureSequence(lane.steps);
     const labels = node.checks ? [] : (lane.labels ?? [lane.label]);
@@ -93,7 +100,7 @@ export function measureBranch(
     return { body, width, labels, lane, offset: 0 };
   });
   const totalCols = lanes.reduce((acc, l) => acc + l.width + COL_GAP, 0) - COL_GAP;
-  const branchGap = 28 + Math.max(1, ...lanes.map((l) => l.labels.length)) * 24;
+  const branchGap = (ctx.diagram ? 36 : 28) + Math.max(1, ...lanes.map((l) => l.labels.length)) * 24;
   for (const [i, item] of lanes.entries()) {
     const prev = lanes[i - 1];
     if (prev?.lane.fallthrough) item.offset = prev.offset + prev.body.height + 40;
@@ -135,19 +142,34 @@ export function measureBranch(
         const empty = !lane.steps.length;
         const tail = empty ? `V${endY - 12}H${x}V${endY - 2}` : `V${top - 2}`;
         const prefix = node.id + "-" + index;
-        const [first, ...more] = labels.map((text, j) => ({ x: mid, y: startY + 28 + 24 * j, text }));
+        const [first, ...more] = labels.map((text, j) => ({
+          x: mid,
+          y: startY + (ctx.diagram ? 34 : 28) + 24 * j,
+          text,
+        }));
         if (node.checks && empty)
           pushEdge(prefix + "-pass", node.id, join(top), "join", undefined, target, node.id, "join");
         if (first)
           pushEdge(
             prefix + "-branch",
             target,
-            `M${x} ${startY}v12H${mid}${tail}`,
+            `M${x} ${startY}${limit ? "" : "v12"}H${mid}${tail}`,
             "branch",
             { ...first, ...(more.length ? { more } : {}) },
             header.entryId,
             target,
-            node.decision ? "choice" : "condition",
+            node.decision
+              ? "choice"
+              : limit
+                ? "round-limit"
+                : lane.caseKind === "unmatched"
+                  ? "switch-fallthrough"
+                  : empty
+                    ? "branch-skip"
+                    : node.branchKind === "switch"
+                      ? "switch-case"
+                      : "if-branch",
+            lane.routeId,
           );
         const switchBreakPoints: FlowHooks["switchBreakPoints"] = node.branchKind === "switch" ? [] : undefined;
         body.draw(mid, top, switchBreakPoints ? { ...hooks, switchBreakPoints } : hooks);
@@ -174,7 +196,7 @@ export function measureBranch(
               undefined,
               body.exitId,
               node.id,
-              "join",
+              "branch-join",
             );
           }
         }
@@ -190,7 +212,7 @@ export function measureBranch(
             undefined,
             pt.id,
             node.id,
-            "break",
+            "switch-break",
           );
         });
         cursorX += width + COL_GAP;
@@ -202,6 +224,7 @@ export function measureBranch(
 export function measureFrame(ctx: DrawContext, node: DisplayFrameNode, inner: Box, update?: Box): Box {
   const { scene, statusById, pushEdge } = ctx;
   const loop = node.frameKind === "loop";
+  const forkEntry = loop && ctx.diagram && node.steps[0]?.type === "parallel" && !node.steps[0].mapped;
   const padX = loop ? 24 : 18;
   const frameW = Math.max(
     CARD_WIDTH + 2 * padX,
@@ -223,16 +246,31 @@ export function measureFrame(ctx: DrawContext, node: DisplayFrameNode, inner: Bo
         bottom = top + inner.height,
         frameBottom = y + height;
       if (node.status) statusById.set(node.id, node.status);
+      if (forkEntry)
+        pushEdge(
+          node.id + "-entry",
+          inner.entryId,
+          `M${x} ${y}V${top}`,
+          "flow",
+          undefined,
+          node.id,
+          inner.entryId,
+          "loop-entry",
+        );
       scene.frames.push({
         id: node.id + "-frame",
         nodeId: node.id,
         kind: node.frameKind,
+        ...(node.stage ? { stage: node.stage, stageNodeId: node.stageNodeId! } : {}),
         ...(node.status ? { status: node.status } : {}),
         x: frameX,
         y,
         width: frameW,
         height,
-        title: truncateText(node.title, 44),
+        title:
+          forkEntry && node.bound !== undefined
+            ? `Loop · up to ${node.bound} ${node.bound === 1 ? "round" : "rounds"}`
+            : truncateText(node.title, Math.min(64, Math.floor((frameW - 30) / 7))),
         ...(node.subtitle ? { subtitle: truncateText(node.subtitle, 32) } : {}),
       });
       const scope: FlowHooks = { ...hooks, breakPoints: [], continuePoints: [] };
@@ -243,19 +281,18 @@ export function measureFrame(ctx: DrawContext, node: DisplayFrameNode, inner: Bo
         target = y + 18;
       const continues = scope.continuePoints!;
       const reachesUpdate = !inner.terminates || continues.length > 0;
-      let labeled = false;
-      const feedback = (id: string, from: string, path: string, mid: number) => {
+
+      const feedback = (id: string, from: string, path: string, transition: string) => {
         pushEdge(
           id,
           node.id,
-          path + `H${gutter}V${target}H${right + 2}`,
+          path + `H${gutter}V${target}H${forkEntry ? x + 2 : right + 2}`,
           "feedback",
-          labeled ? undefined : { x: gutter, y: Math.round((target + mid) / 2), text: "next iter" },
+          undefined,
           from,
           node.id,
-          "repeat",
+          transition,
         );
-        labeled = true;
       };
       if (update && reachesUpdate) {
         if (!inner.terminates)
@@ -273,7 +310,7 @@ export function measureFrame(ctx: DrawContext, node: DisplayFrameNode, inner: Bo
       }
       if (repeat && (update ? reachesUpdate : !inner.terminates)) {
         const last = update ? bottom + 34 + update.height : bottom;
-        feedback(node.id + "-feedback", update?.exitId || inner.exitId || node.id, `M${x} ${last}v12`, last);
+        feedback(node.id + "-feedback", update?.exitId || inner.exitId || node.id, `M${x} ${last}v12`, "loop-next");
       }
       continues.forEach((pt, i) => {
         const id = node.id + "-continue-" + i;
@@ -289,7 +326,7 @@ export function measureFrame(ctx: DrawContext, node: DisplayFrameNode, inner: Bo
             update?.entryId || node.id,
             "continue",
           );
-        } else feedback(id, pt.id, `M${pt.rightX} ${pt.midY}`, pt.midY);
+        } else feedback(id, pt.id, `M${pt.rightX} ${pt.midY}`, "loop-continue");
       });
       const left = frameX - 32;
       scope.breakPoints!.forEach((pt, i) => {
@@ -298,10 +335,10 @@ export function measureFrame(ctx: DrawContext, node: DisplayFrameNode, inner: Bo
           pt.id,
           `M${pt.leftX} ${pt.midY}H${left}V${frameBottom}H${x - 2}`,
           "flow",
-          i === 0 ? { x: left, y: Math.round((pt.midY + frameBottom) / 2), text: "exit loop" } : undefined,
+          undefined,
           pt.id,
           node.id,
-          "break",
+          "loop-exit",
         );
       });
     },

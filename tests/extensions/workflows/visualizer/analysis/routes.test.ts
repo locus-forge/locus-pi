@@ -12,7 +12,7 @@ const labels = (edge: SceneEdge) =>
 function preview(body: string) {
   const graph = extractWorkflowGraph(`export default async function run(dsl,input){${body}}`, "probe");
   const scene = layoutWorkflowGraph(graph.nodes);
-  const names = scene.cards.map((c) => c.lines.join(" "));
+  const names = scene.cards.filter((c) => c.kind !== "start").map((c) => c.lines.join(" "));
   const id = (title: string) => scene.cards.find((c) => c.lines.join(" ") === title)!.id;
   const routes = scene.edges.filter((e) => e.transition === "choice");
   const route = (text: string) => routes.find((e) => labels(e).includes(text));
@@ -23,11 +23,16 @@ it("collapses guards on the same immutable result, including a const alias, and 
   const v = preview(
     `for(let r=0;r<3;r++){${gate()}const alias=v;if(alias==="accept")return "ok";if("blocked"===v)return "stop";if(r===2)return "exhausted";${call("fix")}}`,
   );
-  expect(v.routes.map((e) => [e.fromId, e.toId])).toEqual(
-    ['"ok"', '"stop"', "Round limit"].map((name) => [v.id("gate"), v.id(name)]),
+  expect(v.routes.map((e) => [e.fromId, e.label?.text])).toEqual(
+    ["accept", "blocked", "revise"].map((label) => [v.id("gate"), label]),
   );
-  expect(v.route("revise")?.toId).toBe(v.id("Round limit"));
-  expect(v.scene.edges.flatMap(labels)).toContain("another round");
+  expect(v.route("accept")?.toId).toBe(v.id('"ok"'));
+  expect(v.route("blocked")?.toId).toBe(v.id('"stop"'));
+  const split = v.route("revise")!.toId;
+  expect(v.scene.edges.filter((e) => e.fromId === split).map((e) => [e.label?.text, e.toId])).toEqual([
+    ["limit reached", v.id('"exhausted"')],
+    ["another round", v.id("fix")],
+  ]);
   expect(v.repeats).toHaveLength(1);
 });
 it("keeps one continuation and groups equivalent outcomes with no extra fallback", () => {
@@ -115,7 +120,7 @@ it("honors both exits, inner loop scope, and writes to the counter", () => {
   expect(v.names).not.toContain("dead");
   expect(v.names).toContain("outer");
   expect(v.repeats).toHaveLength(2);
-  expect(v.scene.edges.find((e) => e.transition === "break")?.toId).toBe(v.scene.frames[1]?.nodeId);
+  expect(v.scene.edges.find((e) => e.transition === "loop-exit")?.toId).toBe(v.scene.frames[1]?.nodeId);
   expect(preview("for(let i=0;i<3;i++){i++;}").scene.frames[0]?.title).not.toContain("max");
 });
 it("evaluates collection producers and initializer only once, checks the condition before each pass", () => {
@@ -124,10 +129,10 @@ it("evaluates collection producers and initializer only once, checks the conditi
     const v = preview(source + "{" + call("consumer") + "}");
     expect(v.names).toEqual(["left", "right", "consumer"]);
     expect(v.scene.frames[0]?.title).toContain("2 items");
-    expect(v.scene.cards[1]!.y).toBeLessThan(v.scene.frames[0]!.y);
+    expect(v.scene.cards.find((c) => c.id === v.id("right"))!.y).toBeLessThan(v.scene.frames[0]!.y);
   }
   const init = preview('for(const flag=await dsl.agent("init",{label:"init"});flag;){break;}');
-  expect(init.scene.cards[0]!.y).toBeLessThan(init.scene.frames[0]!.y);
+  expect(init.scene.cards.find((c) => c.id === init.id("init"))!.y).toBeLessThan(init.scene.frames[0]!.y);
   const w = preview(
     `while((await dsl.agent("test",{label:"gate",choice:["a","b"]}))==="a"){${call("body")}}${call("after")}`,
   );
@@ -153,7 +158,7 @@ it("consumes successful returns at the callback boundary, stopping only the retu
     expect(v.scene.edges.some((e) => e.toId === v.id("done"))).toBe(true);
     expect(v.scene.edges.filter((e) => e.transition === "result").length).toBeGreaterThanOrEqual(2);
     if (expr.includes("pipeline")) expect(v.scene.edges.some((e) => e.toId === v.id("stage"))).toBe(true);
-    if (expr.includes("parallel")) expect(v.scene.bars.some((bar) => bar.role === "join")).toBe(true);
+    if (expr.includes("parallel")) expect(v.scene.edges.some((e) => e.transition === "parallel-join")).toBe(true);
   }
 });
 it.each([
@@ -164,15 +169,15 @@ it.each([
 ])("does not join an explicitly failed group through a healthy sibling: %s", (exit) => {
   const v = preview(`await dsl.parallel([async()=>{${exit}},async()=>{return true;}]);${call("unreachable")}`);
   expect(v.names).not.toContain("unreachable");
-  expect(v.scene.bars.some((b) => b.role === "join")).toBe(false);
+  expect(v.scene.edges.some((e) => e.transition === "parallel-join")).toBe(false);
 });
 it("uses identical multi-row choice positions in the live canvas and the standalone SVG", async () => {
   const { scene, graph } = preview(
     gate(["ready", "request_further_changes", "needs_more_context", "blocked", "failed", "x".repeat(100)]) +
       call("done"),
   );
-  const card = scene.cards[0]!;
-  const svg = renderSnapshotSvg(scene, flattenGraph(graph.nodes));
+  const card = scene.cards.find((c) => c.kind === "agent")!;
+  const svg = renderSnapshotSvg(scene);
   const { get } = await browser({ scene, graph, calls: [], status: "Source preview" }, "offline");
   const pills = get("map")
     .all()
@@ -189,13 +194,13 @@ it("uses identical multi-row choice positions in the live canvas and the standal
     rows.add(+rect.y!);
   }
   expect(rows.size).toBeGreaterThan(1);
-  expect(scene.cards[1]!.y).toBeGreaterThan(card.y + card.height);
+  expect(scene.cards.at(-1)!.y).toBeGreaterThan(card.y + card.height);
 });
 
 it("keeps a second condition under only the relevant answer", () => {
   const v = preview(gate() + 'if(v==="revise"&&input.previous==="revise")return "stalled";' + call("after"));
-  expect(v.route("revise")?.toId).toBe(v.id('input.previous==="revise"'));
-  expect(v.route("accept")?.toId).not.toBe(v.id('input.previous==="revise"'));
+  expect(v.route("revise")?.toId).toBe(v.id("input.previous = revise?"));
+  expect(v.route("accept")?.toId).not.toBe(v.id("input.previous = revise?"));
   expect(v.names.filter((n) => n === "after")).toHaveLength(1);
 });
 it("distinguishes inline results from saved child failure and keeps recorded calls outside source flow", () => {
@@ -204,8 +209,9 @@ it("distinguishes inline results from saved child failure and keeps recorded cal
   const { graph } = preview('await dsl.invokeWorkflow({child:"c",key:"k"});' + call("after"));
   graph.nodes[0]!.lanes = [preview("return {ok:false};").graph.nodes];
   graph.nodes.push({ id: "observed-0", kind: "agent", line: 0, endLine: 0, title: "Recorded", lanes: [] });
-  const scene = layoutWorkflowGraph(graph.nodes);
-  expect(scene.cards.map((c) => c.lines.join(" "))).toEqual(["{ok:false}", "Recorded"]);
+  expect(layoutWorkflowGraph(graph.nodes).cards.map((c) => c.kind)).toEqual(["start", "return"]);
+  const scene = layoutWorkflowGraph(graph.nodes, "run");
+  expect(scene.cards.map((c) => c.lines.join(" "))).toEqual(["▶ Start", "Return failed result", "Recorded"]);
   expect(scene.edges.some((e) => e.toId === "observed-0")).toBe(false);
 });
 it("preserves numeric enum identity when a string looks like the same value", () => {
@@ -254,7 +260,7 @@ it("distinguishes a statically impossible case from one entered by falling throu
   expect(v.route("c")).toBeUndefined();
   expect(v.scene.edges.some((e) => e.fromId === v.id("enter") && e.toId === v.id("maybe"))).toBe(true);
   const empty = preview(gate(["a", "b"]) + `switch(v){case "a":${call("work")}case "b":break;}${call("tail")}`);
-  expect(empty.scene.edges.filter((e) => e.fromId === empty.id("work"))).toMatchObject([{ transition: "join" }]);
+  expect(empty.scene.edges.filter((e) => e.fromId === empty.id("work"))).toMatchObject([{ transition: "branch-join" }]);
 });
 it("skips stages of an empty pipeline while retaining the next call", () => {
   const v = preview("await dsl.pipeline([],async()=>{" + call("never") + "return {ok:false};});" + call("tail"));
@@ -273,8 +279,10 @@ it("classifies shorthand and conditional results at their actual return", () => 
   const mixed = preview(
     "await dsl.parallel([async()=>{" + gate(["a", "b"]) + 'return v==="a"?{ok:false}:{ok:true};}]);' + call("done"),
   );
-  expect(mixed.scene.edges.filter((e) => e.transition === "result")).toMatchObject([{ fromId: mixed.id("{ok:true}") }]);
-  expect(mixed.scene.edges.some((e) => e.fromId === mixed.id("{ok:false}"))).toBe(false);
+  expect(mixed.scene.edges.filter((e) => e.transition === "result")).toMatchObject([
+    { fromId: mixed.id("Return result") },
+  ]);
+  expect(mixed.scene.edges.some((e) => e.fromId === mixed.id("Return failed result"))).toBe(false);
   expect(mixed.names).toContain("done");
 });
 it("uses the final choice property and keeps observed calls even outside predicted paths", () => {
@@ -283,11 +291,12 @@ it("uses the final choice property and keeps observed calls even outside predict
       call("tail"),
   );
   expect(v.names).toContain("tail");
-  expect(v.scene.cards[0]?.choices?.map((c) => c.label)).toEqual(["c", "d"]);
+  expect(v.scene.cards.find((c) => c.kind === "agent")?.choices?.map((c) => c.label)).toEqual(["c", "d"]);
   const { graph } = preview("return;" + call("recorded"));
   const observed = graph.nodes.at(-1)!;
   observed.status = "completed";
-  const scene = layoutWorkflowGraph(graph.nodes);
+  expect(layoutWorkflowGraph(graph.nodes).cards.some((c) => c.id === observed.id)).toBe(false);
+  const scene = layoutWorkflowGraph(graph.nodes, "run");
   expect(scene.cards.at(-1)).toMatchObject({
     id: observed.id,
     status: "completed",
@@ -312,4 +321,106 @@ it("keeps a possible success when a dynamic spread can override failure", () => 
   expect(preview("await dsl.parallel([async()=>{return {ok:false,...input};}]);" + call("tail")).names).toContain(
     "tail",
   );
+});
+it("does not treat a dynamic status expression as a literal failure", () => {
+  const v = preview(
+    "const blocked = input.status; await dsl.parallel([async()=>{return {status:blocked};}]);" + call("tail"),
+  );
+  expect(v.names).toContain("tail");
+});
+it.each([
+  '{ok:false, ["reason"]:"cap_reached"}',
+  '{["ok"]:false, reason:"cap_reached"}',
+  '{ok:false, reason:"cap_reached", diagnostics:await dsl.agent("why",{label:"cause"})}',
+])("keeps a failed callback and stops its group for %s", (result) => {
+  const v = preview("await dsl.parallel([async()=>{return " + result + ";}]);" + call("tail"));
+  expect(v.names).toContain("cap_reached");
+  expect(v.names).not.toContain("tail");
+  expect(v.scene.edges.some((e) => e.transition === "parallel-join")).toBe(false);
+});
+it("keeps a failed callback when the reason is itself an agent call", () => {
+  const v = preview(
+    'await dsl.parallel([async()=>{return {ok:false,reason:await dsl.agent("why",{label:"cause"})};}]);' + call("tail"),
+  );
+  expect(v.names).toContain("cause");
+  expect(v.names).not.toContain("tail");
+  expect(v.scene.edges.some((e) => e.transition === "parallel-join")).toBe(false);
+});
+it("retains a continuation when a computed key could override ok", () => {
+  const v = preview("await dsl.parallel([async()=>{return {ok:false,[input.key]:true};}]);" + call("tail"));
+  expect(v.names).toContain("tail");
+});
+function namedChoices(beforeGate: string) {
+  return preview(
+    'const choice = ["a","b"];' +
+      beforeGate +
+      'const verdict = await dsl.agent("pick",{label:"gate",choice});' +
+      'switch(verdict){case "a": return "one"; case "b": return "two";}' +
+      call("tail"),
+  );
+}
+it.each(['choice.push("c");', 'const alias=choice; alias[2]="c";', "customize({choice});"])(
+  "keeps an unmatched path when a named choice list can change: %s",
+  (edit) => {
+    const v = namedChoices(edit);
+    expect(v.names).toContain("tail");
+    expect(v.scene.edges.some((e) => e.toId === v.id("tail"))).toBe(true);
+    expect(v.scene.cards.find((c) => c.id === v.id("gate"))?.choices).toBeUndefined();
+  },
+);
+it("retains exhaustive routes when an unrelated binding changes", () => {
+  const v = namedChoices('{const choice=[]; choice.push("c");}');
+  expect(v.names).not.toContain("tail");
+  expect(v.routes.map((r) => r.label?.text)).toEqual(["a", "b"]);
+});
+it.each([
+  "result.ok=true;return result;",
+  "(result.ok)=true;return result;",
+  "const alias=result;alias.ok=true;return result;",
+  "const alias=result;alias.ok=true;return alias;",
+  "result.ok=true;return {...result};",
+  "edit(result);return result;",
+])("keeps the continuation after a mutable callback result: %s", (end) => {
+  const v = preview("await dsl.parallel([async()=>{const result={ok:false};" + end + "}]);" + call("tail"));
+  expect(v.names).toContain("tail");
+  expect(v.scene.edges.some((e) => e.transition === "parallel-join")).toBe(true);
+});
+it("still stops the group on an unchanged named failure", () => {
+  const v = preview("await dsl.parallel([async()=>{const result={ok:false};return result;}]);" + call("tail"));
+  expect(v.names).not.toContain("tail");
+});
+it("allows two agents to share a fixed list of choices", () => {
+  const v = namedChoices('await dsl.agent("pick",{label:"other",choice:choice});');
+  expect(v.names).not.toContain("tail");
+  expect(v.routes.map((r) => r.label?.text)).toEqual(["a", "b"]);
+});
+it("retains a shared list of workflow keys in the inspector", () => {
+  const body =
+    'const keys=["first","second"];' +
+    ["first", "second"].map((name) => 'await dsl.invokeWorkflow({child:"target",keys,key:"' + name + '"});').join("");
+  const { graph } = preview(body);
+  expect(graph.nodes.map((n) => n.options?.keys)).toEqual([
+    ["first", "second"],
+    ["first", "second"],
+  ]);
+});
+it("keeps parenthesized choice lists exhaustive, including repeated reads", () => {
+  const v = preview(
+    'const list=["a","b"];await dsl.agent("first",{label:"first",choice:(list)});' +
+      'const answer=await dsl.agent("again",{label:"again",choice:((list))});' +
+      'switch(answer){case "a": return "one"; case "b": return "two";}' +
+      call("tail"),
+  );
+  expect(v.names).not.toContain("tail");
+  expect(v.routes.map((r) => r.label?.text)).toEqual(["a", "b"]);
+});
+it("keeps explicit failure across repeated copies of the same unchanged result", () => {
+  const v = preview(
+    "await dsl.parallel([async()=>{const result={ok:false};return {...result,...result};}]);" + call("tail"),
+  );
+  expect(v.names).not.toContain("tail");
+});
+it("does not mistake a parenthesized logical alias for a read", () => {
+  const v = namedChoices('const alias = (choice) || [];alias.push("c");');
+  expect(v.names).toContain("tail");
 });

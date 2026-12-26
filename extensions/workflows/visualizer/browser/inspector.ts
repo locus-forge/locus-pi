@@ -6,61 +6,61 @@ function row(parent, key, value, preClass) {
   const pre = element(parent, "pre", typeof value === "object" ? JSON.stringify(value, null, 2) : value);
   if (preClass) pre.className = preClass;
 }
-function itemCategory(kind) {
-  if (kind === "user") return "user";
-  if (kind === "assistant" || kind === "recorded answer") return "assistant";
-  if (kind.startsWith("tool call") || kind.startsWith("tool result")) return "tool";
-  if (kind === "error") return "error";
-  if (kind === "compaction") return "compaction";
-  return "other";
-}
-function matchesDialogueFilter(item, mode, query) {
-  const cat = itemCategory(item.kind);
-  if (mode === "prompts" && cat !== "user") return false;
-  if (mode === "chat" && cat === "tool") return false;
-  if (!query) return true;
-  return (item.kind + "\n" + item.text).toLowerCase().includes(query);
-}
-function toggleExpanded(btn) {
-  const expanded = panel.dataset.expanded === "true";
-  if (expanded) delete panel.dataset.expanded;
+function toggleExpanded() {
+  if (panel.dataset.expanded === "true") delete panel.dataset.expanded;
   else panel.dataset.expanded = "true";
-  if (btn) {
-    btn.textContent = expanded ? "Expand" : "Collapse";
-    btn.setAttribute("aria-pressed", String(!expanded));
+  syncPanelSize();
+}
+
+function callPath(attempt) {
+  return "./api/runs/" + encodeURIComponent(attempt.evidenceRunId) + "/calls/" + encodeURIComponent(attempt.callId);
+}
+
+// Keep the frame mounted through unrelated state updates. Only a user action requests a full export.
+function piSessionView(a, overview) {
+  const path = callPath(a) + "/pi.html";
+  const actions = element(body, "div", null, "pi-actions");
+  const buttons = document.createElement("div");
+  buttons.className = "chips";
+  let frame;
+  function closeFrame() {
+    frame?.remove();
+    frame = undefined;
+    overview.hidden = false;
+    toggle.textContent = "View in Pi";
+    toggle.setAttribute("aria-pressed", "false");
+    refresh.hidden = true;
   }
-}
-function buildDialogueControls(session) {
-  const controls = element(session.shell, "div", null, "dialogue-controls");
-  const chips = element(controls, "div", null, "chips");
-  const chipSpecs = [
-    ["all", "All"],
-    ["chat", "Chat"],
-    ["prompts", "Prompts"],
-  ];
-  session.chips = chipSpecs.map(([mode, label]) => {
-    const el = button(
-      chips,
-      label,
-      () => {
-        dialogueFilter = mode;
-        session.render();
-      },
-      dialogueFilter === mode,
-    );
-    el.dataset.filter = mode;
-    return [mode, el];
+  const toggle = button(buttons, "View in Pi", () => {
+    if (frame) return closeFrame();
+    frame = document.createElement("iframe");
+    frame.className = "pi-frame";
+    frame.setAttribute("title", "Pi session");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.src = path;
+    overview.hidden = true;
+    body.append(frame);
+    toggle.textContent = "Back to overview";
+    toggle.setAttribute("aria-pressed", "true");
+    refresh.hidden = false;
+    panel.scrollTop = 0;
   });
-  const search = element(controls, "input", null, "search-input");
-  search.type = "search";
-  search.placeholder = "Filter loaded messages…";
-  search.value = dialogueQuery;
-  search.oninput = () => {
-    dialogueQuery = search.value || "";
-    session.render();
+  const refresh = button(buttons, "Refresh", () => { if (frame) frame.src = path; });
+  refresh.hidden = true;
+  const tab = button(buttons, "Open in new tab", () => window.open(path, "_blank", "noopener,noreferrer"));
+  tab.setAttribute("title", "Open Pi session in a new tab");
+  return (status) => {
+    if (isOfflineMode() || status !== "ready") {
+      if (frame) closeFrame();
+      buttons.remove();
+      if (isOfflineMode() && status === "ready" && state.runId && !state.truncated && !actions.children.length) {
+        element(actions, "p", "Full Pi session: /workflows view " + state.runId, "muted");
+      }
+    } else if (!actions.children.length) actions.append(buttons);
   };
-  session.search = search;
 }
+
 function createDialogueSession(a, t, identity) {
   const shell = document.createElement("div");
   const session = {
@@ -69,56 +69,33 @@ function createDialogueSession(a, t, identity) {
     telemetry: t,
     shell,
     items: [],
-    nextCursor: null,
+    expanded: new Set(),
+    complete: false,
     statusMessage: null,
     chips: [],
     search: null,
     itemsBox: null,
     footerBox: null,
-    refresh: () => {},
     sync: () => {},
-    render: () => {},
+    render: () => renderDialogueList(session),
   };
   buildDialogueControls(session);
   session.itemsBox = element(shell, "div");
   session.footerBox = element(shell, "div");
 
-  session.render = () => {
-    for (const [mode, chip] of session.chips) chip.setAttribute("aria-pressed", String(dialogueFilter === mode));
-    if (session.search && session.search.value !== dialogueQuery) session.search.value = dialogueQuery;
-    session.itemsBox.replaceChildren();
-    const q = (dialogueQuery || "").trim().toLowerCase();
-    const visible = session.items.filter((item) => matchesDialogueFilter(item, dialogueFilter, q));
-    if (visible.length) {
-      for (const item of visible) {
-        const cat = itemCategory(item.kind);
-        const block = element(session.itemsBox, "article", null, "msg-" + cat);
-        element(block, "strong", item.kind);
-        element(block, "pre", item.text);
-      }
-    } else if (session.items.length) {
-      element(session.itemsBox, "p", "No loaded messages match the current filter.", "muted");
-    } else if (session.statusMessage) {
-      element(session.itemsBox, "p", session.statusMessage);
-    }
-  };
-
   let cursor = 0,
     loading = false,
     replaceOnNextPage = false,
-    pendingReset = false,
-    moreBtn = null,
-    unloadedNote = null;
+    pendingReset = false;
 
   function clearDialogue(message) {
     session.items = [];
-    session.nextCursor = null;
+    session.complete = false;
     session.statusMessage = message;
     cursor = 0;
     replaceOnNextPage = false;
     pendingReset = false;
     session.footerBox.replaceChildren();
-    moreBtn = unloadedNote = null;
   }
 
   function loadOfflineExcerpt() {
@@ -128,6 +105,7 @@ function createDialogueSession(a, t, identity) {
     clearDialogue(null);
     if (excerpt?.items?.length && tStatus !== "unavailable") {
       session.items = excerpt.items.slice();
+      session.complete = true;
     } else if (tStatus === "unavailable") {
       session.statusMessage = "unavailable";
     } else if ((tStatus === "ready" || tStatus === "replayed") && state.truncated && state.runId) {
@@ -141,50 +119,30 @@ function createDialogueSession(a, t, identity) {
   async function page() {
     if (loading || isOfflineMode()) return;
     loading = true;
-    const cur = session.attempt;
-    const path =
-      "./api/runs/" +
-      encodeURIComponent(cur.evidenceRunId) +
-      "/calls/" +
-      encodeURIComponent(cur.callId) +
-      "/transcript?cursor=" +
-      cursor +
-      "&limit=40";
     try {
-      const data = await json(path);
-      if (dialogue !== session || isOfflineMode()) return;
-      if (replaceOnNextPage) {
-        session.items = data.items.slice();
-        replaceOnNextPage = false;
-      } else if (data.items.length) {
-        session.items.push(...data.items);
-      }
-      cursor = session.items.length;
-      session.statusMessage = session.items.length ? null : data.status;
-      session.nextCursor = data.nextCursor;
-      session.render();
       session.footerBox.replaceChildren();
-      moreBtn = null;
-      unloadedNote = null;
-      if (data.nextCursor != null) {
-        unloadedNote = element(
-          session.footerBox,
-          "p",
-          "Unloaded pages remain — filter applies to loaded messages.",
-          "muted",
-        );
-        moreBtn = button(session.footerBox, "More messages", () => {
-          moreBtn?.remove();
-          unloadedNote?.remove();
-          moreBtn = unloadedNote = null;
-          cursor = data.nextCursor;
-          page();
-        });
-      }
+      do {
+        const data = await json(callPath(session.attempt) + "/transcript?cursor=" + cursor + "&limit=40");
+        if (dialogue !== session || isOfflineMode() || pendingReset) return;
+        if (replaceOnNextPage) {
+          session.items = [];
+          replaceOnNextPage = false;
+        }
+        session.items.push(...data.items);
+        cursor = session.items.length;
+        session.complete = data.nextCursor == null;
+        session.statusMessage = session.items.length ? null : data.status;
+        if (!session.complete && (!data.items.length || data.nextCursor !== cursor)) throw Error("Invalid transcript page");
+      } while (!session.complete);
+      session.render();
     } catch {
       if (dialogue === session && !isOfflineMode()) {
         if (replaceOnNextPage) clearDialogue("Transcript unavailable");
         else if (!session.items.length) session.statusMessage = "Transcript unavailable";
+        else {
+          element(session.footerBox, "p", "Some messages could not be loaded.", "muted");
+          button(session.footerBox, "Retry", page);
+        }
         session.render();
       }
     } finally {
@@ -198,15 +156,13 @@ function createDialogueSession(a, t, identity) {
     }
   }
 
-  session.refresh = () => {
-    if (!moreBtn && !isOfflineMode()) page();
-  };
   session.sync = (nextA, nextT) => {
     const prevTerminal = session.attempt.terminal;
     const prevStatus = session.telemetry.status;
     session.attempt = nextA;
     session.telemetry = nextT;
     if (isOfflineMode()) {
+      if (prevStatus !== nextT.status || !prevTerminal) session.expanded.clear();
       loadOfflineExcerpt();
       return;
     }
@@ -219,7 +175,7 @@ function createDialogueSession(a, t, identity) {
         page();
       }
     } else if (!nextA.terminal) {
-      session.refresh();
+      page();
     } else {
       session.render();
     }
@@ -241,28 +197,18 @@ function renderChildDisposition(parent, cardMeta) {
   if (cd.status) badge.dataset.status = cd.status;
 }
 
-function renderAttemptTop(top, n, cardMeta, calls, a) {
+function renderAttemptTop(top, cardMeta, calls, a) {
   top.replaceChildren();
-  const metaLine = [
-    cardMeta?.stage ? "stage · " + cardMeta.stage : "",
-    cardMeta?.subworkflow || "",
-    n.kind + (n.line ? " · lines " + n.line + "–" + n.endLine : ""),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  element(top, "small", metaLine);
   renderChildDisposition(top, cardMeta);
 
   if (calls.length > 1) {
     const tabs = element(top, "div", null, "tabs");
-    for (const c of calls)
+    for (const [index, c] of calls.entries())
       button(
         tabs,
-        (c.slotKey !== logical.slotKey ? c.slotKey + " · " : "") + "iter " + c.iteration,
+        "iter " + (index + 1),
         () => {
-          logical = c;
-          physical = undefined;
-          inspect();
+          jumpToCall(c);
         },
         logical === c,
       );
@@ -285,18 +231,21 @@ function renderAttemptTop(top, n, cardMeta, calls, a) {
   const statusPill = element(strip, "span", statusBadge(a.status) || a.status, "badge");
   statusPill.dataset.status = a.status;
   element(strip, "span", timer(a)).id = "clock";
-  const execSummary = [a.executedModel, a.thinking].filter(Boolean).join(" · ");
-  if (execSummary) element(strip, "span", "Executed: " + execSummary);
-  const reqSummary = [a.modelRole, a.requestedModel && a.requestedModel !== a.executedModel ? a.requestedModel : ""]
-    .filter(Boolean)
-    .join(" · ");
-  if (reqSummary) element(strip, "span", "Requested: " + reqSummary);
-
-  // 1. Outcome / Final Result
-  if (a.choiceDecision) row(top, "Decision", a.choiceDecision);
+  if (a.usage) element(strip, "span", a.usage.totalTokens.toLocaleString("en-US") + " tokens");
+  const model = a.executedModel?.split("/").at(-1);
+  if (model) element(strip, "span", model);
+  if (a.choiceDecision) {
+    element(top, "h3", "Final result");
+    const decision = element(top, "div", null, "result-box verdict");
+    element(decision, "strong", a.choiceDecision.value);
+    element(decision, "span", decisionLabel(a.choiceDecision), "muted");
+  }
   if (a.error || a.failureCause) row(top, "Failure", a.error || a.failureCause, "failure-box");
+  if (a.choiceDecision) return;
   if (a.resultText && !a.resultPartial) {
-    row(top, "Final result", a.resultText, "result-box");
+    element(top, "h3", "Final result");
+    const box = element(top, "div", null, "result-box md-body");
+    renderMarkdown(box, a.resultText);
     const notes = [
       a.replayed ? "Replayed from " + (a.replaySourceRunId || "prior run") : "",
       a.resultTruncated ? "Preview truncated" : "",
@@ -305,7 +254,9 @@ function renderAttemptTop(top, n, cardMeta, calls, a) {
       .join(" · ");
     if (notes) element(top, "p", notes, "muted");
   } else if (a.resultText && a.resultPartial) {
-    row(top, "Partial output", a.resultText, "result-box partial");
+    element(top, "h3", "Partial output");
+    const box = element(top, "div", null, "result-box partial md-body");
+    renderMarkdown(box, a.resultText);
   } else if (a.resultUnavailable) {
     element(top, "h3", "Final result");
     element(top, "p", "Verified final answer artifact is unavailable.", "muted");
@@ -317,81 +268,72 @@ function renderAttemptTop(top, n, cardMeta, calls, a) {
   }
 }
 
-function renderAttemptBottom(bottom, n, wrapper, a, t) {
+function renderAttemptBottom(bottom, a) {
   bottom.replaceChildren();
-  // 3. Sent Prompt
-  if (a.requestText) {
-    row(bottom, "Sent prompt", a.requestText);
-    if (a.requestTruncated) element(bottom, "p", "Sent prompt truncated.", "muted");
-  }
-
-  // 4. Source & Technical Telemetry (collapsible)
   const details = element(bottom, "details");
-  if (techOpen) details.open = true;
-  details.ontoggle = () => {
-    techOpen = Boolean(details.open);
-  };
-  element(details, "summary", "Source & technical telemetry");
-  row(details, "Prompt template", n.prompt);
-  row(details, "Declared options", n.options);
-  row(details, "Routes", n.routes?.join(" · "));
-  row(details, "Coverage", n.badge || wrapper?.badge);
-  row(details, "Label", n.label);
-  row(
-    details,
-    "Requested",
-    [a.requestedModel, a.modelRole, a.requireModelRole ? "required" : ""].filter(Boolean).join(" · "),
-  );
-  row(details, "Executed", [a.executedModel, a.thinking, a.modelRoleFallback].filter(Boolean).join(" · "));
-  if (!a.replayed) {
-    row(details, "Context", context(t));
-    row(
-      details,
-      "Compactions",
-      t.compactionCount + (t.tokensBefore.length ? " · tokensBefore " + t.tokensBefore.join(", ") : ""),
-    );
+  details.open = techOpen;
+  details.ontoggle = () => { techOpen = details.open; };
+  element(details, "summary", "Details");
+  const facts = element(details, "dl", null, "call-facts");
+  function fact(key, value) {
+    if (!value) return;
+    element(facts, "dt", key);
+    element(facts, "dd", value);
   }
-  row(details, "Output acceptance", a.outputAcceptance);
-  row(details, "Evidence", a.evidenceRunId + " / " + a.callId + (a.round ? " · journal round " + a.round : ""));
+  fact("Model", [a.executedModel, a.thinking].filter(Boolean).join(" · "));
+  if (a.usage) {
+    fact("Tokens", a.usage.input.toLocaleString("en-US") + " in · " + a.usage.output.toLocaleString("en-US") + " out");
+  }
+  if (a.telemetry.compactionCount) fact("Compactions", a.telemetry.compactionCount);
+  fact("Call", a.evidenceRunId + " / " + a.callId);
 }
 
 function inspect() {
+  if (selectedEdgeId) {
+    const edgeEntry = edges.get(selectedEdgeId);
+    if (!edgeEntry) {
+      closePanel();
+      return;
+    }
+    inspectEdge(edgeEntry.edge);
+    return;
+  }
   const n = nodes.get(selected);
   if (!n) return;
-  const cardMeta = cards.get(selected)?.card;
+  const cardMeta = displayedCard(selected, logical?.id);
   const wrapper = cardMeta?.wrapperId ? nodes.get(cardMeta.wrapperId) : undefined;
   byId("heading").textContent = cardTitle(selected);
 
   const calls = state.calls.filter((c) => c.nodeId === selected);
-  if (n.kind !== "agent" || !calls.length) {
+  if (n.kind !== "agent") {
+    inspectStructuralNode(n, cardMeta);
+    return;
+  }
+  if (!calls.length) {
     mounted = undefined;
     dialogue = undefined;
     body.replaceChildren();
-    const metaLine = [
-      cardMeta?.stage ? "stage · " + cardMeta.stage : "",
-      cardMeta?.subworkflow || "",
-      n.kind + (n.line ? " · lines " + n.line + "–" + n.endLine : ""),
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    element(body, "small", metaLine);
     renderChildDisposition(body, cardMeta);
-    if (n.kind !== "agent") {
-      row(body, "Coverage", n.badge);
-      if (n.kind === "phase") row(body, "Stage", state.graph.meta.phases.find((p) => p.title === n.title)?.detail);
-      row(body, "Child", n.child);
-      row(body, "Key", n.key);
-      row(body, "Label", n.label);
-      row(body, "Declared options", n.options);
-      row(body, "Routes", n.routes?.join(" · "));
+    if (state.runId) element(body, "p", "Not reached in this run", "info-card");
+    const stage = state.graph.meta.phases?.find((p) => p.title === cardMeta?.stage);
+    const description = n.comment || wrapper?.comment || wrapper?.description || stage?.detail;
+    if (description) element(body, "p", description, "prose-note");
+    const source = state.runId ? element(body, "details") : body;
+    if (state.runId) element(source, "summary", "Step details");
+    if (!state.runId) {
+      row(body, "Prompt template", n.prompt);
+      row(body, "Choices", n.routes?.join(" · "));
+      row(body, "Model role", n.options?.modelRole);
       return;
     }
-    element(body, "p", "Pre-run preview · not executed yet", "muted");
-    row(body, "Coverage", n.badge || wrapper?.badge);
-    row(body, "Label", n.label);
-    row(body, "Declared options", n.options);
-    row(body, "Routes", n.routes?.join(" · "));
-    row(body, "Prompt template", n.prompt);
+    row(source, "Stage", cardMeta?.stage);
+    row(source, "Subworkflow", cardMeta?.subworkflow);
+    if (n.line) row(source, "Source lines", n.line + "–" + n.endLine);
+    if (state.runId) row(source, "Coverage", n.badge || wrapper?.badge);
+    row(source, "Label", n.label);
+    row(source, "Declared options", n.options);
+    row(source, "Routes", n.routes?.join(" · "));
+    row(source, "Prompt template", n.prompt);
     return;
   }
 
@@ -401,56 +343,23 @@ function inspect() {
     t = a.telemetry;
   const attemptKey = JSON.stringify([selected, logical.id, a.evidenceRunId, a.callId]);
 
-  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
-  const wasSearchFocused = Boolean(dialogue?.search && activeEl === dialogue.search);
-  const selStart = wasSearchFocused ? dialogue.search.selectionStart : null;
-  const selEnd = wasSearchFocused ? dialogue.search.selectionEnd : null;
-
-  if (mounted?.key === attemptKey && dialogue?.identity === attemptKey) {
-    renderAttemptTop(mounted.top, n, cardMeta, calls, a);
-    if (isOfflineMode() && mounted.openTabBtn) {
-      mounted.openTabBtn.remove();
-      mounted.openTabBtn = null;
-    }
-    dialogue.sync(a, t);
-    renderAttemptBottom(mounted.bottom, n, wrapper, a, t);
-  } else {
+  if (mounted?.key !== attemptKey || dialogue?.identity !== attemptKey) {
     body.replaceChildren();
-    const top = element(body, "div", null, "meta-slot");
-    top.id = "meta-slot";
-    const dialogueSlot = element(body, "div", null, "dialogue-slot");
-    dialogueSlot.id = "dialogue-slot";
-    const bottom = element(body, "div", null, "tail-slot");
-    bottom.id = "tail-slot";
-
-    renderAttemptTop(top, n, cardMeta, calls, a);
-    const dHead = element(dialogueSlot, "div", null, "dialogue-head");
-    element(dHead, "h3", "Dialogue");
-    const actions = element(dHead, "div", null, "chips");
-    const isExpanded = panel.dataset.expanded === "true";
-    const expandBtn = button(actions, isExpanded ? "Collapse" : "Expand", () => toggleExpanded(expandBtn), isExpanded);
-    let openTabBtn = null;
-    if (!isOfflineMode() && typeof window !== "undefined" && typeof window.open === "function") {
-      openTabBtn = button(actions, "Open in new tab", () => {
-        window.open("./?call=" + encodeURIComponent(a.evidenceRunId + "/" + a.callId), "_blank", "noopener");
-      });
-    }
+    techOpen = false;
+    const overview = document.createElement("div");
+    body.append(overview);
+    const syncPi = piSessionView(a, overview);
+    const top = element(overview, "div", null, "meta-slot");
+    element(overview, "h3", "Dialogue");
     const session = createDialogueSession(a, t, attemptKey);
-    dialogueSlot.append(session.shell);
-    renderAttemptBottom(bottom, n, wrapper, a, t);
-    mounted = { key: attemptKey, top, dialogueSlot, bottom, openTabBtn };
+    overview.append(session.shell);
+    const bottom = element(overview, "div", null, "tail-slot");
+    mounted = { key: attemptKey, top, bottom, syncPi };
+  } else {
+    dialogue.sync(a, t);
   }
-
-  if (
-    wasSearchFocused &&
-    dialogue?.search &&
-    typeof document !== "undefined" &&
-    document.activeElement !== dialogue.search
-  ) {
-    dialogue.search.focus?.();
-    if (selStart != null && selEnd != null && typeof dialogue.search.setSelectionRange === "function") {
-      dialogue.search.setSelectionRange(selStart, selEnd);
-    }
-  }
+  mounted.syncPi(t.status);
+  renderAttemptTop(mounted.top, cardMeta, calls, a);
+  renderAttemptBottom(mounted.bottom, a);
 }
 `;

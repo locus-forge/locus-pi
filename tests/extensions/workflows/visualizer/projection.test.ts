@@ -376,10 +376,11 @@ it("applies enclosing invokeWorkflow disposition precedence over inner agent sta
   root.log("log", { source: "runtime", message: link(failedChild, "fail") });
   root.log("log", { source: "runtime", message: link(badChild, "bad") });
   const state = projectWorkflowRun(root.input);
-  const svg = renderSnapshotSvg(state.scene, flattenGraph(state.graph.nodes));
-  const skipCard = state.scene.cards.find((c) => c.subworkflow === "workflow · boundaries")!;
-  const failCard = state.scene.cards.find((c) => c.subworkflow === "workflow · style")!;
-  const badCard = state.scene.cards.find((c) => c.kind === "invokeWorkflow" && c.lines.join(" ") === "tamper")!;
+  const svg = renderSnapshotSvg(state.runOverview!);
+  expect(JSON.stringify(state.scene)).not.toMatch(/"status"|"childDisposition"|reused prior run|· failed|· skipped/u);
+  const skipCard = state.runOverview!.cards.find((c) => c.subworkflow === "workflow · boundaries")!;
+  const failCard = state.runOverview!.cards.find((c) => c.subworkflow === "workflow · style")!;
+  const badCard = state.runOverview!.cards.find((c) => c.kind === "invokeWorkflow" && c.lines.join(" ") === "tamper")!;
   expect(skipCard).toMatchObject({
     status: "skipped",
     statusLabel: "↷ skipped",
@@ -428,14 +429,14 @@ it("tracks recurring parallel group status across loop rounds and keeps ambiguou
   run.log("group_start", { groupId: "g2", groupKind: "parallel", groupTotal: 2, phase: "gate" });
   doneAgent(run, "r2", "review");
   run.log("agent_start", { callId: "c2", label: "checks", slotKey: "c" });
-  expect(projectWorkflowRun(run.input).scene.bars.map((b) => [b.role, b.status])).toEqual([
+  expect(projectWorkflowRun(run.input).runOverview!.bars.map((b) => [b.role, b.status])).toEqual([
     ["fork", "running"],
     ["join", "running"],
   ]);
   run.log("agent_end", { callId: "c2", label: "checks", slotKey: "c", status: "failed" });
   endGroup(run, "g2", "failed");
   run.settle("failed");
-  expect(projectWorkflowRun(run.input).scene.bars.map((b) => [b.role, b.status])).toEqual([
+  expect(projectWorkflowRun(run.input).runOverview!.bars.map((b) => [b.role, b.status])).toEqual([
     ["fork", "failed"],
     ["join", "failed"],
   ]);
@@ -455,7 +456,7 @@ it("tracks recurring parallel group status across loop rounds and keeps ambiguou
   multi.log("agent_start", { callId: "d1", label: "d", slotKey: "d" });
   expect(
     projectWorkflowRun(multi.input)
-      .scene.bars.filter((b) => b.role === "fork")
+      .runOverview!.bars.filter((b) => b.role === "fork")
       .map((b) => b.status),
   ).toEqual([undefined, "running"]);
   multi.log("agent_end", { callId: "d1", label: "d", slotKey: "d", status: "completed" });
@@ -469,11 +470,15 @@ it("tracks recurring parallel group status across loop rounds and keeps ambiguou
   const groupIds = flattenGraph(multiDone.graph.nodes)
     .filter((n) => n.kind === "parallel")
     .map((n) => n.id);
-  expect(multiDone.scene.bars.filter((b) => b.nodeId === groupIds[0]).map((b) => [b.role, b.status ?? ""])).toEqual([
+  expect(
+    multiDone.runOverview!.bars.filter((b) => b.nodeId === groupIds[0]).map((b) => [b.role, b.status ?? ""]),
+  ).toEqual([
     ["fork", ""],
     ["join", ""],
   ]);
-  expect(multiDone.scene.bars.filter((b) => b.nodeId === groupIds[1]).map((b) => [b.role, b.status ?? ""])).toEqual([
+  expect(
+    multiDone.runOverview!.bars.filter((b) => b.nodeId === groupIds[1]).map((b) => [b.role, b.status ?? ""]),
+  ).toEqual([
     ["fork", "failed"],
     ["join", "failed"],
   ]);
@@ -482,5 +487,5 @@ it("tracks recurring parallel group status across loop rounds and keeps ambiguou
   const unresolved = runFixture(multiSource, "unresolved-grp");
   doneAgent(unresolved, "c1", "c");
   doneAgent(unresolved, "d1", "d");
-  expect(projectWorkflowRun(unresolved.input).scene.bars.every((b) => b.status === undefined)).toBe(true);
+  expect(projectWorkflowRun(unresolved.input).runOverview!.bars.every((b) => b.status === undefined)).toBe(true);
 });

@@ -19,28 +19,34 @@ it("authenticates before state, then updates the selected card without resetting
     if (i < 2) run.log("agent_end", { ...request, status: i === 0 ? "failed" : "completed" });
   }
   const state = projectWorkflowRun(run.input);
-  const { get, fetch, events, close, history } = await browser(state, "live");
+  const { get, fetch, events, close, history } = await browser(state, "live", {
+    nextCursor: 1,
+    nextItems: [{ kind: "assistant", text: "second page" }],
+  });
   expect(fetch.mock.calls.map((c) => c[0])).toEqual(["./api/auth", "./api/state"]);
   expect(fetch.mock.calls[0]![1]).toMatchObject({ method: "POST", body: JSON.stringify({ capability: "cap_test" }) });
   expect(history.replaceState).toHaveBeenCalledWith(null, "", "/runs/root/");
+  // Start with the latest visit, then inspect an earlier physical retry.
   get("in").onclick!();
   const width = get("map").style.width;
-  const card = get("map").children.find((c) => c.attrs["data-node-id"] === state.calls[0]!.nodeId)!;
+  const visits = get("map").children.filter((c) => c.attrs["data-node-id"] === state.calls[0]!.nodeId);
+  const card = visits[0]!;
   const find = (text: string) =>
     get("body")
       .all()
       .find((c) => c.textContent === text);
-  card.onclick!();
+  visits[1]!.onclick!();
   await vi.waitFor(() => expect(find(hostile)).toBeDefined());
-  expect(fetch.mock.calls.at(-1)![0]).toBe("./api/runs/root/calls/call-2/transcript?cursor=0&limit=40");
-  find("More messages")!.onclick!();
+  expect(fetch.mock.calls.at(-2)![0]).toBe("./api/runs/root/calls/call-2/transcript?cursor=0&limit=40");
+  expect(find("second page")).toBeDefined();
   expect(fetch.mock.calls.at(-1)![0]).toContain("cursor=1");
   find("iter 1")!.onclick!();
   expect(fetch.mock.calls.at(-1)![0]).toContain("/call-1/");
   find("attempt 1/2")!.onclick!();
   expect(fetch.mock.calls.at(-1)![0]).toContain("/call-0/");
   state.calls[0]!.attempts[0]!.error = hostile;
-  state.graph.nodes[0]!.status = "failed";
+  state.runScene!.cards[1]!.status = "failed";
+  state.runScene!.cards[1]!.statusLabel = "✕ failed";
   state.graph.meta.name = hostile;
   events.get("state")!({ data: JSON.stringify(state) });
   expect(get("map").children).toContain(card);
@@ -117,7 +123,7 @@ it("supports pointer drag-to-pan without clearing selection, click-outside close
   expect(cards[1]!.attrs["aria-pressed"]).toBe("false");
 });
 
-it("renders Final result, Sent prompt vs Prompt template, dialogue filter chips + search, Expand, Open in new tab, and ?call deep-link", async () => {
+it("renders a compact result, filters and Pi session in a sandbox or new tab for a ?call deep-link", async () => {
   const source = `export default async function run({agent}, input) { return agent(\`Template: \${input}\`, { label: "review", title: "Review change" }); }`;
   const run = runFixture(source);
   const answer = run.store.recordAgentEvidence({
@@ -139,7 +145,7 @@ it("renders Final result, Sent prompt vs Prompt template, dialogue filter chips 
     { kind: "tool result · read_file", text: "file contents here" },
     { kind: "assistant", text: "Final narrative explanation" },
   ];
-  const { get, open } = await browser(state, "live", {
+  const { get, open, events } = await browser(state, "live", {
     search: "?call=" + encodeURIComponent("root/call-1"),
     transcriptItems: dialogueItems,
     nextCursor: 4,
@@ -155,25 +161,18 @@ it("renders Final result, Sent prompt vs Prompt template, dialogue filter chips 
 
   await vi.waitFor(() => expect(findText("file contents here")).toBeDefined());
 
-  // Final result and Sent prompt are top-level; Prompt template sits inside <details>.
+  // Keep the task in the transcript, with just a short set of facts below it.
   expect(findText("Final result")).toBeDefined();
   expect(findText("VERDICT: READY")).toBeDefined();
-  expect(findText("Sent prompt")).toBeDefined();
+  expect(findText("Sent prompt")).toBeUndefined();
   expect(findText("Resolved user prompt for PR #131")).toBeDefined();
-  const details = get("body")
-    .all()
-    .find((el) => el.tag === "details")!;
-  expect(details.all().some((el) => el.textContent === "Prompt template")).toBe(true);
-  expect(details.all().some((el) => el.textContent.includes("Template:"))).toBe(true);
+  const details = bodyAll(get).find((el) => el.tag === "details")!;
+  expect(details.open).toBe(false);
+  expect(details.all()).toContain(findText("Details"));
+  expect(details.all().some((el) => el.textContent.includes("Template:"))).toBe(false);
+  expect(findText("More messages")).toBeUndefined();
 
-  // Unloaded pages note is shown when nextCursor != null.
-  expect(
-    get("body")
-      .all()
-      .some((el) => el.textContent.includes("Unloaded pages remain")),
-  ).toBe(true);
-
-  // Filter chips: All -> Chat (hides tools) -> Prompts (user only).
+  // The final value from the journal can differ from the assistant's narrative.
   findText("Chat")!.onclick!();
   expect(findText("file contents here")).toBeUndefined();
   expect(findText("Final narrative explanation")).toBeDefined();
@@ -181,9 +180,11 @@ it("renders Final result, Sent prompt vs Prompt template, dialogue filter chips 
     get("body")
       .all()
       .filter((el) => el.tag === "article"),
-  ).toHaveLength(2);
+  ).toHaveLength(3);
 
-  findText("Prompts")!.onclick!();
+  const sender = bodyAll(get).find((el) => el.tag === "select")!;
+  sender.value = "User";
+  sender.oninput!();
   expect(findText("Final narrative explanation")).toBeUndefined();
   expect(
     get("body")
@@ -192,6 +193,8 @@ it("renders Final result, Sent prompt vs Prompt template, dialogue filter chips 
   ).toHaveLength(1);
 
   // Instant search filters loaded messages.
+  sender.value = "all";
+  sender.oninput!();
   findText("All")!.onclick!();
   const searchInput = get("body")
     .all()
@@ -205,11 +208,25 @@ it("renders Final result, Sent prompt vs Prompt template, dialogue filter chips 
   ).toHaveLength(1);
   expect(findText('{"path":"layout.ts"}')).toBeDefined();
 
-  // Collapse / Expand toggle and Open in new tab action (no href attribute!).
-  findText("Collapse")!.onclick!();
-  expect(get("panel").dataset.expanded).toBeUndefined();
+  const route = "./api/runs/root/calls/call-1/pi.html";
+  const frame = () => bodyAll(get).find((el) => el.tag === "iframe");
+  expect(frame()).toBeUndefined();
   findText("Open in new tab")!.onclick!();
-  expect(open).toHaveBeenCalledWith("./?call=root%2Fcall-1", "_blank", "noopener");
+  expect(open).toHaveBeenCalledWith(route, "_blank", "noopener,noreferrer");
+  findText("View in Pi")!.onclick!();
+  const firstFrame = frame()!;
+  expect(firstFrame.attrs.sandbox).toBe("allow-scripts");
+  expect(firstFrame).toMatchObject({ src: route });
+  events.get("state")!({ data: JSON.stringify(state) });
+  expect(frame()).toBe(firstFrame);
+  findText("Back to overview")!.onclick!();
+  expect(frame()).toBeUndefined();
+  expect(searchInput.value).toBe("layout.ts");
+  findText("View in Pi")!.onclick!();
+  events.get("terminal")!({ data: JSON.stringify({ ...state, excerpts: [] }) });
+  expect(frame()).toBeUndefined();
+  expect(findText("View in Pi")).toBeUndefined();
+  expect(findText("Open in new tab")).toBeUndefined();
 });
 
 it("makes no requests offline and fetches no evidence on denied authentication", async () => {
@@ -250,8 +267,8 @@ it("replaces previous transcript error placeholders instead of stacking duplicat
   const decidedState = projectWorkflowRun(run.input);
   events.get("state")!({ data: JSON.stringify(decidedState) });
   const bodyElements = get("body").all();
-  expect(bodyElements.some((c) => c.tag === "h3" && c.textContent === "Decision")).toBe(true);
-  expect(bodyElements.some((c) => c.tag === "pre" && c.textContent.includes('"value": "revise"'))).toBe(true);
+  expect(bodyElements.some((c) => c.tag === "h3" && c.textContent === "Final result")).toBe(true);
+  expect(bodyElements.some((c) => c.tag === "strong" && c.textContent === "revise")).toBe(true);
 });
 
 it("preserves dialogue search focus, caret selection, filter, scroll, and zoom across SSE updates and keeps dialogue readable after terminal shutdown", async () => {

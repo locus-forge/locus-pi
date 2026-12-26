@@ -1,8 +1,10 @@
+import { wrap, truncateText } from "./text.js";
 import type { DisplayCardNode, DisplayChoice } from "./scene.js";
 import type { Scene, SceneEdge } from "../layout.js";
 
 export type DrawContext = {
   scene: Scene;
+  diagram: boolean;
   statusById: Map<string, string>;
   pushEdge: (
     id: string,
@@ -13,6 +15,7 @@ export type DrawContext = {
     fromId?: string,
     toId?: string,
     transition?: string,
+    routeId?: string,
   ) => void;
 };
 export const CARD_WIDTH = 268;
@@ -59,41 +62,18 @@ export interface Box {
   draw: (x: number, y: number, hooks?: FlowHooks) => void;
 }
 
-function wrap(value: string, maxChars = 27, maxLines = 3): string[] {
-  const chars = Array.from(value.replace(/\s+/gu, " ").trim());
-  if (!chars.length) return [""];
-  const lines: string[] = [];
-  while (chars.length && lines.length < maxLines) {
-    if (chars.length <= maxChars) {
-      lines.push(chars.splice(0, chars.length).join("").trim());
-      break;
-    }
-    const space = chars.slice(0, maxChars + 1).lastIndexOf(" ");
-    lines.push(
-      chars
-        .splice(0, space >= 6 ? space : maxChars)
-        .join("")
-        .trim(),
-    );
-    while (chars[0] === " ") chars.shift();
-  }
-  if (chars.length) lines[lines.length - 1] += "…";
-  return lines;
-}
-export function truncateText(value: string, max = 36): string {
-  const chars = Array.from(value);
-  return chars.length > max ? chars.slice(0, max - 1).join("") + "…" : value;
-}
-
-export function measureCard({ scene, statusById }: DrawContext, node: DisplayCardNode): Box {
-  const cardW = node.compact ? COMPACT_WIDTH : CARD_WIDTH;
-  const lines = wrap(node.title, node.compact ? 28 : 29, node.compact ? 2 : 3);
+export function measureCard({ scene, statusById, diagram }: DrawContext, node: DisplayCardNode): Box {
+  const start = node.kind === "start";
+  const cardW = start ? 168 : node.compact ? COMPACT_WIDTH : CARD_WIDTH;
+  const lines = start ? ["▶ Start"] : wrap(node.title, node.compact ? 28 : 29, node.compact ? (diagram ? 5 : 2) : 3);
   const detail = node.detail ? truncateText(node.detail, node.compact ? 32 : 37) : "";
   const choices = placeChoices(node.choices ?? [], cardW);
   const choicesHeight = choices.length ? choices.at(-1)!.offset + 26 : 0;
-  const telemetryHeight = node.kind === "agent" ? 18 : 0;
+  const telemetryHeight = !diagram && node.kind === "agent" ? 18 : 0;
   const basePad = node.compact ? 34 : 42;
-  const height = basePad + lines.length * 19 + (detail ? 18 : 0) + choicesHeight + telemetryHeight;
+  const height = start
+    ? 38
+    : basePad + lines.length * 19 + (detail || node.exitNote ? 18 : 0) + choicesHeight + telemetryHeight;
   return {
     width: cardW,
     height,
@@ -122,6 +102,7 @@ export function measureCard({ scene, statusById }: DrawContext, node: DisplayCar
         height,
         lines,
         detail,
+        ...(node.exitNote ? { exitNote: node.exitNote } : {}),
         ...(choices.length ? { choices } : {}),
       });
       const midY = Math.round(y + height / 2);

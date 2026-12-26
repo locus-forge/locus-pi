@@ -3,10 +3,12 @@ import { readWorkflowRunJournalState } from "../../runtime/workflow-journal.js";
 import type { WorkflowJournalLine } from "../../runtime/workflow-journal-format.js";
 import { readWorkflowLaunchBinding } from "../../runtime/workflow-launch-binding.js";
 import {
+  classifyWorkflowReturnedFailure,
   projectWorkflowDisposition,
   readWorkflowRunResult,
   workflowResultFile,
   type WorkflowDispositionStatus,
+  type WorkflowReturnedFailureKind,
 } from "../../runtime/workflow-result.js";
 import {
   assertWorkflowRunId,
@@ -37,6 +39,8 @@ export interface AttemptEvidence {
   terminal: boolean;
   record: WorkflowJournalLine;
   groupNodeId?: string;
+  startOrder?: number;
+  endOrder?: number;
 }
 interface ChildLink {
   key: string;
@@ -45,10 +49,13 @@ interface ChildLink {
   skipped: boolean;
 }
 export interface RunEvidence {
+  sourceNodes?: GraphNode[];
   graph: WorkflowGraph;
   runDir: string;
   status: string;
   attempts: AttemptEvidence[];
+  returnedFailure?: { kind: WorkflowReturnedFailureKind; decision?: string };
+  incompleteJournal?: boolean;
   authorizedRunIds: ReadonlySet<string>;
   watchDirs: readonly string[];
 }
@@ -71,7 +78,7 @@ function childLink(line: WorkflowJournalLine): ChildLink | undefined {
 
 function physicalAttempts(runDir: string, lines: WorkflowJournalLine[], settled: boolean) {
   const calls = new Map<string, AttemptEvidence>();
-  for (const line of lines) {
+  for (const [order, line] of lines.entries()) {
     if (
       line.kind === "log" &&
       line.source === "runtime" &&
@@ -98,6 +105,8 @@ function physicalAttempts(runDir: string, lines: WorkflowJournalLine[], settled:
       runDir,
       evidenceRunId: line.runId,
       callId,
+      startOrder: previous?.startOrder ?? order,
+      ...(terminal ? { endOrder: order } : {}),
       startedAt: kind === "agent_start" ? line.ts : (previous?.startedAt ?? line.ts),
       terminal,
       record,
@@ -375,6 +384,9 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
   markProgress(graph.nodes, lines, attempts, settled);
   const invocations = nodes.filter((n) => n.kind === "invokeWorkflow");
   const links = lines.map(childLink).filter((link): link is ChildLink => !!link);
+  // A child selected by the journal is run evidence, not a declaration
+  // in the parent snapshot. Retain the unexpanded invocation for Workflow.
+  const sourceNodes = links.length ? structuredClone(graph.nodes) : undefined;
   const markUnavailable = (node: GraphNode) => {
     node.status = "unavailable";
     node.badge = "unavailable";
@@ -415,6 +427,7 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
             ? "unavailable"
             : "running";
       invocation.status = childStatus;
+      if (child.meta.description) invocation.description = child.meta.description;
       invocation.badge = [link.key, childStatus, ...child.warnings].join(" · ");
       invocation.lanes.push(child.nodes);
       authorizedRunIds.add(childId);
@@ -430,5 +443,25 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
       markUnavailable(invocation);
     }
   }
-  return { graph, runDir, status, attempts, authorizedRunIds, watchDirs: [...watchDirs] };
+  const outcome =
+    status === "failed" && result?.runId === runId && !result.runIdInvalid && !result.error && !result.failureDiagnostic
+      ? result.result
+      : undefined;
+  const failure = classifyWorkflowReturnedFailure(outcome);
+  const decision = outcome && typeof outcome === "object" && "decision" in outcome ? outcome.decision : undefined;
+  const matched =
+    typeof decision === "string" &&
+    attempts.some((a) => a.evidenceRunId === runId && a.record.choiceDecision?.value === decision);
+  const returnedFailure = failure ? { kind: failure.kind, ...(matched ? { decision } : {}) } : undefined;
+  return {
+    graph,
+    ...(sourceNodes ? { sourceNodes } : {}),
+    runDir,
+    status,
+    attempts,
+    authorizedRunIds,
+    watchDirs: [...watchDirs],
+    ...(returnedFailure ? { returnedFailure } : {}),
+    incompleteJournal: diagnostics.length > 0,
+  };
 }

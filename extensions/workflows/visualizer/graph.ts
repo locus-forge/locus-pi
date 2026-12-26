@@ -13,24 +13,21 @@ import {
 import {
   ownedStandardDslCall,
   standardCallArguments,
-  standardBindingOf,
   standardLexicalBindings,
 } from "../source/workflow-source-bindings.js";
+import { exportedMetaObject, staticStringValue, unwrapParentheses } from "../source/workflow-source-literals.js";
+import { standardStructuredDeclarations, structuredLiteralValue } from "../source/workflow-source-structured.js";
 import {
-  exportedMetaObject,
-  staticObjectKey,
-  staticStringValue,
-  readWorkflowLiteralData,
-  unwrapParentheses,
-} from "../source/workflow-source-literals.js";
-import {
-  standardStructuredDeclarations,
-  structuredLiteralValue,
-  structuredRouteValues,
-} from "../source/workflow-source-structured.js";
-import type { WorkflowJSONSchema } from "../runtime/structured-results/schema.js";
+  named,
+  property,
+  schemaRoutes,
+  extractLeadingComment,
+  loopHeader,
+  extractInputRefs,
+  extractOutputVar,
+} from "./analysis/annotations.js";
 
-import { failedResult, createDecisionReader, type Decision, type DecisionSubject } from "./analysis/decisions.js";
+import { resultFacts, createDecisionReader, type Decision, type DecisionSubject } from "./analysis/decisions.js";
 import { createIterationReader } from "./analysis/iterations.js";
 
 export interface WorkflowGraph {
@@ -41,6 +38,7 @@ export interface WorkflowGraph {
 export interface GraphNode {
   id: string;
   kind:
+    | "start"
     | "phase"
     | "agent"
     | "parallel"
@@ -64,6 +62,10 @@ export interface GraphNode {
   endLine: number;
   lanes: GraphNode[][];
   label?: string;
+  description?: string;
+  comment?: string;
+  outputVar?: string;
+  inputRefs?: string[];
   prompt?: string;
   child?: string;
   key?: string;
@@ -79,33 +81,14 @@ export interface GraphNode {
   caseValue?: string;
   caseKind?: "default" | "unmatched" | "case";
   failedResult?: boolean;
+  returnInfo?: { ok?: boolean; status?: string; reason?: string; summaryRef?: string };
   status?: string;
+  fallback?: boolean;
   evidenceRunId?: string;
 }
 
 export function flattenGraph(nodes: GraphNode[]): GraphNode[] {
   return nodes.flatMap((node) => [node, ...node.lanes.flatMap(flattenGraph)]);
-}
-
-function named(node: SgNode) {
-  return node.children().filter((n) => n.isNamed() && n.kind() !== "comment");
-}
-function property(obj: SgNode | undefined, key: string) {
-  for (const item of obj?.children().reverse() ?? []) {
-    if (item.kind() === "shorthand_property_identifier" && item.text() === key) return item;
-    if (item.kind() === "spread_element") return;
-    if (item.kind() !== "pair") continue;
-    const k = staticObjectKey(item.field("key"));
-    if (k === undefined) return;
-    if (k === key) return item.field("value") ?? undefined;
-  }
-}
-function schemaRoutes(schema: WorkflowJSONSchema, prefix = ""): string[] {
-  const values = structuredRouteValues(schema);
-  if (values) return values.map((v) => prefix + String(v));
-  return Object.entries(schema.properties ?? {}).flatMap(([name, child]) =>
-    schemaRoutes(child as WorkflowJSONSchema, prefix + name + " = "),
-  );
 }
 
 export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 = 0, prefix = "root"): WorkflowGraph {
@@ -115,6 +98,7 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
   const coverage = staticStringValue(property(metadata, "identityCoverage"));
   const meta = {
     ...staticWorkflowMeta(source),
+    description: staticStringValue(property(metadata, "description"))?.trim(),
     name: staticStringValue(property(metadata, "name")) ?? ref,
     ...(coverage ? { identityCoverage: coverage } : {}),
   };
@@ -138,23 +122,19 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
   const lastRounds = new Map<number, number>();
   const decisions = createDecisionReader(bindings, declarations, agents, lastRounds);
   const iterations = createIterationReader(root, bindings, declarations);
-  function literal(node: SgNode, keepExpression = true): unknown {
-    try {
-      const resolve = (identifier: SgNode) => {
-        const id = standardBindingOf(identifier, bindings)?.bindingId;
-        const declaration = declarations.find((d) => d.id() === id);
-        return declaration?.parent()?.children()[0]?.text() === "const"
-          ? (declaration.field("value") ?? undefined)
-          : undefined;
-      };
-      return readWorkflowLiteralData(node.kind() === "shorthand_property_identifier" ? resolve(node) : node, resolve);
-    } catch {
-      return keepExpression ? node.text() : undefined;
-    }
-  }
+  const { literal } = decisions;
   function make(n: SgNode, kind: GraphNode["kind"], title: string, lanes: GraphNode[][] = []): GraphNode {
     const { start, end } = n.range();
-    return { id: `${prefix}-${start.index}-${kind}`, kind, title, line: start.line + 1, endLine: end.line + 1, lanes };
+    const comment = kind !== "route" && kind !== "helpers" && kind !== "phase" ? extractLeadingComment(n) : undefined;
+    return {
+      id: `${prefix}-${start.index}-${kind}`,
+      kind,
+      title,
+      line: start.line + 1,
+      endLine: end.line + 1,
+      lanes,
+      ...(comment ? { comment } : {}),
+    };
   }
   function call(n: SgNode): GraphNode | undefined {
     const kind = ownedStandardDslCall(root, n);
@@ -183,6 +163,7 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
       "model",
       "thinking",
       "choice",
+      "choiceFallback",
       "schema",
       "attempts",
       "artifact",
@@ -198,6 +179,10 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
     const label = staticStringValue(property(obj, "label"));
     const title = property(obj, "title");
     const node = make(n, kind as GraphNode["kind"], staticStringValue(title) ?? title?.text() ?? label ?? kind);
+    const outputVar = extractOutputVar(n);
+    if (outputVar) node.outputVar = outputVar;
+    const inputRefs = extractInputRefs(kind === "invokeWorkflow" ? property(first, "input") : first);
+    if (inputRefs && (kind === "agent" || kind === "invokeWorkflow")) node.inputRefs = inputRefs;
     if (label !== undefined) node.label = label;
     if (Object.keys(options).length) node.options = options;
     if (kind === "agent") {
@@ -304,7 +289,7 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
     }
     const steps = walk(result);
     const node = make(n, "return", steps.length ? "return" : n.text());
-    if (result && failedResult(result, literal)) node.failedResult = true;
+    if (result) Object.assign(node, resultFacts(result, literal));
     return [...steps, node];
   }
   function walk(n: SgNode | null | undefined, breakTarget?: "switch" | "loop"): GraphNode[] {
@@ -383,13 +368,7 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
       const test = condition?.find({ rule: { kind: "call_expression" } });
       const steps = walk(body, "loop");
       const update = walk(n.field("increment"), "loop");
-      const title = collection
-        ? "for each " + n.field("left")?.text()
-        : n
-            .children()
-            .filter((c) => c.id() !== body?.id())
-            .map((c) => c.text())
-            .join(" ");
+      const title = collection ? "for each " + n.field("left")?.text() : loopHeader(n, body);
       const repeat = make(n, "loop", test ? "condition before each pass" : title);
       const check = unwrapParentheses(condition ?? undefined);
       const forever =
@@ -491,6 +470,7 @@ export function sourceGraph(projectRoot: string, ref: string, workingDirectory =
         node.id,
       );
       node.lanes = [child.nodes];
+      if (child.meta.description) node.description = child.meta.description;
       if (child.warnings.length) node.badge = child.warnings.join(" · ");
     } catch {
       node.badge = "unavailable";

@@ -1,8 +1,21 @@
 import { embeddedJson, renderWorkflowDocument } from "./document.js";
-import { matchStaticAgent, readViewerEvidence, type AttemptEvidence, type ViewerRun } from "./run/evidence.js";
+import {
+  matchStaticAgent,
+  readViewerEvidence,
+  type AttemptEvidence,
+  type RunEvidence,
+  type ViewerRun,
+} from "./run/evidence.js";
 import { flattenGraph, type GraphNode, type WorkflowGraph } from "./graph.js";
+import { layoutRunScene } from "./render/run-scene.js";
 import { layoutWorkflowGraph, type Scene } from "./layout.js";
-import { readConversation, readVerifiedAnswer, type DialogueItem, type ViewerDisplayLookup } from "./sessions.js";
+import {
+  boundUtf8Text,
+  readConversation,
+  readVerifiedAnswer,
+  type DialogueItem,
+  type ViewerDisplayLookup,
+} from "./sessions.js";
 import { replaceWorkflowRunFileAtomically, workflowRunViewerHtmlPath } from "../runtime/workflow-run-layout.js";
 
 const RESULT_TEXT_MAX_BYTES = 12 * 1024;
@@ -28,26 +41,14 @@ interface LogicalCall {
 export interface ViewerState {
   graph: WorkflowGraph;
   scene: Scene;
+  runScene?: Scene;
+  runOverview?: Scene;
+  returnedFailure?: RunEvidence["returnedFailure"];
   runId?: string;
   status: string;
   calls: LogicalCall[];
   excerpts?: Excerpt[];
   truncated?: boolean;
-}
-
-function boundUtf8Text(value: string, maxBytes: number): { text: string; truncated: boolean } {
-  if (Buffer.byteLength(value, "utf8") <= maxBytes) return { text: value, truncated: false };
-  if (maxBytes <= 3) return { text: "", truncated: true };
-  const limit = maxBytes - 3;
-  let lo = 0;
-  let hi = value.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (Buffer.byteLength(value.slice(0, mid), "utf8") <= limit) lo = mid;
-    else hi = mid - 1;
-  }
-  if (lo > 0 && value.charCodeAt(lo - 1) >= 0xd800 && value.charCodeAt(lo - 1) <= 0xdbff) lo -= 1;
-  return { text: value.slice(0, lo) + "…", truncated: true };
 }
 
 function presentAttempt(input: ViewerOptions, attempt: AttemptEvidence, dialogues?: Excerpt[]) {
@@ -108,6 +109,12 @@ function presentAttempt(input: ViewerOptions, attempt: AttemptEvidence, dialogue
     evidenceRunId,
     callId,
     startedAt,
+    startOrder: attempt.startOrder,
+    endOrder: attempt.endOrder,
+    groupId: r.groupId,
+    groupKind: r.groupKind,
+    itemPath: r.itemPath,
+    phase: r.phase,
     status,
     telemetry,
     terminal,
@@ -143,17 +150,12 @@ function collectDescendantStatuses(list: GraphNode[]): string[] {
   for (const n of list) {
     if (n.kind === "invokeWorkflow") {
       const inner = flattenGraph(n.lanes.flat()).filter((c) => c.kind === "agent");
-      const innerActive = inner.some((c) => c.status === "running" || c.status === "queued");
-      const st =
-        n.status === "running" && innerActive ? "running" : n.status || (inner.length === 1 ? inner[0]!.status : "");
+      const st = n.status || (inner.length === 1 ? inner[0]!.status : "");
       if (st) out.push(st);
       continue;
     }
-    if (n.kind === "agent") {
-      if (n.status) out.push(n.status);
-      continue;
-    }
-    if ((n.kind === "parallel" || n.kind === "pipeline") && n.status) out.push(n.status);
+    if (["agent", "parallel", "pipeline"].includes(n.kind) && n.status) out.push(n.status);
+    if (n.kind === "agent") continue;
     for (const lane of n.lanes) out.push(...collectDescendantStatuses(lane));
   }
   return out;
@@ -227,19 +229,26 @@ function project(input: ViewerOptions, dialogues?: Excerpt[]) {
   const calls = [...logical.values()];
   for (const node of flattenGraph(graph.nodes)) {
     const related = calls.filter((call) => call.nodeId === node.id).map((c) => c.attempts.at(-1)!);
-    const active = related.find((a) => !a.terminal);
-    const latest = active ?? related.at(-1);
-    if (latest) {
-      node.status = latest.status;
-      if (latest.choiceDecision) {
-        for (const route of node.lanes.flat()) {
-          if (route.kind === "route" && route.title === latest.choiceDecision.value) route.status = "completed";
-        }
-      }
+    const latest = related.find((a) => !a.terminal) ?? related.at(-1);
+    if (!latest) continue;
+    node.status = latest.status;
+    const decision = latest.choiceDecision;
+    if (!decision) continue;
+    for (const route of node.lanes.flat()) {
+      if (route.kind !== "route" || route.title !== decision.value) continue;
+      route.status = "completed";
+      if (decision.source === "fallback") route.fallback = true;
     }
   }
   reconcileGroupStatuses(graph.nodes);
-  const state: ViewerState = { graph, scene: layoutWorkflowGraph(graph.nodes), status, runId: input.runId, calls };
+  const scene = layoutWorkflowGraph(evidence.sourceNodes ?? graph.nodes);
+  const state: ViewerState = { graph, scene, status, runId: input.runId, calls };
+  if (!evidence.incompleteJournal && !allNodes.some((n) => n.kind === "invokeWorkflow" || n.kind === "awaitOperator")) {
+    const path = layoutRunScene(scene, calls);
+    if (path) state.runScene = path;
+  }
+  if (!state.runScene) state.runOverview = layoutWorkflowGraph(graph.nodes, "run");
+  if (evidence.returnedFailure) state.returnedFailure = evidence.returnedFailure;
   return { runDir, state, watchDirs: evidence.watchDirs, authorizedRunIds: evidence.authorizedRunIds };
 }
 
@@ -256,15 +265,22 @@ export function projectWorkflowRunForServer(input: ViewerOptions): {
   return { state, watchDirs, authorizedRunIds };
 }
 
+export function readAuthorizedWorkflowAttempt(input: ViewerOptions & { evidenceRunId: string; callId: string }) {
+  const evidence = readViewerEvidence(input);
+  if (!evidence.authorizedRunIds.has(input.evidenceRunId)) return { authorized: false as const };
+  const attempt = evidence.attempts.find((a) => a.evidenceRunId === input.evidenceRunId && a.callId === input.callId);
+  return { authorized: true as const, attempt };
+}
+
 export function readAuthorizedWorkflowTranscript(
   input: ViewerOptions & { evidenceRunId: string; callId: string; cursor?: number; limit?: number },
 ) {
   const { cursor = 0, limit = 40 } = input;
   if (!Number.isSafeInteger(cursor) || cursor < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
     throw new RangeError("Invalid transcript page");
-  const evidence = readViewerEvidence(input);
-  if (!evidence.authorizedRunIds.has(input.evidenceRunId)) return { authorized: false as const };
-  const attempt = evidence.attempts.find((a) => a.evidenceRunId === input.evidenceRunId && a.callId === input.callId);
+  const resolved = readAuthorizedWorkflowAttempt(input);
+  if (!resolved.authorized) return { authorized: false as const };
+  const { attempt } = resolved;
   if (!attempt)
     return {
       authorized: true as const,
@@ -319,38 +335,59 @@ function serializedDialogueBytes(state: ViewerState): number {
   );
   return serializedBytes({ excerpts: state.excerpts ?? [], answersAndPrompts });
 }
+function compactDialogueItem(item: DialogueItem, size: number, includeExtras: boolean): DialogueItem {
+  const meta: Partial<DialogueItem> = {
+    ...(item.timestamp ? { timestamp: item.timestamp.slice(0, 40) } : {}),
+    ...(item.toolCallId ? { toolCallId: item.toolCallId.slice(0, 80) } : {}),
+    ...(item.toolName ? { toolName: item.toolName.slice(0, 60) } : {}),
+    ...(item.toolSummary ? { toolSummary: item.toolSummary.slice(0, 140) } : {}),
+    ...(item.isError ? { isError: true } : {}),
+    ...(item.skillName ? { skillName: item.skillName.slice(0, 80) } : {}),
+    ...(item.hidden ? { hidden: true } : {}),
+  };
+  const clip = (value: string) => {
+    if (value.length <= size) return value;
+    return value.slice(0, trimSurrogateTail(value, size)) + "…";
+  };
+  return {
+    ...meta,
+    kind: item.kind.slice(0, 80),
+    text: clip(item.text),
+    ...(includeExtras && item.diff ? { diff: clip(item.diff) } : {}),
+    ...(includeExtras && item.skillBody ? { skillBody: clip(item.skillBody) } : {}),
+  };
+}
 function fitExcerpt(excerpt: Excerpt, budget: number): Excerpt | undefined {
   if (budget <= 0 || !excerpt.items.length) return undefined;
   if (serializedBytes(excerpt) <= budget) return excerpt;
   const items = excerpt.items;
+  const firstUser = items.findIndex((item) => item.kind === "user");
   const last = items.map((item) => item.kind === "assistant" || item.kind === "recorded answer").lastIndexOf(true);
   const tailIndex = last < 0 ? items.length - 1 : last;
-  const priority = new Set([0, tailIndex]);
+  const priority = new Set([firstUser >= 0 ? firstUser : 0, tailIndex]);
   // Bound item count as well as text. Retain both ends before adding middle turns.
   const candidateSets: DialogueItem[][] = [
     items.filter((_, i) => priority.has(i) || i < Math.floor(budget / 256)),
     [items[tailIndex]!],
   ];
   for (const selected of candidateSets) {
-    let lo = 0;
-    let hi = Math.min(budget, Math.max(0, ...selected.map((item) => item.text.length)));
-    let best: Excerpt | undefined;
-    while (lo <= hi) {
-      const size = Math.floor((lo + hi) / 2);
-      const candidate: Excerpt = {
-        ...excerpt,
-        items: selected.map((item) => {
-          if (item.text.length <= size) return { kind: item.kind.slice(0, 80), text: item.text };
-          const cut = trimSurrogateTail(item.text, size);
-          return { kind: item.kind.slice(0, 80), text: item.text.slice(0, cut) + "…" };
-        }),
-      };
-      if (serializedBytes(candidate) <= budget) {
-        best = candidate;
-        lo = size + 1;
-      } else hi = size - 1;
+    for (const includeExtras of [true, false]) {
+      let lo = 0;
+      let hi = Math.min(budget, Math.max(0, ...selected.map((item) => item.text.length)));
+      let best: Excerpt | undefined;
+      while (lo <= hi) {
+        const size = Math.floor((lo + hi) / 2);
+        const candidate: Excerpt = {
+          ...excerpt,
+          items: selected.map((item) => compactDialogueItem(item, size, includeExtras)),
+        };
+        if (serializedBytes(candidate) <= budget) {
+          best = candidate;
+          lo = size + 1;
+        } else hi = size - 1;
+      }
+      if (best) return best;
     }
-    if (best) return best;
   }
   return undefined;
 }
