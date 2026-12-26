@@ -272,7 +272,10 @@ function inspect() {
         });
       }
     } catch {
-      if (dialogue === session) placeholder = element(list, "p", "Transcript unavailable");
+      if (dialogue === session) {
+        placeholder?.remove();
+        placeholder = element(list, "p", "Transcript unavailable");
+      }
     } finally {
       loading = false;
     }

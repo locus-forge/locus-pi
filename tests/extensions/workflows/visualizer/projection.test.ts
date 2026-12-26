@@ -93,11 +93,12 @@ it("stops live reads on a thrown retry or evidence-adoption error and on settlem
   for (const a of state.calls.flatMap((c) => c.attempts))
     expect(a).toMatchObject({ terminal: true, status: "failed", telemetry: { status: "unavailable" } });
   expect(lookup).not.toHaveBeenCalled();
-  log("agent_start", { callId: "dangling", slotKey });
+  log("agent_start", { callId: "dangling", slotKey, thinking: "high" });
   live("dangling", conversation("stale"));
   settle("failed");
   const dangling = projectWorkflowRun({ ...input, lookup }).calls.at(-1)!.attempts[0]!;
   expect(dangling).toMatchObject({ terminal: true, telemetry: { status: "unavailable" } });
+  expect("thinking" in dangling ? dangling.thinking : undefined).toBeUndefined();
   expect(lookup).not.toHaveBeenCalled();
 });
 it("reads complete lines, counts active-branch compactions, rejects invalid post-compaction usage and cuts over to verified bytes", () => {
@@ -267,4 +268,118 @@ it("opens private temp files for both creation and replacement", () => {
     expect(statSync(destination).mode & 0o777).toBe(0o600);
     expect(readFileSync(destination, "utf8")).toBe(value);
   }
+});
+it("preserves graph, calls and child snapshots when settledStatus is supplied without result.json", () => {
+  const parentSource = `export default async function run(dsl){await dsl.agent("plan",{label:"review"});await dsl.invokeWorkflow({key:"sub",child:"sub"});}`;
+  const root = runFixture(parentSource);
+  const { projectRoot, runId } = root.input;
+  const child = runFixture(simple, "child-1", projectRoot, { storageRootRunId: runId, kind: "child" });
+  root.log("agent_start", { callId: "root-call", slotKey, thinking: "high" });
+  root.log("log", {
+    source: "runtime",
+    message: `[workflow:child-start] key="sub" runId=${child.input.runId} childScriptSha256=${child.scriptIdentity.scriptSha256}`,
+  });
+  child.log("agent_start", { callId: "child-call", slotKey, thinking: "medium" });
+  const state = projectWorkflowRun({ ...root.input, settledStatus: "failed" });
+  const allNodes = flattenGraph(state.graph.nodes);
+  expect(state.status).toBe("failed");
+  expect(state.graph.warnings).not.toContain("Workflow snapshot unavailable");
+  expect(allNodes.some((n) => n.kind === "agent" && n.evidenceRunId === runId)).toBe(true);
+  expect(allNodes.some((n) => n.kind === "agent" && n.evidenceRunId === child.input.runId)).toBe(true);
+  const subNode = allNodes.find((n) => n.kind === "invokeWorkflow" && n.key === "sub");
+  expect(subNode?.status).toBe("unavailable");
+  expect(subNode?.lanes).toHaveLength(1);
+  expect(state.calls.map((c) => c.evidenceRunId)).toEqual([runId, child.input.runId]);
+  for (const attempt of state.calls.flatMap((c) => c.attempts)) {
+    expect(attempt.terminal).toBe(true);
+    expect("thinking" in attempt ? attempt.thinking : undefined).toBeUndefined();
+  }
+});
+it("attaches canonical [workflow:choice] runtime logs after agent_end and activates matching choice routes", () => {
+  const choiceSource = `export default async function run({agent}) { return agent("decide", { label: "gate", choice: ["accept", "revise"] }); }`;
+  const { input, log } = runFixture(choiceSource);
+  log("agent_start", { callId: "c1", label: "gate" });
+  log("agent_end", { callId: "c1", label: "gate", status: "completed" });
+  log("log", {
+    source: "runtime",
+    message: "[workflow:choice]",
+    callId: "c1",
+    label: "gate",
+    choiceDecision: { value: "revise", source: "validated", returnVia: "tool", attempts: 1 },
+  });
+  const first = projectWorkflowRun(input);
+  expect(first.calls[0]!.attempts[0]!.choiceDecision).toEqual({
+    value: "revise",
+    source: "validated",
+    returnVia: "tool",
+    attempts: 1,
+  });
+  const firstRoutes = flattenGraph(first.graph.nodes).filter((n) => n.kind === "route");
+  expect(firstRoutes.find((r) => r.title === "revise")?.status).toBe("completed");
+  expect(firstRoutes.find((r) => r.title === "accept")?.status).toBeUndefined();
+  log("agent_start", { callId: "c2", label: "gate" });
+  log("agent_end", { callId: "c2", label: "gate", status: "completed" });
+  log("log", {
+    source: "runtime",
+    message: "[workflow:choice]",
+    label: "gate",
+    choiceDecision: {
+      value: "accept",
+      source: "fallback",
+      returnVia: "tool",
+      attempts: 3,
+      reason: "output-contract-exhausted",
+    },
+  });
+  const second = projectWorkflowRun(input);
+  expect(second.calls[0]!.attempts[0]!.choiceDecision?.value).toBe("revise");
+  expect(second.calls[1]!.attempts[0]!.choiceDecision).toEqual({
+    value: "accept",
+    source: "fallback",
+    returnVia: "tool",
+    attempts: 3,
+    reason: "output-contract-exhausted",
+  });
+  const secondRoutes = flattenGraph(second.graph.nodes).filter((n) => n.kind === "route");
+  expect(secondRoutes.find((r) => r.title === "accept")?.status).toBe("completed");
+});
+it("keeps unstarted invokeWorkflow nodes neutral while marking failed child links unavailable and preserving depth > 1 badges", () => {
+  const parentSource = `export default async function run(dsl){if(true){await dsl.invokeWorkflow({key:"a",child:"a"});}else{await dsl.invokeWorkflow({key:"b",child:"b"});}}`;
+  const nestedChildSource = `export default async function run(dsl){await dsl.invokeWorkflow({key:"deep",child:"deep"});}`;
+  const root = runFixture(parentSource);
+  const { projectRoot, runId } = root.input;
+  const location = { storageRootRunId: runId, kind: "child" } as const;
+  const initialNodes = flattenGraph(projectWorkflowRun(root.input).graph.nodes);
+  const initialA = initialNodes.find((n) => n.key === "a");
+  const initialB = initialNodes.find((n) => n.key === "b");
+  expect(initialA?.status).toBeUndefined();
+  expect(initialA?.badge).toBeUndefined();
+  expect(initialB?.status).toBeUndefined();
+  expect(initialB?.badge).toBeUndefined();
+  const a = runFixture(nestedChildSource, "child-a", projectRoot, location);
+  root.log("log", {
+    source: "runtime",
+    message: `[workflow:child-start] key="a" runId=${a.input.runId} childScriptSha256=${a.scriptIdentity.scriptSha256}`,
+  });
+  const afterA = flattenGraph(projectWorkflowRun(root.input).graph.nodes);
+  expect(afterA.find((n) => n.key === "a")?.status).toBe("running");
+  const deep = afterA.find((n) => n.key === "deep");
+  expect(deep?.badge).toBe("unsupported (depth > 1)");
+  expect(deep?.status).toBeUndefined();
+  const unstartedB = afterA.find((n) => n.key === "b");
+  expect(unstartedB?.status).toBeUndefined();
+  expect(unstartedB?.badge).toBeUndefined();
+  const b1 = runFixture(simple, "child-b1", projectRoot, location);
+  const b2 = runFixture(simple, "child-b2", projectRoot, location);
+  root.log("log", {
+    source: "runtime",
+    message: `[workflow:child-start] key="b" runId=${b1.input.runId} childScriptSha256=${b1.scriptIdentity.scriptSha256}`,
+  });
+  root.log("log", {
+    source: "runtime",
+    message: `[workflow:child-start] key="b" runId=${b2.input.runId} childScriptSha256=${b2.scriptIdentity.scriptSha256}`,
+  });
+  const afterDup = flattenGraph(projectWorkflowRun(root.input).graph.nodes);
+  expect(afterDup.find((n) => n.key === "a")?.status).toBe("running");
+  expect(afterDup.find((n) => n.key === "b")).toMatchObject({ status: "unavailable", badge: "unavailable" });
 });

@@ -71,6 +71,20 @@ function childLink(line: WorkflowJournalLine): ChildLink | undefined {
 function physicalAttempts(runDir: string, lines: WorkflowJournalLine[], settled: boolean) {
   const calls = new Map<string, AttemptEvidence>();
   for (const line of lines) {
+    if (
+      line.kind === "log" &&
+      line.source === "runtime" &&
+      line.message === "[workflow:choice]" &&
+      line.choiceDecision !== undefined
+    ) {
+      const target = line.callId
+        ? calls.get(line.callId)
+        : line.label !== undefined
+          ? [...calls.values()].filter((call) => call.record.label === line.label).at(-1)
+          : undefined;
+      if (target) target.record = { ...target.record, choiceDecision: line.choiceDecision };
+      continue;
+    }
     const { callId, kind } = line;
     if (!callId || !["agent_queued", "agent_start", "agent_end", "error"].includes(kind)) continue;
     const previous = calls.get(callId);
@@ -88,12 +102,19 @@ function physicalAttempts(runDir: string, lines: WorkflowJournalLine[], settled:
       record,
     });
   }
-  if (settled) for (const call of calls.values()) call.terminal = true;
+  if (settled) {
+    for (const call of calls.values()) {
+      if (!call.terminal) {
+        call.terminal = true;
+        delete call.record.thinking;
+      }
+    }
+  }
   return [...calls.values()];
 }
 
-function snapshot(projectRoot: string, runId: string, runDir: string, settled: boolean, child?: ChildLink) {
-  if (settled) {
+function snapshot(projectRoot: string, runId: string, runDir: string, useResultSnapshot: boolean, child?: ChildLink) {
+  if (useResultSnapshot) {
     const frozen = readWorkflowRunScriptSnapshot(projectRoot, runId, runDir);
     if (frozen.kind !== "ready" || (child && child.sha !== frozen.sha256)) throw new Error("Invalid settled snapshot");
     return { source: frozen.source, ref: frozen.target.ref };
@@ -116,10 +137,6 @@ function markProgress(nodes: GraphNode[], lines: WorkflowJournalLine[], settled:
   for (const n of nodes) {
     if (n.kind === "phase" && phases.some((p) => p.phase === n.title))
       n.status = !settled && phases.at(-1)?.phase === n.title ? "running" : "completed";
-    if (n.kind === "invokeWorkflow" && !n.badge) {
-      n.badge = "unavailable";
-      n.status = "unavailable";
-    }
   }
   for (const [i, start] of starts.entries()) {
     const group = groups[i];
@@ -150,7 +167,7 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
   const watchDirs = new Set<string>([workflowRunRuntimeDir(runDir)]);
   let graph: WorkflowGraph;
   try {
-    const frozen = snapshot(projectRoot, runId, runDir, settled);
+    const frozen = snapshot(projectRoot, runId, runDir, hasResult);
     graph = extractWorkflowGraph(frozen.source, frozen.ref);
   } catch {
     graph = extractWorkflowGraph("", runId);
@@ -168,35 +185,44 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
   markProgress(nodes, lines, settled);
   const invocations = nodes.filter((n) => n.kind === "invokeWorkflow");
   const links = lines.map(childLink).filter((link): link is ChildLink => !!link);
+  const markUnavailable = (node: GraphNode) => {
+    node.status = "unavailable";
+    node.badge = "unavailable";
+  };
   for (const link of links) {
-    if (
-      links.some((other) => other !== link && (other.key === link.key || other.runId === link.runId)) ||
-      link.runId === runId
-    )
-      continue;
     const keyed = invocations.filter((n) => n.key === link.key);
     const candidates = keyed.length ? keyed : invocations.filter((n) => !n.key);
-    const invocation = candidates[0];
-    if (!invocation || candidates.length !== 1) continue;
+    if (
+      links.some((other) => other !== link && (other.key === link.key || other.runId === link.runId)) ||
+      link.runId === runId ||
+      candidates.length !== 1
+    ) {
+      for (const candidate of candidates) markUnavailable(candidate);
+      continue;
+    }
+    const invocation = candidates[0]!;
     try {
       const childId = link.runId;
       const group = link.skipped ? workflowStorageRootRunId(projectRoot, childId) : storageRootRunId;
       const childDir = workflowRunDir(projectRoot, childId, { kind: "child", storageRootRunId: group });
       if (path.resolve(resolveWorkflowRunDir(projectRoot, childId)) !== path.resolve(childDir))
         throw new Error("Invalid child location");
-      const done = settled || link.skipped || workflowRunFileExists(childDir, workflowResultFile(childDir));
-      const frozen = snapshot(projectRoot, childId, childDir, done, link);
+      const childHasResult = workflowRunFileExists(childDir, workflowResultFile(childDir));
+      const done = settled || link.skipped || childHasResult;
+      const frozen = snapshot(projectRoot, childId, childDir, link.skipped || childHasResult, link);
       const child = extractWorkflowGraph(frozen.source, frozen.ref, 1, invocation.id + "-" + childId);
       const journal = readWorkflowRunJournalState(projectRoot, childId, childDir);
       const childNodes = flattenGraph(child.nodes);
       markProgress(childNodes, journal.lines, done);
       for (const node of childNodes) node.evidenceRunId = childId;
-      const outcome = done ? readWorkflowRunResult(projectRoot, childId, childDir) : null;
+      const outcome = childHasResult ? readWorkflowRunResult(projectRoot, childId, childDir) : null;
       const childStatus = link.skipped
         ? "skipped"
         : outcome?.ok !== undefined
           ? projectWorkflowDisposition({ ...outcome, ok: outcome.ok, result: outcome.result }).status
-          : "running";
+          : done
+            ? "unavailable"
+            : "running";
       invocation.status = childStatus;
       invocation.badge = [link.key, childStatus, ...child.warnings].join(" · ");
       invocation.lanes.push(child.nodes);
@@ -211,8 +237,7 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
         }
       }
     } catch {
-      invocation.status = "unavailable";
-      invocation.badge = "unavailable";
+      markUnavailable(invocation);
     }
   }
   return { graph, runDir, status, attempts, authorizedRunIds, watchDirs: [...watchDirs] };

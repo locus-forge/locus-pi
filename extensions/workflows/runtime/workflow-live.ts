@@ -22,13 +22,14 @@ import type { WorkflowJournalLine } from "./workflow-runtime.js";
 
 const RETAINED_COMPLETED_WORKFLOW_RUNS = 5;
 const WORKFLOW_LIVE_EXECUTIONS_KEY = Symbol.for("locus-pi.workflow-live-executions.v1");
+const WORKFLOW_SDK_EXECUTIONS_KEY = Symbol.for("locus-pi.workflow-sdk-executions.v1");
 
-function workflowLiveExecutions(): Map<string, AgentLiveExecutionHandle> {
+function globalExecutionMap(key: symbol): Map<string, AgentLiveExecutionHandle> {
   const runtimeGlobal = globalThis as unknown as Record<symbol, unknown>;
-  const existing = runtimeGlobal[WORKFLOW_LIVE_EXECUTIONS_KEY];
+  const existing = runtimeGlobal[key];
   if (existing instanceof Map) return existing as Map<string, AgentLiveExecutionHandle>;
   const executions = new Map<string, AgentLiveExecutionHandle>();
-  Object.defineProperty(runtimeGlobal, WORKFLOW_LIVE_EXECUTIONS_KEY, {
+  Object.defineProperty(runtimeGlobal, key, {
     value: executions,
     enumerable: false,
     configurable: false,
@@ -37,12 +38,18 @@ function workflowLiveExecutions(): Map<string, AgentLiveExecutionHandle> {
   return executions;
 }
 
+function workflowLiveExecutions(): Map<string, AgentLiveExecutionHandle> {
+  return globalExecutionMap(WORKFLOW_LIVE_EXECUTIONS_KEY);
+}
+
+function workflowSdkExecutions(): Map<string, AgentLiveExecutionHandle> {
+  return globalExecutionMap(WORKFLOW_SDK_EXECUTIONS_KEY);
+}
+
 /** Active journal writers only; independent from retained live rows. */
 export function workflowLiveExecutionCount(): number {
   return workflowLiveExecutions().size;
 }
-
-const workflowSdkExecutions = new Map<string, AgentLiveExecutionHandle>();
 
 /** Bind one active SDK child execution handle strictly to its `(runId, callId)` pair. */
 export function trackWorkflowCallExecution(
@@ -51,15 +58,16 @@ export function trackWorkflowCallExecution(
   execution: AgentLiveExecutionHandle,
 ): () => void {
   const key = `${runId}\u0000${callId}`;
-  workflowSdkExecutions.set(key, execution);
+  const sdkExecutions = workflowSdkExecutions();
+  sdkExecutions.set(key, execution);
   return () => {
-    if (workflowSdkExecutions.get(key) === execution) workflowSdkExecutions.delete(key);
+    if (sdkExecutions.get(key) === execution) sdkExecutions.delete(key);
   };
 }
 
 /** Read live SDK session display metrics by `(runId, callId)` without label collisions. */
 export function workflowCallSessionDisplay(runId: string, callId: string): AgentSessionDisplay | undefined {
-  const execution = workflowSdkExecutions.get(`${runId}\u0000${callId}`);
+  const execution = workflowSdkExecutions().get(`${runId}\u0000${callId}`);
   if (execution === undefined || !agentLiveStore.isExecutionAuthorityCurrent(execution)) return undefined;
   const display = agentLiveStore.sessionDisplay(execution);
   return Object.keys(display).length === 0 ? undefined : display;
@@ -68,7 +76,7 @@ export function workflowCallSessionDisplay(runId: string, callId: string): Agent
 /** Drop process-shared writer authority at a workflow session boundary. */
 export function resetWorkflowLiveExecutions(): void {
   workflowLiveExecutions().clear();
-  workflowSdkExecutions.clear();
+  workflowSdkExecutions().clear();
 }
 
 /**
@@ -358,8 +366,9 @@ export function clearWorkflowRunLiveRows(runId: string): number {
   for (const key of workflowLiveExecutions().keys()) {
     if (key.startsWith(prefix)) workflowLiveExecutions().delete(key);
   }
-  for (const key of workflowSdkExecutions.keys()) {
-    if (key.startsWith(prefix)) workflowSdkExecutions.delete(key);
+  const sdkExecutions = workflowSdkExecutions();
+  for (const key of sdkExecutions.keys()) {
+    if (key.startsWith(prefix)) sdkExecutions.delete(key);
   }
   return agentLiveStore.removeRows(workflowRunLiveRowIds(runId));
 }

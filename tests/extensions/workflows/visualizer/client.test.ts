@@ -12,6 +12,7 @@ afterEach(roots.cleanup);
 
 // The inline program gets only the DOM operations and requests expected from this document.
 class Element {
+  parent: Element | undefined;
   children: Element[] = [];
   attrs: Record<string, string> = {};
   dataset: Record<string, string> = {};
@@ -28,24 +29,32 @@ class Element {
     throw Error("Markup sink");
   }
   append(child: Element) {
+    child.parent?.children.splice(child.parent.children.indexOf(child), 1);
+    child.parent = this;
     this.children.push(child);
   }
   replaceChildren() {
+    for (const child of this.children) child.parent = undefined;
     this.children = [];
   }
-  remove() {}
+  remove() {
+    if (!this.parent) return;
+    const index = this.parent.children.indexOf(this);
+    if (index >= 0) this.parent.children.splice(index, 1);
+    this.parent = undefined;
+  }
   all(): Element[] {
     return [this, ...this.children.flatMap((c) => c.all())];
   }
 }
-async function browser(state: ViewerState, mode: "offline" | "live" | "denied") {
+async function browser(state: ViewerState, mode: "offline" | "live" | "denied" | "transcript-error") {
   const html = mode === "offline" ? renderWorkflowDocument(state) : renderLiveBootstrapDocument();
   const ids = new Map<string, Element>();
   for (const match of html.matchAll(/ id="(\w+)"/gu)) ids.set(match[1]!, new Element(match[1]!));
   const get = (id: string) => ids.get(id)!;
   if (mode === "offline") get("state").textContent = html.match(/type="application\/json">([^<]*)<\/script>/u)![1]!;
   const fetch = vi.fn(async (url: string, _options?: unknown) => ({
-    ok: mode !== "denied",
+    ok: mode === "denied" ? false : mode === "transcript-error" ? !url.includes("/transcript") : true,
     json: () =>
       url === "./api/state"
         ? state
@@ -141,4 +150,34 @@ it("makes no requests offline and fetches no evidence on denied authentication",
   const denied = await browser(state, "denied");
   expect(denied.fetch.mock.calls.map((c) => c[0])).toEqual(["./api/auth"]);
   expect(denied.events.size).toBe(0);
+});
+it("replaces previous transcript error placeholders instead of stacking duplicates across failed refreshes", async () => {
+  const choiceSource = `export default async function run({agent}) { return agent("decide", { label: "gate", choice: ["accept", "revise"] }); }`;
+  const run = runFixture(choiceSource);
+  run.log("agent_start", { callId: "live-call", label: "gate", slotKey: "slot" });
+  const liveState = projectWorkflowRun(run.input);
+  const { get, fetch, events } = await browser(liveState, "transcript-error");
+  const card = get("map").children.find((c) => c.attrs["data-node-id"] === liveState.calls[0]!.nodeId)!;
+  const unavailableCount = () =>
+    get("body")
+      .all()
+      .filter((c) => c.tag === "p" && c.textContent === "Transcript unavailable").length;
+  card.onclick!();
+  await vi.waitFor(() => expect(unavailableCount()).toBe(1));
+  events.get("state")!({ data: JSON.stringify(liveState) });
+  await vi.waitFor(() => expect(fetch.mock.calls.filter((c) => c[0].includes("/transcript"))).toHaveLength(2));
+  expect(unavailableCount()).toBe(1);
+  run.log("agent_end", { callId: "live-call", label: "gate", slotKey: "slot", status: "completed" });
+  run.log("log", {
+    source: "runtime",
+    message: "[workflow:choice]",
+    callId: "live-call",
+    label: "gate",
+    choiceDecision: { value: "revise", source: "validated", returnVia: "tool", attempts: 1 },
+  });
+  const decidedState = projectWorkflowRun(run.input);
+  events.get("state")!({ data: JSON.stringify(decidedState) });
+  const bodyElements = get("body").all();
+  expect(bodyElements.some((c) => c.tag === "h3" && c.textContent === "Decision")).toBe(true);
+  expect(bodyElements.some((c) => c.tag === "pre" && c.textContent.includes('"value": "revise"'))).toBe(true);
 });
