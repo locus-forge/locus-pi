@@ -179,3 +179,36 @@ it("scopes duplicate-label agent matching to uniquely correlated groups and fall
     },
   );
 });
+
+it("keeps an unrelated concurrent call outside a group that skipped its matching label", () => {
+  const run = runFixture(`export default async function run(dsl) {
+    dsl.phase("gate");
+    dsl.parallel([async () => {
+      if (dsl.items().length > 0) await dsl.agent("skipped", { label: "check", title: "Distinct" });
+      return true;
+    }], { keys: ["first"] });
+    await dsl.agent("actual", { label: "check", title: "Check" });
+  }`);
+  const group = { groupId: "g1", groupKind: "parallel", groupTotal: 1 };
+  const call = { callId: "outside", label: "check", title: "Check" };
+  run.log("phase", { phase: "gate" });
+  run.log("group_start", { ...group, groupKeys: ["first"] });
+  run.log("agent_start", call);
+  run.log("group_end", { ...group, groupCompleted: 1, groupFailed: 0, status: "completed" });
+
+  function checkAttribution(expected: string) {
+    const state = projectWorkflowRun(run.input);
+    const nodes = flattenGraph(state.graph.nodes);
+    expect(nodes.find((n) => n.kind === "parallel")?.status).toBe("completed");
+    const agents = nodes.filter((n) => n.kind === "agent");
+    expect(agents.map((n) => [n.title, n.status])).toEqual([
+      ["Distinct", undefined],
+      ["Check", expected],
+    ]);
+    expect(state.calls[0]?.nodeId).toBe(agents[1]!.id);
+  }
+  checkAttribution("running");
+  run.log("agent_end", { ...call, status: "failed" });
+  run.settle("failed");
+  checkAttribution("failed");
+});

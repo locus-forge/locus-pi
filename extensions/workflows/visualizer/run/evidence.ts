@@ -327,34 +327,11 @@ function markProgress(
     if (prev === undefined) resolvedByGroupId.set(span.groupId, target);
     else if (prev !== target) resolvedByGroupId.set(span.groupId, null);
   }
-  const firstLineByCallId = new Map<string, number>();
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    if (
-      line.callId &&
-      !firstLineByCallId.has(line.callId) &&
-      ["agent_queued", "agent_start", "agent_end", "error"].includes(line.kind)
-    ) {
-      firstLineByCallId.set(line.callId, i);
-    }
-  }
+  // Independent calls may overlap a group. Only the journal can establish membership.
   for (const attempt of attempts) {
-    let resolved: GraphNode | undefined;
-    if (attempt.record.groupId !== undefined) {
-      resolved = resolvedByGroupId.get(attempt.record.groupId) ?? undefined;
-    } else {
-      const idx = firstLineByCallId.get(attempt.callId);
-      if (idx !== undefined) {
-        const enclosing = ordered.filter((span) => span.startIdx < idx && idx < span.endIdx);
-        const nested = enclosing.every(
-          (span, k) =>
-            k === 0 ||
-            (enclosing[k - 1]!.startIdx > span.startIdx &&
-              (enclosing[k - 1]!.endIdx < span.endIdx || enclosing[k - 1]!.parentGroupId === span.groupId)),
-        );
-        if (enclosing.length > 0 && nested) resolved = resolvedByOrder.get(enclosing[0]!.order);
-      }
-    }
+    const { groupId } = attempt.record;
+    if (groupId === undefined) continue;
+    const resolved = resolvedByGroupId.get(groupId);
     if (resolved) attempt.groupNodeId = resolved.id;
   }
 }
