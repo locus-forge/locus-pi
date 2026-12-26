@@ -17,6 +17,7 @@ export class MockElement {
   listeners = new Map<string, Array<(e: unknown) => void>>();
   clientWidth = 360;
   clientHeight = 560;
+  offsetTop = 0;
   scrollLeft = 0;
   scrollTop = 0;
   hidden = false;
@@ -29,6 +30,7 @@ export class MockElement {
   className = "";
   textContent = "";
   onclick?: () => void;
+  onkeydown?: (e: unknown) => void;
   oninput?: () => void;
   ontoggle?: () => void;
   constructor(
@@ -94,7 +96,13 @@ export interface BrowserOptions {
   search?: string;
   transcriptItems?: Array<{ kind: string; text: string }>;
   nextCursor?: number | null;
+  nextItems?: Array<{ kind: string; text: string }>;
   failAfterTerminal?: boolean;
+  embedded?: boolean;
+  innerHeight?: number;
+  innerWidth?: number;
+  workspaceTop?: number;
+  workspaceWidth?: number;
 }
 
 export async function browser(
@@ -115,7 +123,15 @@ export async function browser(
   const ids = new Map<string, MockElement>();
   for (const match of html.matchAll(/ id="([\w-]+)"/gu)) ids.set(match[1]!, new MockElement(match[1]!, document));
   const get = (id: string) => ids.get(id)!;
-  if (get("panel")) get("panel").hidden = true;
+  if (get("panel")) {
+    get("panel").hidden = true;
+    get("panel").clientWidth = 400;
+  }
+  if (get("panel-resizer")) get("panel-resizer").hidden = true;
+  if (get("workspace")) {
+    get("workspace").offsetTop = opts.workspaceTop ?? 104;
+    get("workspace").clientWidth = opts.workspaceWidth ?? 1200;
+  }
   if (get("canvas") && get("map")) get("canvas").append(get("map"));
   if (mode === "offline") get("state").textContent = html.match(/type="application\/json">([^<]*)<\/script>/u)![1]!;
   const items = opts.transcriptItems ?? [{ kind: "tool result", text: hostile }];
@@ -129,8 +145,8 @@ export async function browser(
           ? state
           : {
               status: "ready",
-              items,
-              nextCursor: opts.nextCursor !== undefined ? opts.nextCursor : url.includes("cursor=0") ? 1 : null,
+              items: url.includes("cursor=0") ? items : (opts.nextItems ?? []),
+              nextCursor: url.includes("cursor=0") ? (opts.nextCursor ?? null) : null,
             },
     };
   });
@@ -149,15 +165,22 @@ export async function browser(
   }
   const history = { replaceState: vi.fn() };
   const open = vi.fn();
+  const winListeners = new Map<string, Array<() => void>>();
   const win = {
     self: null as unknown,
     top: null as unknown,
-    innerHeight: 900,
+    innerHeight: opts.innerHeight ?? 900,
+    innerWidth: opts.innerWidth ?? 1200,
     open,
-    addEventListener: vi.fn(),
+    addEventListener: vi.fn((name: string, fn: () => void) => {
+      winListeners.set(name, [...(winListeners.get(name) ?? []), fn]);
+    }),
+    dispatch(name: string) {
+      for (const fn of winListeners.get(name) ?? []) fn();
+    },
   };
   win.self = win;
-  win.top = win;
+  win.top = opts.embedded ? {} : win;
   const context = {
     document,
     window: win,
@@ -169,5 +192,5 @@ export async function browser(
     setInterval: vi.fn(),
   };
   await runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/u)![1]!, context);
-  return { get, fetch, events, close, history, open, document };
+  return { get, fetch, events, close, history, open, document, window: win };
 }

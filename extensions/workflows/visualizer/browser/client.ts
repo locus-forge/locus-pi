@@ -1,5 +1,9 @@
+import { viewerRunPathScript } from "./run-path.js";
 import { viewerCanvasScript } from "./canvas.js";
+import { viewerDialogueScript } from "./dialogue.js";
 import { viewerInspectorScript } from "./inspector.js";
+import { viewerInspectorStructureScript } from "./inspector-structure.js";
+import { viewerMarkdownScript } from "./markdown.js";
 
 /** Fixed, dependency-free browser program. No source strings are interpolated here. */
 export const viewerClient =
@@ -9,9 +13,12 @@ const byId = (id) => document.getElementById(id);
 const canvas = byId("canvas"),
   map = byId("map"),
   panel = byId("panel"),
+  panelResizer = byId("panel-resizer"),
   body = byId("body");
 let state,
   selected,
+  selectedEdgeId,
+  panelWidth = null,
   logical,
   physical,
   previous,
@@ -21,6 +28,7 @@ let state,
   mounted,
   terminalOffline = false,
   dialogueFilter = "all",
+  dialogueSender = "all",
   dialogueQuery = "",
   techOpen = false,
   didInitialDeepLink = false;
@@ -81,9 +89,9 @@ function syncSceneData(scene) {
     if (entry) entry.bar = bar;
   }
   const edgeById = new Map(scene.edges.map((e) => [e.id, e]));
-  for (const [line, oldEdge] of edges) {
-    const nextEdge = edgeById.get(oldEdge.id);
-    if (nextEdge) edges.set(line, nextEdge);
+  for (const [edgeId, entry] of edges) {
+    const nextEdge = edgeById.get(edgeId);
+    if (nextEdge) entry.edge = nextEdge;
   }
 }
 function markerForEdge(kind, status) {
@@ -94,34 +102,70 @@ function markerForEdge(kind, status) {
   return "url(#arrow)";
 }
 function cardTitle(id) {
-  const card = cards.get(id)?.card;
+  if (id === "__workflow_start__") return state?.graph?.meta?.name || "Workflow start";
+  const card = displayedCard(id) ?? cards.get(id)?.card;
   if (card) return card.lines.join(" ");
+  const bar = state?.scene?.bars?.find((b) => b.nodeId === id && b.role === "fork");
+  if (bar?.label) return bar.label;
+  const frame = state?.scene?.frames?.find((f) => f.nodeId === id);
+  if (frame?.title) return frame.title;
   return nodes.get(id)?.title || id;
 }
-function select(id) {
-  const changed = id !== selected;
+function select(id, logicalId) {
+  if (!id || id === "__workflow_start__") return;
+  const opening = panel.hidden;
+  const changed = id !== selected || Boolean(selectedEdgeId) || (logicalId && logicalId !== logical?.id);
+  selectedEdgeId = undefined;
   selected = id;
   if (changed) {
-    logical = physical = undefined;
-    dialogueFilter = "all";
+    logical = logicalId ? state.calls.find((c) => c.id === logicalId) : undefined;
+    physical = undefined;
+    dialogueFilter = dialogueSender = "all";
     dialogueQuery = "";
     panel.scrollTop = 0;
   }
   panel.hidden = false;
+  syncPanelSize();
+  inspect();
+  if (opening && runPath()) centerCard(displayedCard(selected, logical?.id));
+  if (changed) panel.scrollTop = 0;
+  update();
+}
+function selectEdge(edgeId) {
+  const changed = edgeId !== selectedEdgeId || Boolean(selected);
+  selected = undefined;
+  selectedEdgeId = edgeId;
+  if (changed) {
+    logical = physical = undefined;
+    dialogue = undefined;
+    mounted = undefined;
+    panel.scrollTop = 0;
+  }
+  panel.hidden = false;
+  syncPanelSize();
   inspect();
   if (changed) panel.scrollTop = 0;
   update();
 }
 function closePanel() {
+  body.replaceChildren();
   panel.hidden = true;
   delete panel.dataset.expanded;
   selected = undefined;
+  selectedEdgeId = undefined;
   logical = physical = undefined;
   dialogue = undefined;
   mounted = undefined;
+  syncPanelSize();
   update();
 }
 byId("close").onclick = closePanel;
+const panelExpandBtn = byId("panel-expand");
+if (panelExpandBtn) {
+  panelExpandBtn.onclick = () => {
+    toggleExpanded();
+  };
+}
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closePanel();
 });
@@ -131,22 +175,12 @@ function timer(attempt) {
   const elapsed = Date.now() - Date.parse(attempt.startedAt);
   return Number.isFinite(elapsed) ? Math.max(0, Math.floor(elapsed / 1000)) + "s" : "";
 }
-function context(t) {
-  const n = t.contextTokens,
-    w = t.contextWindow,
-    p = t.contextPercent;
-  return (
-    (n == null ? (t.compactionCount ? "post-compaction: unknown" : "unknown") : n.toLocaleString()) +
-    (w ? " / " + w.toLocaleString() : "") +
-    (p == null ? "" : " · " + p.toFixed(1) + "%")
-  );
-}
 function updateActivity() {
   const label = byId("activityText");
   const focusBtn = byId("focus-active");
   if (!label || !state) return;
   if (!state.runId) {
-    label.textContent = "Preview · workflow has not run yet";
+    label.textContent = "";
     if (focusBtn) focusBtn.hidden = true;
     return;
   }
@@ -174,72 +208,87 @@ function updateActivity() {
     ].filter(Boolean);
     label.textContent = parts.join(" · ");
     if (focusBtn) {
-      const targetId = activeCalls[0]?.call.nodeId || runningPhases[0]?.id;
+      const targetId = activeCalls[0]?.call.nodeId;
+      focusBtn.textContent = "Focus active";
       focusBtn.hidden = !targetId;
       focusBtn.onclick = () => {
-        const entry = targetId ? cards.get(targetId) : undefined;
-        if (!entry) return;
-        const cx = (entry.card.x + entry.card.width / 2) * zoom;
-        const cy = (entry.card.y + entry.card.height / 2) * zoom;
-        canvas.scrollLeft = Math.max(0, Math.round(cx - (canvas.clientWidth || 360) / 2));
-        canvas.scrollTop = Math.max(0, Math.round(cy - (canvas.clientHeight || 560) / 2));
+        centerCard(displayedCard(targetId, activeCalls[0]?.call.id));
       };
     }
     return;
   }
 
-  if (focusBtn) focusBtn.hidden = true;
+  if (focusBtn) {
+    const last = state.calls.at(-1);
+    const target = failedCalls[0]?.call ?? last;
+    const showTarget = runPath() && target && (failedCalls.length || state.returnedFailure) && state.calls.length > 1;
+    focusBtn.hidden = !showTarget;
+    if (showTarget) {
+      focusBtn.textContent = failedCalls.length ? "View agent issue" : "View last call";
+      focusBtn.onclick = () => jumpToCall(target);
+    }
+  }
   const total = latestAttempts.length;
   if (state.status === "completed") {
     label.textContent = total ? "Completed · " + doneCount + "/" + total + " agent calls finished" : "Completed";
   } else if (state.status === "failed") {
     const failedNames = failedCalls.slice(0, 2).map((x) => cardTitle(x.call.nodeId));
     label.textContent = [
-      "Failed",
-      failedNames.length ? failedNames.join(", ") + " failed" : "",
-      total ? doneCount + "/" + total + " finished" : "",
-    ]
-      .filter(Boolean)
-      .join(" · ");
+      state.returnedFailure?.kind === "ok-false" ? "Workflow returned ok: false" :
+        state.returnedFailure?.kind === "partial" ? "Workflow returned a partial result" :
+        state.returnedFailure ? "Workflow returned a failure status" : "",
+      state.returnedFailure?.decision ? "Decision: " + state.returnedFailure.decision : "",
+      failedNames.length ? "Agent issue: " + failedNames.join(", ") : "",
+      total ? doneCount + "/" + total + " agent calls completed" : "No agent calls recorded",
+    ].filter(Boolean).join(" · ");
   } else {
     const head = state.status ? state.status[0].toUpperCase() + state.status.slice(1) : "Finished";
     label.textContent = total ? head + " · " + doneCount + "/" + total + " agent calls finished" : head;
   }
 }
 function update() {
+  if (!state.runId) {
+    for (const [id, {group}] of cards) {
+      if (group.onclick) group.setAttribute("aria-pressed", String(id === selected));
+    }
+    updateActivity();
+    return;
+  }
   for (const [id, entry] of cards) {
-    const n = nodes.get(id);
-    const rawStatus = entry.card.wrapperId ? entry.card.status || "" : n?.status ?? entry.card.status ?? "";
-    entry.group.dataset.status = rawStatus;
+    const { nodeId = id, logicalId } = entry.card;
+    const n = nodes.get(nodeId);
+    const rawStatus = logicalId || entry.card.wrapperId ? entry.card.status || "" : n?.status ?? entry.card.status ?? "";
+    const a = n?.kind === "agent" && state.calls.findLast((c) => logicalId ? c.id === logicalId : c.nodeId === id)?.attempts.at(-1);
+    const notReached = state.runId && n?.kind === "agent" && !rawStatus && !a;
+    entry.group.dataset.status = notReached ? "not-reached" : rawStatus;
     entry.group.setAttribute(
       "aria-pressed",
       String(
-        id === selected ||
+        (nodeId === selected && (!logicalId || logicalId === logical?.id)) ||
           Boolean(entry.card.wrapperId && entry.card.wrapperId === selected) ||
           Boolean(entry.card.aliasIds && entry.card.aliasIds.includes(selected)),
       ),
     );
-    entry.status.textContent =
-      rawStatus === (entry.card.status || "") && entry.card.statusLabel != null
-        ? entry.card.statusLabel
-        : statusBadge(rawStatus);
+    if (entry.status) {
+      entry.status.textContent = notReached
+        ? "Not reached"
+        : rawStatus === (entry.card.status || "") && entry.card.statusLabel != null
+          ? entry.card.statusLabel
+          : statusBadge(rawStatus);
+    }
     for (const item of entry.choiceEls || []) {
       const latestChoice = entry.card.choices?.find((c) => c.id === item.choice.id);
-      const chosen = latestChoice?.chosen ?? nodes.get(item.choice.id)?.status === "completed";
-      item.pill.setAttribute("class", chosen ? "choice-pill chosen" : "choice-pill");
-      item.textEl.textContent = chosen ? "✓ " + item.choice.label : item.choice.label;
+      const chosen = logicalId ? Boolean(latestChoice?.chosen) : latestChoice?.chosen ?? nodes.get(item.choice.id)?.status === "completed";
+      const fallback = chosen && a?.choiceDecision?.source === "fallback";
+      item.pill.setAttribute("class", fallback ? "choice-pill fallback" : chosen ? "choice-pill chosen" : "choice-pill");
+      item.textEl.textContent = (fallback ? "↪ " : chosen ? "✓ " : "") + item.choice.label;
     }
-    const a = n?.kind === "agent" && state.calls.findLast((c) => c.nodeId === id)?.attempts.at(-1);
     if (a && entry.telemetry) {
-      const t = a.telemetry;
+      const model = a.executedModel?.split("/").at(-1);
       entry.telemetry.textContent = [
         timer(a),
-        a.executedModel?.slice(-14),
-        t.contextPercent != null ? Math.round(t.contextPercent) + "%" : t.contextTokens,
-        t.status === "ready" ? "↻ " + t.compactionCount : t.status,
-      ]
-        .filter((x) => x != null && x !== "")
-        .join(" · ");
+        model?.length > 21 ? model.slice(0, 20) + "…" : model,
+      ].filter(Boolean).join(" · ");
     } else if (entry.telemetry) {
       entry.telemetry.textContent = "";
     }
@@ -247,18 +296,27 @@ function update() {
   for (const [, entry] of bars) {
     const st = entry.bar.status ?? nodes.get(entry.bar.nodeId)?.status ?? "";
     entry.el.dataset.status = st;
-    if (entry.bar.role === "fork") entry.el.setAttribute("aria-pressed", String(entry.bar.nodeId === selected));
+    entry.el.setAttribute("aria-pressed", String(entry.bar.nodeId === selected));
   }
   const frameByNodeId = new Map((state.scene.frames || []).map((f) => [f.nodeId, f]));
-  for (const [id, frameEl] of frames) {
-    frameEl.dataset.status = frameByNodeId.get(id)?.status ?? nodes.get(id)?.status ?? "";
+  for (const [id, { group, head }] of frames) {
+    group.dataset.status = frameByNodeId.get(id)?.status ?? nodes.get(id)?.status ?? "";
+    head.setAttribute("aria-pressed", String(id === selected));
   }
-  for (const [line, edge] of edges) {
-    const st = edge.status ?? nodes.get(edge.target)?.status ?? "";
+  for (const [edgeId, entry] of edges) {
+    const { group, line, edge } = entry;
+    const st = edge.status ?? "";
+    const isSel = edgeId === selectedEdgeId;
+    group.dataset.status = st;
+    if (group.onclick) group.setAttribute("aria-pressed", String(isSel));
     line.dataset.status = st;
     line.setAttribute(
       "marker-end",
-      edge.markerEnd && st === (edge.status ?? "") ? edge.markerEnd : markerForEdge(edge.kind, st),
+      isSel
+        ? "url(#arrow-selected)"
+        : edge.markerEnd && st === (edge.status ?? "")
+          ? edge.markerEnd
+          : markerForEdge(edge.kind, st),
     );
   }
   updateActivity();
@@ -266,7 +324,11 @@ function update() {
   if (clock && physical) clock.textContent = timer(physical);
 }
 ` +
+  viewerRunPathScript +
   viewerCanvasScript +
+  viewerMarkdownScript +
+  viewerInspectorStructureScript +
+  viewerDialogueScript +
   viewerInspectorScript +
   String.raw`
 function applyDeepLinkIfRequested() {
@@ -283,13 +345,16 @@ function applyDeepLinkIfRequested() {
     for (const c of state.calls) {
       const att = c.attempts.find((a) => a.evidenceRunId === runId && a.callId === callId);
       if (att) {
+        selectedEdgeId = undefined;
         selected = c.nodeId;
         logical = c;
         physical = att;
         panel.dataset.expanded = "true";
         panel.hidden = false;
+        syncPanelSize();
         panel.scrollTop = 0;
         inspect();
+        centerCard(displayedCard(selected, c.id));
         update();
         return;
       }
@@ -299,7 +364,8 @@ function applyDeepLinkIfRequested() {
 function apply(next) {
   const first = !state;
   const prevWrapperId = selected ? cards.get(selected)?.card.wrapperId : undefined;
-  state = next;
+  const prevWidth = state?.scene.width;
+  state = selectView(next);
   nodes.clear();
   function visit(list) {
     for (const node of list) {
@@ -309,12 +375,16 @@ function apply(next) {
   }
   visit(state.graph.nodes);
   byId("name").textContent = state.graph.meta.name;
-  byId("summary").textContent = [state.graph.meta.profile, state.graph.meta.description].filter(Boolean).join(" · ");
-  byId("status").textContent = state.status;
+  byId("summary").textContent = state.runId
+    ? "Run " + state.runId
+    : [state.graph.meta.profile, state.graph.meta.description].filter(Boolean).join(" · ");
+  byId("status").hidden = !state.runId;
+  byId("status").textContent = state.status === "failed" ? "Workflow failed" : state.status || "";
+  byId("status").dataset.status = state.status || "";
   const hasEmbeddedDialogue = Boolean(state.excerpts?.some((e) => e.items?.length));
   const hasUnavailableDialogue = state.calls.some((c) => c.attempts.some((a) => a.telemetry?.status === "unavailable"));
   byId("notice").textContent = [
-    ...state.graph.warnings,
+    ...(showWorkflow ? [] : state.graph.warnings),
     state.truncated
       ? "Dialogue excerpts truncated. Use /workflows view " + state.runId + " for full transcripts."
       : terminalOffline && state.runId
@@ -330,14 +400,15 @@ function apply(next) {
   ]
     .filter(Boolean)
     .join(" · ");
-  const key = sceneGeometryKey(state.scene);
+  const key = (state.runId ? "run" : "diagram") + sceneGeometryKey(state.scene);
   if (previous !== key) {
     draw(state.scene);
     previous = key;
   } else {
     syncSceneData(state.scene);
   }
-  if (selected && !cards.has(selected)) {
+  if (selected && runPath() && !displayedCard(selected, logical?.id)) closePanel();
+  if (selected && !runPath() && !cards.has(selected)) {
     const remapped = state.scene.cards.find((c) => c.aliasIds?.includes(selected) || c.wrapperId === selected);
     if (remapped) {
       selected = remapped.id;
@@ -356,13 +427,20 @@ function apply(next) {
       canvas.scrollLeft = Math.max(0, (map.clientWidth - canvas.clientWidth) / 2);
     }
     applyDeepLinkIfRequested();
+  } else if (state.scene.width !== prevWidth && runPath()) {
+    centerCard(displayedCard(selected, logical?.id) ?? state.scene.cards[0]);
   }
   fitWorkspaceHeight();
-  if (selected && nodes.has(selected)) {
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(fitWorkspaceHeight);
+  if (selectedEdgeId && edges.has(selectedEdgeId)) {
     const scroll = panel.scrollTop;
     inspect();
     panel.scrollTop = scroll;
-  } else if (selected) closePanel();
+  } else if (selected && nodes.has(selected)) {
+    const scroll = panel.scrollTop;
+    inspect();
+    panel.scrollTop = scroll;
+  } else if (selected || selectedEdgeId) closePanel();
   update();
 }
 async function json(url, options) {
@@ -371,7 +449,10 @@ async function json(url, options) {
   return response.json();
 }
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("resize", fitWorkspaceHeight);
+  window.addEventListener("resize", () => {
+    fitWorkspaceHeight();
+    if (!panel.hidden) syncPanelSize();
+  });
 }
 async function start() {
   fitWorkspaceHeight();
@@ -400,7 +481,7 @@ async function start() {
     apply(next);
   });
   stream.onerror = () => {
-    byId("status").textContent = "Connection interrupted";
+    if (state?.runId) byId("status").textContent = "Connection interrupted";
   };
   setInterval(update, 1000);
 }

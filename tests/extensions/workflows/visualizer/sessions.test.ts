@@ -136,3 +136,74 @@ it("extracts verified answerArtifact resultText, rejects tampered answers, expos
   expect(tampered.resultText).toBeUndefined();
   expect(tampered.resultUnavailable).toBe(true);
 });
+
+it("projects visible thinking summaries in order before tool calls while skipping empty, hidden, redacted, and signatures", () => {
+  const { input, log, end } = runFixture();
+  log("agent_start", { callId });
+  const ts = "2026-12-26T10:00:00.000Z";
+  const trace =
+    conversation("inspect config") +
+    jsonl({
+      type: "message",
+      id: "a1",
+      parentId: "u",
+      timestamp: ts,
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "thinking",
+            thinking: "  Inspect config before reading  ",
+            thinkingSignature: JSON.stringify({
+              id: "rs_1",
+              encrypted_content: "enc-payload-1",
+              summary: [{ text: "sig-only-summary" }],
+            }),
+          },
+          {
+            type: "thinking",
+            thinking: "   \n  ",
+            thinkingSignature: JSON.stringify({ encrypted_content: "enc-empty" }),
+          },
+          { type: "thinking", thinking: "internal hidden note", hidden: true },
+          {
+            type: "thinking",
+            thinking: "[Reasoning redacted]",
+            redacted: true,
+            thinkingSignature: "opaque-redacted-sig",
+          },
+          { type: "toolCall", id: "tc-1", name: "read", arguments: { path: "package.json" } },
+          { type: "text", text: "Done checking." },
+        ],
+        stopReason: "toolUse",
+      },
+    });
+  end(callId, trace);
+
+  const transcript = readWorkflowTranscript({ ...input, evidenceRunId: input.runId, callId });
+  expect(transcript.status).toBe("ready");
+  expect(transcript.items.map((item) => item.kind)).toEqual([
+    "user",
+    "thinking summary",
+    "tool call · read",
+    "assistant",
+  ]);
+  expect(transcript.items[1]).toEqual({
+    timestamp: ts,
+    kind: "thinking summary",
+    text: "Inspect config before reading",
+  });
+
+  const serialized = JSON.stringify(transcript.items);
+  for (const forbidden of [
+    "thinkingSignature",
+    "enc-payload-1",
+    "sig-only-summary",
+    "enc-empty",
+    "internal hidden note",
+    "Reasoning redacted",
+    "opaque-redacted-sig",
+  ]) {
+    expect(serialized).not.toContain(forbidden);
+  }
+});

@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import type { WorkflowDispositionStatus } from "../runtime/workflow-result.js";
 import { assertWorkflowRunId } from "../runtime/workflow-run-layout.js";
 import { renderLiveBootstrapDocument } from "./document.js";
+import { createPiSessionExporter, PI_EXPORT_CSP } from "./pi/export.js";
 import {
   projectWorkflowRunForServer,
   projectWorkflowRunWithExcerpts,
@@ -19,7 +20,7 @@ const DEFAULT_RECONCILE_INTERVAL_MS = 400;
 const DEFAULT_DEBOUNCE_MS = 40;
 const LOOPBACK_HOST = "127.0.0.1";
 const BOOTSTRAP_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 export interface LiveViewerServerOptions {
   lookup?: ViewerDisplayLookup;
@@ -27,6 +28,7 @@ export interface LiveViewerServerOptions {
   idleTimeoutMs?: number;
   reconcileIntervalMs?: number;
   debounceMs?: number;
+  exportTimeoutMs?: number;
   onClose?: () => void;
 }
 export interface LiveViewerRunBinding {
@@ -100,6 +102,13 @@ function readJsonBody(req: IncomingMessage): Promise<{ status: number; body?: un
     req.on("error", () => done({ status: 400 }));
   });
 }
+function parseWorkflowId(value: string): string | undefined {
+  try {
+    return assertWorkflowRunId(value);
+  } catch {
+    return undefined;
+  }
+}
 function setSecurityHeaders(res: ServerResponse): void {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -110,6 +119,11 @@ function sendJson(res: ServerResponse, status: number, payload: unknown, extra?:
   if (extra) for (const [key, value] of Object.entries(extra)) res.setHeader(key, value);
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(payload));
+}
+function sendHtml(res: ServerResponse, html: string, csp: string): void {
+  setSecurityHeaders(res);
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": csp });
+  res.end(html);
 }
 function closeQuietly(target: { close(): void }): void {
   try {
@@ -136,23 +150,18 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
   let closed = false;
   let closePromise: Promise<void> | undefined;
   let lastStateJson: string | undefined;
-  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-  let reconcileTimer: ReturnType<typeof setInterval> | undefined;
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const timers: Partial<Record<"debounce" | "reconcile" | "idle", ReturnType<typeof setTimeout>>> = {};
   const sseClients = new Set<ServerResponse>();
   const watchers = new Map<string, FSWatcher>();
+  const closeAbort = new AbortController();
+  const piExporter = createPiSessionExporter({ timeoutMs: options.exportTimeoutMs, signal: closeAbort.signal });
 
   const clearTimer = (kind: "debounce" | "reconcile" | "idle"): void => {
-    if (kind === "debounce" && debounceTimer !== undefined) {
-      clearTimeout(debounceTimer);
-      debounceTimer = undefined;
-    } else if (kind === "reconcile" && reconcileTimer !== undefined) {
-      clearInterval(reconcileTimer);
-      reconcileTimer = undefined;
-    } else if (kind === "idle" && idleTimer !== undefined) {
-      clearTimeout(idleTimer);
-      idleTimer = undefined;
-    }
+    const timer = timers[kind];
+    if (timer === undefined) return;
+    if (kind === "reconcile") clearInterval(timer);
+    else clearTimeout(timer);
+    delete timers[kind];
   };
   const stopWatchers = (): void => {
     for (const watcher of watchers.values()) closeQuietly(watcher);
@@ -161,15 +170,18 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
   const touchIdle = (): void => {
     if (closed || idleTimeoutMs <= 0) return;
     clearTimer("idle");
-    idleTimer = setTimeout(() => void api.close(), idleTimeoutMs);
-    idleTimer.unref?.();
+    timers.idle = setTimeout(() => void api.close(), idleTimeoutMs);
+    timers.idle.unref?.();
   };
+  const runScope = () => ({
+    projectRoot: binding!.projectRoot,
+    runId: binding!.runId,
+    ...(finalizedStatus === undefined ? {} : { settledStatus: finalizedStatus }),
+  });
   const currentProjection = (withExcerpts = false) =>
     binding
       ? (withExcerpts ? projectWorkflowRunWithExcerpts : projectWorkflowRunForServer)({
-          projectRoot: binding.projectRoot,
-          runId: binding.runId,
-          ...(finalizedStatus === undefined ? {} : { settledStatus: finalizedStatus }),
+          ...runScope(),
           ...(finalized || options.lookup === undefined ? {} : { lookup: options.lookup }),
         })
       : undefined;
@@ -217,20 +229,20 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
     }
   };
   const scheduleEmit = (): void => {
-    if (closed || finalized || !binding || sseClients.size === 0 || debounceTimer !== undefined) return;
-    debounceTimer = setTimeout(() => {
-      debounceTimer = undefined;
+    if (closed || finalized || !binding || sseClients.size === 0 || timers.debounce !== undefined) return;
+    timers.debounce = setTimeout(() => {
+      delete timers.debounce;
       emitState(false);
     }, debounceMs);
-    debounceTimer.unref?.();
+    timers.debounce.unref?.();
   };
   const ensureReconcileTimer = (): void => {
-    if (closed || finalized || mode !== "live" || reconcileTimer !== undefined || sseClients.size === 0) return;
-    reconcileTimer = setInterval(() => {
+    if (closed || finalized || mode !== "live" || timers.reconcile !== undefined || sseClients.size === 0) return;
+    timers.reconcile = setInterval(() => {
       if (closed || finalized || sseClients.size === 0) clearTimer("reconcile");
       else emitState(false);
     }, reconcileIntervalMs);
-    reconcileTimer.unref?.();
+    timers.reconcile.unref?.();
   };
 
   let port = 0;
@@ -245,9 +257,8 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (closed) return sendJson(res, 503, { error: "Viewer closed" });
-    if (req.headers.host !== expectedHost) return sendJson(res, 403, { error: "Forbidden" });
     const originHeader = req.headers.origin;
-    if (originHeader !== undefined && originHeader !== expectedOrigin)
+    if (req.headers.host !== expectedHost || (originHeader !== undefined && originHeader !== expectedOrigin))
       return sendJson(res, 403, { error: "Forbidden" });
     if (!binding || !runPrefix || !cookieName) return sendJson(res, 404, { error: "Not found" });
 
@@ -268,11 +279,7 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
     if (pathname === `${runPrefix}/`) {
       if (req.method !== "GET") return sendJson(res, 405, { error: "Method not allowed" });
       touchIdle();
-      setSecurityHeaders(res);
-      res.setHeader("Content-Security-Policy", BOOTSTRAP_CSP);
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(renderLiveBootstrapDocument());
-      return;
+      return sendHtml(res, renderLiveBootstrapDocument(), BOOTSTRAP_CSP);
     }
 
     const subPath = pathname.startsWith(`${runPrefix}/`)
@@ -345,36 +352,30 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
       return;
     }
 
-    const match = /^\/api\/runs\/([^/]+)\/calls\/([^/]+)\/transcript$/u.exec(subPath);
+    const match = /^\/api\/runs\/([^/]+)\/calls\/([^/]+)\/(transcript|pi\.html)$/u.exec(subPath);
     if (match !== null) {
-      let evidenceRunId: string;
-      let callId: string;
+      let evidenceRunId: string, callId: string;
       try {
-        evidenceRunId = decodeURIComponent(match[1]!);
-        callId = decodeURIComponent(match[2]!);
+        [evidenceRunId, callId] = [decodeURIComponent(match[1]!), decodeURIComponent(match[2]!)];
       } catch {
         return sendJson(res, 400, { error: "Bad request" });
+      }
+      if (!parseWorkflowId(evidenceRunId)) return sendJson(res, 403, { error: "Forbidden" });
+      if (!parseWorkflowId(callId)) return sendJson(res, 400, { error: "Invalid call id" });
+      const runInput = { ...runScope(), evidenceRunId, callId };
+      if (match[3] === "pi.html") {
+        const exported = await piExporter.exportForResponse(res, runInput);
+        if (!exported || res.writableEnded || res.destroyed) return;
+        return exported.ok
+          ? sendHtml(res, exported.html, PI_EXPORT_CSP)
+          : sendJson(res, exported.status, { error: exported.error });
       }
       const cursor = parseStrictIntParam(parsedUrl.searchParams.get("cursor"), 0, 0, Number.MAX_SAFE_INTEGER);
       const limit = parseStrictIntParam(parsedUrl.searchParams.get("limit"), 40, 1, 100);
       if (cursor === undefined || limit === undefined) return sendJson(res, 400, { error: "Invalid transcript page" });
-      try {
-        assertWorkflowRunId(evidenceRunId);
-      } catch {
-        return sendJson(res, 403, { error: "Forbidden" });
-      }
-      try {
-        assertWorkflowRunId(callId);
-      } catch {
-        return sendJson(res, 400, { error: "Invalid call id" });
-      }
       const result = readAuthorizedWorkflowTranscript({
-        projectRoot: binding.projectRoot,
-        runId: binding.runId,
-        ...(finalizedStatus === undefined ? {} : { settledStatus: finalizedStatus }),
+        ...runInput,
         ...(finalized || options.lookup === undefined ? {} : { lookup: options.lookup }),
-        evidenceRunId,
-        callId,
         cursor,
         limit,
       });
@@ -471,9 +472,8 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
     close() {
       if (closePromise) return closePromise;
       closed = true;
-      clearTimer("debounce");
-      clearTimer("reconcile");
-      clearTimer("idle");
+      closeAbort.abort();
+      for (const kind of ["debounce", "reconcile", "idle"] as const) clearTimer(kind);
       stopWatchers();
       for (const client of [...sseClients]) {
         try {

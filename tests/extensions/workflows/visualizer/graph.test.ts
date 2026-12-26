@@ -30,7 +30,7 @@ function preview(projectRoot: string, target: string) {
   return renderWorkflowSourcePreview({ projectRoot, target });
 }
 
-it("maps packaged namespaces in a clean project with agent-first collapsing, fork/join bars, arrowheads, and stable geometry", () => {
+it("maps packaged namespaces in a clean project with agent-first collapsing, passive forks, arrowheads, and stable geometry", () => {
   const project = roots.temporaryRoot();
   const { htmlPath, url, graph } = preview(project, "post-code-review");
   expect(url).toMatch(/^file:/);
@@ -52,15 +52,14 @@ it("maps packaged namespaces in a clean project with agent-first collapsing, for
   expect(agentCards.some((c) => c.lines.join(" ") === "Boundaries" && c.subworkflow === "workflow · boundaries")).toBe(
     true,
   );
-  expect(scene.bars.filter((b) => b.role === "fork" && b.label?.includes("audit-barrier"))).toHaveLength(1);
-  expect(scene.bars.filter((b) => b.role === "join")).toHaveLength(1);
+  expect(scene.bars).toHaveLength(0);
+  expect(scene.edges.filter((e) => e.transition === "parallel-fork" && e.fromId === parallel.id)).toHaveLength(4);
   expect(scene.frames.filter((f) => f.kind === "workflow" && f.title === "workflow · style")).toHaveLength(1);
   expect(scene.cards.some((c) => c.kind === "return" && c.lines.join(" ").includes("style_criteria_unavailable"))).toBe(
     true,
   );
   expect(scene.cards.some((c) => c.kind === "phase" && c.lines.join(" ") === "publish")).toBe(true);
-  expect(scene.edges.some((e) => e.label?.text === "Yes")).toBe(true);
-  expect(scene.edges.some((e) => e.label?.text === "No")).toBe(true);
+  expect(scene.edges.filter((e) => e.kind === "branch").map((e) => e.label?.text)).toEqual(["failed", "ready"]);
 
   // Horizontal parallel lanes share aligned tops across 4 distinct X columns and reunite via join edges.
   const laneHeads = parallel.lanes.map((lane) => {
@@ -75,10 +74,22 @@ it("maps packaged namespaces in a clean project with agent-first collapsing, for
   expect(scene.edges.some((e) => e.kind === "join")).toBe(true);
   expect(new Set(scene.cards.map((c) => c.id)).size).toBe(scene.cards.length);
 
-  // SVG arrowheads are declared in <defs> and attached via marker-end without bare path fill clobbering.
+  // SVG arrowheads, clickable edge wrappers, header-only frame markup, orbiting running ring, and resizer exist without bare path/vh rules.
   expect(html).toContain('<marker id="arrow"');
+  expect(html).toContain('<marker id="arrow-selected"');
   expect(html).toContain('marker-end="url(#arrow');
+  expect(html).toContain('class="edge-group"');
+  expect(html).toContain('class="edge-hit"');
+  expect(html).toContain('class="frame-caption"');
+  expect(html).toContain('class="frame-head-hit"');
+  expect(html).toContain('class="running-ring"');
+  expect(html).toContain('id="panel-resizer"');
+  expect(html).not.toMatch(/<g class="frame [^"]*" data-node-id=/u);
+  expect(scene.edges.every((e) => Boolean(e.fromId && e.toId && e.transition))).toBe(true);
   const styleBlock = html.match(/<style>([\s\S]*?)<\/style>/u)![1]!;
+  expect(styleBlock).toContain("@keyframes vis-orbit");
+  expect(styleBlock).toMatch(/\.frame-box\{[^}]*pointer-events:none/u);
+  expect(styleBlock).toMatch(/\.frame-head\{[^}]*cursor:pointer/u);
   expect(styleBlock).not.toMatch(/(?:^|[}\s])path\s*\{/u);
   expect(styleBlock).not.toMatch(/\b(?:html|body)\s*\{[^}]*(?:vh|dvh|height:\s*100%)/u);
 
@@ -87,14 +98,16 @@ it("maps packaged namespaces in a clean project with agent-first collapsing, for
   expect(plan.graph.meta.phases.length).toBeGreaterThan(1);
   const planScene = embedded(plan.htmlPath).scene;
   expect(planScene.frames.some((f) => f.kind === "loop")).toBe(true);
-  expect(planScene.edges.some((e) => e.kind === "feedback" && e.label?.text === "next iter")).toBe(true);
-  expect(planScene.edges.some((e) => e.label?.text === "exit loop")).toBe(true);
+  expect(planScene.edges.some((e) => e.kind === "feedback" && e.transition === "loop-continue" && !e.label)).toBe(true);
+  expect(planScene.edges.some((e) => e.transition === "loop-exit" && !e.label)).toBe(true);
+  expect(planScene.edges.some((e) => e.label?.text === "next iter" || e.label?.text === "exit loop")).toBe(false);
 
   const stageLoop = preview(project, "stage-loop");
   const loopScene = embedded(stageLoop.htmlPath).scene;
   expect(loopScene.frames.some((f) => f.kind === "loop")).toBe(true);
-  expect(loopScene.edges.some((e) => e.kind === "feedback" && e.label?.text === "next iter")).toBe(true);
-  expect(loopScene.bars.some((b) => b.role === "fork" && b.label?.includes("gate"))).toBe(true);
+  expect(loopScene.edges.some((e) => e.kind === "feedback" && e.transition === "loop-next" && !e.label)).toBe(true);
+  expect(loopScene.edges.some((e) => e.label?.text === "next iter" || e.label?.text === "exit loop")).toBe(false);
+  expect(loopScene.edges.some((e) => e.transition === "parallel-fork")).toBe(true);
 });
 
 it("lays pipeline stages out vertically in sequence inside a Pipeline frame, unlike horizontal parallel lanes", () => {
@@ -122,11 +135,28 @@ it("lays pipeline stages out vertically in sequence inside a Pipeline frame, unl
   expect(polish.x).toBe(verify.x);
   expect(draft.y).toBeLessThan(polish.y);
   expect(polish.y).toBeLessThan(verify.y);
+  expect(scene.edges.filter((e) => e.transition === "pipeline-stage" && !e.label)).toHaveLength(2);
+  expect(scene.edges.some((e) => /^stage \d+$/u.test(e.label?.text ?? ""))).toBe(false);
 
   const left = scene.cards.find((c) => c.lines.join(" ") === "Left lane")!;
   const right = scene.cards.find((c) => c.lines.join(" ") === "Right lane")!;
   expect(left.x).not.toBe(right.x);
   expect(left.y).toBe(right.y);
+
+  // Parallel concurrency suffix appears only when concurrency < lane count (no redundant "3 parallel branches · ×3").
+  const concGraph = extractWorkflowGraph(
+    `export default async function run(dsl) {
+      dsl.phase("review");
+      await dsl.parallel([() => dsl.agent("a"), () => dsl.agent("b"), () => dsl.agent("c")], { concurrency: 3 });
+      dsl.phase("capped");
+      await dsl.parallel([() => dsl.agent("d"), () => dsl.agent("e"), () => dsl.agent("f")], { concurrency: 2 });
+    }`,
+    "conc-test",
+  );
+  const forkLabels = layoutWorkflowGraph(concGraph.nodes, "run")
+    .bars.filter((b) => b.role === "fork")
+    .map((b) => b.label);
+  expect(forkLabels).toEqual(["review · 3 parallel branches", "capped · 3 parallel branches · ×2"]);
 });
 
 it("uses project and personal saved names, accepts only confined project source paths", () => {
@@ -188,11 +218,12 @@ it("separates dataflow helpers, stages, schema routes, choices and operator exit
   expect(nodes.find((n) => n.kind === "parallel")?.options).toEqual({ keys: ["a", "b"], concurrency: 2 });
   expect(nodes.find((n) => n.kind === "pipeline")?.lanes).toHaveLength(2);
   expect(nodes.map((n) => n.kind)).toEqual(expect.arrayContaining(["switch", "loop", "awaitOperator", "throw"]));
-  // Display scene omits helpers while preserving switch edge labels, loop feedback, and vertical pipeline.
+  // Both values of the required enum exit before the loop and pipeline.
   const scene = layoutWorkflowGraph(graph.nodes);
   expect(scene.cards.some((c) => c.kind === "helpers")).toBe(false);
   expect(scene.edges.some((e) => e.label?.text === "one")).toBe(true);
-  expect(scene.edges.some((e) => e.label?.text === "default")).toBe(true);
+  expect(scene.edges.some((e) => e.label?.text === "two")).toBe(true);
+  expect(scene.frames).toHaveLength(0);
 });
 it("keeps imports inert, marks partial coverage, escapes script boundaries and never fetches remote assets", () => {
   const project = roots.temporaryRoot();
@@ -254,7 +285,7 @@ it("scopes switch break to switch continuation, preserves loop break as exit loo
   const b1 = s1.cards.find((c) => c.lines.join(" ") === "Case B")!;
   const after1 = s1.cards.find((c) => c.lines.join(" ") === "After switch")!;
   expect(s1.cards.some((c) => c.kind === "break")).toBe(false);
-  expect(s1.edges.some((e) => e.label?.text === "exit loop")).toBe(false);
+  expect(s1.edges.some((e) => e.transition === "loop-exit")).toBe(false);
   expect(s1.edges.some((e) => e.kind === "branch" && e.target === a1.id && e.label?.text === "a")).toBe(true);
   expect(s1.edges.some((e) => e.kind === "branch" && e.target === b1.id && e.label?.text === "b")).toBe(true);
   expect(s1.edges.some((e) => e.kind === "branch" && e.label?.text === "no match")).toBe(true);
@@ -287,7 +318,8 @@ it("scopes switch break to switch continuation, preserves loop break as exit loo
   expect(s2.cards.filter((c) => c.kind === "break")).toHaveLength(1);
   expect(s2.edges.some((e) => e.kind === "join" && e.target === x2.id)).toBe(true);
   expect(s2.edges.some((e) => e.kind === "flow" && e.id.startsWith(sw2.id) && e.target === inside2.id)).toBe(true);
-  expect(s2.edges.filter((e) => e.label?.text === "exit loop")).toHaveLength(1);
+  expect(s2.edges.filter((e) => e.transition === "loop-exit" && !e.label)).toHaveLength(1);
+  expect(s2.edges.some((e) => e.label?.text === "exit loop" || e.label?.text === "next iter")).toBe(false);
   expect(s2.edges.some((e) => e.kind === "flow" && e.target === outside2.id)).toBe(true);
 
   // 3) switch without default whose only case returns -> unmatched fallthrough edge connects switch to next agent.
