@@ -308,4 +308,40 @@ it("scopes switch break to switch continuation, preserves loop break as exit loo
   expect(s3.edges.some((e) => e.kind === "join" && e.target === abort3.id)).toBe(false);
   expect(s3.edges.some((e) => e.kind === "branch" && e.label?.text === "no match")).toBe(true);
   expect(s3.edges.some((e) => e.kind === "flow" && e.id.startsWith(sw3.id) && e.target === cont3.id)).toBe(true);
+
+  // 4) Nested conditional break inside switch (if (x.ready) break; throw ...; default: return;) connects exit switch -> switch join -> after without linking throw or return.
+  const g4 = extractWorkflowGraph(
+    `export default async function run(dsl, x) {
+      switch (x) {
+        case 1:
+          if (x.ready) break;
+          throw Error("stop");
+        default:
+          return;
+      }
+      await dsl.agent("after", { label: "after" });
+    }`,
+    "switch-nested-break",
+  );
+  const s4 = layoutWorkflowGraph(g4.nodes);
+  const sw4 = s4.cards.find((c) => c.kind === "switch")!;
+  const exitSw4 = s4.cards.find((c) => c.kind === "break" && c.lines.join(" ") === "exit switch")!;
+  const throw4 = s4.cards.find((c) => c.kind === "throw")!;
+  const ret4 = s4.cards.find((c) => c.kind === "return")!;
+  const after4 = s4.cards.find((c) => c.kind === "agent" && c.lines.join(" ") === "after")!;
+  const exitEdge = s4.edges.find((e) => e.kind === "join" && e.target === exitSw4.id);
+  const afterEdge = s4.edges.find((e) => e.kind === "flow" && e.id.startsWith(sw4.id) && e.target === after4.id);
+  expect(exitEdge).toBeDefined();
+  expect(afterEdge).toBeDefined();
+  const exitEnd = /H(-?\d+)V(-?\d+)$/u.exec(exitEdge!.path);
+  const afterStart = /^M(-?\d+)\s+(-?\d+)V/u.exec(afterEdge!.path);
+  expect(exitEnd).not.toBeNull();
+  expect(afterStart).not.toBeNull();
+  expect([exitEnd![1], exitEnd![2]]).toEqual([afterStart![1], afterStart![2]]);
+  expect(s4.edges.some((e) => (e.kind === "join" && e.target === throw4.id) || e.id.startsWith(throw4.id + "-"))).toBe(
+    false,
+  );
+  expect(s4.edges.some((e) => (e.kind === "join" && e.target === ret4.id) || e.id.startsWith(ret4.id + "-"))).toBe(
+    false,
+  );
 });

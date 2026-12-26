@@ -172,12 +172,17 @@ export async function renderThroughTuiMainScreen(
   const component = build(tui);
   tui.addChild(component);
   try {
-    tui.requestRender(true);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    tui.renderNow(true);
+    const writesAfterInitial = terminal.writes.length;
+    if (writesAfterInitial === 0) {
+      throw new Error("Expected initial TuiMainScreen renderNow(true) to write to terminal");
+    }
     if (onLiveUpdate) {
       onLiveUpdate(tui);
-      tui.requestRender();
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      tui.renderNow(false);
+      if (terminal.writes.length <= writesAfterInitial) {
+        throw new Error("Expected differential TuiMainScreen renderNow(false) to write to terminal");
+      }
     }
     const rendered = component.render(width);
     for (const line of rendered) {

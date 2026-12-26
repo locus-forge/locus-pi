@@ -110,19 +110,30 @@ function createDialogueSession(a, t, identity) {
     moreBtn = null,
     unloadedNote = null;
 
-  function loadOfflineExcerpt() {
-    const cur = session.attempt;
-    const excerpt = state.excerpts?.find((e) => e.evidenceRunId === cur.evidenceRunId && e.callId === cur.callId);
+  function clearDialogue(message) {
+    session.items = [];
+    session.nextCursor = null;
+    session.statusMessage = message;
+    cursor = 0;
+    replaceOnNextPage = false;
+    pendingReset = false;
     session.footerBox.replaceChildren();
     moreBtn = unloadedNote = null;
-    if (excerpt) {
+  }
+
+  function loadOfflineExcerpt() {
+    const cur = session.attempt;
+    const tStatus = session.telemetry.status;
+    const excerpt = state.excerpts?.find((e) => e.evidenceRunId === cur.evidenceRunId && e.callId === cur.callId);
+    clearDialogue(null);
+    if (excerpt?.items?.length && tStatus !== "unavailable") {
       session.items = excerpt.items.slice();
-      session.statusMessage = null;
-    } else if (!session.items.length) {
-      session.statusMessage =
-        state.truncated && state.runId
-          ? "Dialogue excerpt omitted from snapshot. Use /workflows view " + state.runId + " for full transcripts."
-          : session.telemetry.status;
+    } else if (tStatus === "unavailable") {
+      session.statusMessage = "unavailable";
+    } else if ((tStatus === "ready" || tStatus === "replayed") && state.truncated && state.runId) {
+      session.statusMessage = "Dialogue excerpt omitted by snapshot budget — use /workflows view " + state.runId;
+    } else {
+      session.statusMessage = tStatus || "unavailable";
     }
     session.render();
   }
@@ -172,8 +183,8 @@ function createDialogueSession(a, t, identity) {
       }
     } catch {
       if (dialogue === session && !isOfflineMode()) {
-        replaceOnNextPage = false;
-        if (!session.items.length) session.statusMessage = "Transcript unavailable";
+        if (replaceOnNextPage) clearDialogue("Transcript unavailable");
+        else if (!session.items.length) session.statusMessage = "Transcript unavailable";
         session.render();
       }
     } finally {

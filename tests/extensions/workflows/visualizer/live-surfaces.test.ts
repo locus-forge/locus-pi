@@ -418,12 +418,30 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
             });
             return comp;
           },
-          () => comp.push({ ts: new Date().toISOString(), runId: "live-narrow-run", kind: "phase", phase: "review" }),
+          compactActivity
+            ? undefined
+            : () =>
+                comp.push({ ts: new Date().toISOString(), runId: "live-narrow-run", kind: "phase", phase: "review" }),
         );
         comp.dispose();
         expect(recoverWrappedTerminalValue(lines, "Live view")).toBe(viewerUrl);
         expect(osc8LinksOnWrappedLines(lines, "Live view").every((u) => u === viewerUrl)).toBe(true);
       }
+      let compactFail!: WorkflowProgressComponent;
+      const failedCompactLines = await renderThroughTuiMainScreen(
+        width,
+        (tui) => {
+          compactFail = new WorkflowProgressComponent(tui, theme, "live-demo", "live-narrow-run", {
+            scope: "workflow",
+            compactActivity: true,
+            viewerUrl,
+          });
+          return compactFail;
+        },
+        () => compactFail.finish({ ok: false, error: "step failed" }),
+      );
+      compactFail.dispose();
+      expect(failedCompactLines.length).toBeGreaterThan(0);
       const startLines = await renderThroughTuiMainScreen(width, () =>
         startRenderer(
           {

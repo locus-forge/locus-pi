@@ -85,9 +85,10 @@ export interface Scene {
   edges: SceneEdge[];
 }
 
-interface LoopHooks {
-  continuePoints: Array<{ id: string; rightX: number; midY: number }>;
-  breakPoints: Array<{ id: string; leftX: number; midY: number }>;
+interface FlowHooks {
+  continuePoints?: Array<{ id: string; rightX: number; midY: number }>;
+  breakPoints?: Array<{ id: string; leftX: number; midY: number }>;
+  switchBreakPoints?: Array<{ id: string; leftX: number; rightX: number; midY: number }>;
 }
 
 interface Box {
@@ -96,7 +97,7 @@ interface Box {
   entryId: string;
   exitId: string;
   terminates: boolean;
-  draw: (x: number, y: number, loopHooks?: LoopHooks) => void;
+  draw: (x: number, y: number, hooks?: FlowHooks) => void;
 }
 
 function wrap(value: string, maxChars = 27, maxLines = 3): string[] {
@@ -157,10 +158,10 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
       entryId: boxes[0]!.entryId,
       exitId: boxes.at(-1)!.exitId,
       terminates: boxes.at(-1)!.terminates,
-      draw(x, y, loopHooks) {
+      draw(x, y, hooks) {
         let cursorY = y;
         boxes.forEach((box, index) => {
-          box.draw(x, cursorY, loopHooks);
+          box.draw(x, cursorY, hooks);
           cursorY += box.height;
           const next = boxes[index + 1];
           if (next && !box.terminates) {
@@ -193,7 +194,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
       entryId: node.id,
       exitId: node.id,
       terminates: Boolean(node.terminates),
-      draw(x, y, loopHooks) {
+      draw(x, y, hooks) {
         const left = Math.round(x - cardW / 2);
         if (node.status) statusById.set(node.id, node.status);
         scene.cards.push({
@@ -217,11 +218,11 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
           detail,
           ...(node.choices ? { choices: node.choices } : {}),
         });
-        if (loopHooks && node.exitKind === "continue") {
-          loopHooks.continuePoints.push({ id: node.id, rightX: left + cardW, midY: Math.round(y + height / 2) });
-        } else if (loopHooks && node.exitKind === "break") {
-          loopHooks.breakPoints.push({ id: node.id, leftX: left, midY: Math.round(y + height / 2) });
-        }
+        const midY = Math.round(y + height / 2);
+        if (node.exitKind === "continue") hooks?.continuePoints?.push({ id: node.id, rightX: left + cardW, midY });
+        else if (node.exitKind === "break") hooks?.breakPoints?.push({ id: node.id, leftX: left, midY });
+        else if (node.exitKind === "switch-break")
+          hooks?.switchBreakPoints?.push({ id: node.id, leftX: left, rightX: left + cardW, midY });
       },
     };
   }
@@ -242,7 +243,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
       entryId: node.id,
       exitId: node.id,
       terminates: !hasJoin,
-      draw(x, y, loopHooks) {
+      draw(x, y, hooks) {
         const laneTop = y + forkH + FLOW_GAP;
         const joinY = laneTop + maxLaneH + FLOW_GAP;
         const mids: number[] = [];
@@ -260,18 +261,20 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
         const barWidth = Math.max(barMinWidth, barRight - barLeft);
         const statusPart = node.status ? { status: node.status } : {};
         if (node.status) statusById.set(node.id, node.status);
-        scene.bars.push({
-          id: `${node.id}-fork-bar`,
-          nodeId: node.id,
-          role: "fork",
-          kind: "parallel",
-          ...statusPart,
-          x: barLeft,
-          y,
-          width: barWidth,
-          height: forkH,
-          label: node.title,
-        });
+        const pushBar = (role: "fork" | "join", barY: number, barH: number, label?: string) =>
+          scene.bars.push({
+            id: `${node.id}-${role}-bar`,
+            nodeId: node.id,
+            role,
+            kind: "parallel",
+            ...statusPart,
+            x: barLeft,
+            y: barY,
+            width: barWidth,
+            height: barH,
+            ...(label ? { label } : {}),
+          });
+        pushBar("fork", y, forkH, node.title);
         laneBoxes.forEach((box, index) => {
           const mid = mids[index]!;
           const lane = node.lanes[index]!;
@@ -282,7 +285,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
             "fork",
             lane.label ? { x: mid, y: y + forkH + Math.round(FLOW_GAP / 2), text: lane.label } : undefined,
           );
-          box.draw(mid, laneTop, loopHooks);
+          box.draw(mid, laneTop, hooks);
           if (!box.terminates && hasJoin) {
             pushEdge(
               `${node.id}-join-${index}`,
@@ -292,19 +295,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
             );
           }
         });
-        if (hasJoin) {
-          scene.bars.push({
-            id: `${node.id}-join-bar`,
-            nodeId: node.id,
-            role: "join",
-            kind: "parallel",
-            ...statusPart,
-            x: barLeft,
-            y: joinY,
-            width: barWidth,
-            height: joinH,
-          });
-        }
+        if (hasJoin) pushBar("join", joinY, joinH);
       },
     };
   }
@@ -326,13 +317,14 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
       laneBoxes.every((box, i) => node.lanes[i]!.steps.length > 0 && box.terminates);
     const height = headerH + branchGap + bodyH + (allTerminate ? 0 : joinGap);
     const kindLabel = node.branchKind === "if" ? "BRANCH" : "SWITCH";
+    const switchGutter = node.hasSwitchBreak ? 18 : 0;
     return {
-      width: Math.max(cardW, totalCols),
+      width: Math.max(cardW, totalCols + switchGutter * 2),
       height,
       entryId: node.id,
       exitId: node.id,
       terminates: allTerminate,
-      draw(x, y, loopHooks) {
+      draw(x, y, hooks) {
         if (node.status) statusById.set(node.id, node.status);
         scene.cards.push({
           id: node.id,
@@ -352,37 +344,48 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
         const startY = y + headerH;
         const branchTop = startY + branchGap;
         const endY = y + height;
+        const edge = (suffix: string, target: string, d: string, kind: SceneEdge["kind"], label?: SceneEdge["label"]) =>
+          pushEdge(`${node.id}-${suffix}`, target, d, kind, label);
         let cursorX = x - totalCols / 2;
         laneBoxes.forEach((box, index) => {
           const lane = node.lanes[index]!;
           if (lane.routeId && lane.routeStatus) statusById.set(lane.routeId, lane.routeStatus);
+          const laneLeft = Math.round(cursorX);
+          const laneRight = Math.round(cursorX + box.width);
           const mid = Math.round(cursorX + box.width / 2);
           const labelPos = { x: mid, y: startY + 26, text: lane.label };
           if (lane.steps.length === 0) {
-            pushEdge(
-              `${node.id}-branch-${index}`,
-              lane.routeId ?? node.id,
-              `M${x} ${startY}v12H${mid}V${endY - 12}H${x}V${endY - 2}`,
-              "branch",
-              labelPos,
-            );
+            const d = `M${x} ${startY}v12H${mid}V${endY - 12}H${x}V${endY - 2}`;
+            edge(`branch-${index}`, lane.routeId ?? node.id, d, "branch", labelPos);
           } else {
-            pushEdge(
-              `${node.id}-fork-${index}`,
+            edge(
+              `fork-${index}`,
               box.entryId || node.id,
               `M${x} ${startY}v12H${mid}V${branchTop - 2}`,
               "branch",
               labelPos,
             );
-            box.draw(mid, branchTop, loopHooks);
+            const switchBreakPoints: FlowHooks["switchBreakPoints"] = node.branchKind === "switch" ? [] : undefined;
+            box.draw(mid, branchTop, switchBreakPoints !== undefined ? { ...hooks, switchBreakPoints } : hooks);
             if (!box.terminates && !allTerminate) {
-              pushEdge(
-                `${node.id}-join-${index}`,
+              edge(
+                `join-${index}`,
                 box.exitId || node.id,
                 `M${mid} ${branchTop + box.height}V${endY - 12}H${x}V${endY}`,
                 "join",
               );
             }
+            switchBreakPoints?.forEach((pt, bi) => {
+              const goRight = pt.rightX - laneLeft > laneRight - pt.leftX;
+              const startX = goRight ? pt.rightX : pt.leftX;
+              const gutterX = goRight ? laneRight + 14 : laneLeft - 14;
+              edge(
+                `switch-break-${index}-${bi}`,
+                pt.id,
+                `M${startX} ${pt.midY}H${gutterX}V${endY - 12}H${x}V${endY}`,
+                "join",
+              );
+            });
           }
           cursorX += box.width + COL_GAP;
         });
@@ -408,7 +411,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
       entryId: node.id,
       exitId: node.frameKind === "loop" ? node.id : inner.exitId || node.id,
       terminates: node.frameKind === "loop" ? false : Boolean(node.terminates),
-      draw(x, y, outerLoopHooks) {
+      draw(x, y) {
         const frameX = Math.round(x - frameW / 2);
         const innerTop = y + headerH + padTop;
         const innerBottom = innerTop + inner.height;
@@ -428,11 +431,11 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
           ...(node.subtitle ? { subtitle: truncateText(node.subtitle, 32) } : {}),
         });
 
-        const loopHooks: LoopHooks | undefined =
-          node.frameKind === "loop" ? { continuePoints: [], breakPoints: [] } : outerLoopHooks;
-        inner.draw(x, innerTop, loopHooks);
+        const innerHooks: FlowHooks | undefined =
+          node.frameKind === "loop" ? { continuePoints: [], breakPoints: [] } : undefined;
+        inner.draw(x, innerTop, innerHooks);
 
-        if (node.frameKind === "loop" && loopHooks) {
+        if (node.frameKind === "loop" && innerHooks) {
           const gutterX = frameX + frameW + 28;
           const targetY = y + 18;
           let labeled = false;
@@ -446,7 +449,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
             );
             labeled = true;
           }
-          loopHooks.continuePoints.forEach((pt, index) => {
+          innerHooks.continuePoints!.forEach((pt, index) => {
             pushEdge(
               `${node.id}-continue-${index}`,
               pt.id,
@@ -459,7 +462,7 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
             labeled = true;
           });
           const leftGutterX = frameX - 24;
-          loopHooks.breakPoints.forEach((pt, index) => {
+          innerHooks.breakPoints!.forEach((pt, index) => {
             pushEdge(
               `${node.id}-break-${index}`,
               pt.id,

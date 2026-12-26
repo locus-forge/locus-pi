@@ -6,6 +6,9 @@ import { browser } from "./helpers/browser-harness.js";
 import { assistant, conversation, hostile, jsonl, roots, runFixture, simple } from "./fixtures.js";
 
 afterEach(roots.cleanup);
+type DomGet = Awaited<ReturnType<typeof browser>>["get"];
+const bodyAll = (get: DomGet) => get("body").all();
+const hasText = (get: DomGet, text: string) => bodyAll(get).some((el) => el.textContent === text);
 
 it("authenticates before state, then updates the selected card without resetting zoom or evaluating SSE or transcript content", async () => {
   const run = runFixture();
@@ -276,20 +279,10 @@ it("preserves dialogue search focus, caret selection, filter, scroll, and zoom a
   const zoomedWidth = get("map").style.width;
   const secondCard = get("map").children.filter((c) => c.dataset.kind === "agent")[1]!;
   secondCard.onclick!();
-  await vi.waitFor(() =>
-    expect(
-      get("body")
-        .all()
-        .some((el) => el.textContent === "alpha answer"),
-    ).toBe(true),
-  );
+  await vi.waitFor(() => expect(hasText(get, "alpha answer")).toBe(true));
   // Activate Chat filter, focus search input, type query, position caret [2, 4], scroll panel.
-  get("body")
-    .all()
-    .find((el) => el.textContent === "Chat")!.onclick!();
-  const searchInput = get("body")
-    .all()
-    .find((el) => el.tag === "input")!;
+  bodyAll(get).find((el) => el.textContent === "Chat")!.onclick!();
+  const searchInput = bodyAll(get).find((el) => el.tag === "input")!;
   searchInput.focus();
   searchInput.value = "alpha";
   searchInput.setSelectionRange(2, 4);
@@ -299,15 +292,11 @@ it("preserves dialogue search focus, caret selection, filter, scroll, and zoom a
   // Fire SSE state update: searchInput must NEVER be detached/blurred; state stays intact.
   events.get("state")!({ data: JSON.stringify(liveState) });
   expect(document.activeElement).toBe(searchInput);
-  expect(get("body").all()).toContain(searchInput);
+  expect(bodyAll(get)).toContain(searchInput);
   expect(searchInput.selectionStart).toBe(2);
   expect(searchInput.selectionEnd).toBe(4);
   expect(searchInput.value).toBe("alpha");
-  expect(
-    get("body")
-      .all()
-      .find((el) => el.textContent === "Chat")!.attrs["aria-pressed"],
-  ).toBe("true");
+  expect(bodyAll(get).find((el) => el.textContent === "Chat")!.attrs["aria-pressed"]).toBe("true");
   expect(get("panel").scrollTop).toBe(180);
   expect(get("map").style.width).toBe(zoomedWidth);
 
@@ -317,24 +306,12 @@ it("preserves dialogue search focus, caret selection, filter, scroll, and zoom a
   const terminalState = projectWorkflowRunWithExcerpts(run.input).state;
   events.get("terminal")!({ data: JSON.stringify(terminalState) });
   expect(get("notice").textContent).toContain("/workflows view root");
-  expect(
-    get("body")
-      .all()
-      .some((el) => el.textContent === "Transcript unavailable"),
-  ).toBe(false);
+  expect(hasText(get, "Transcript unavailable")).toBe(false);
   // Clicking the other card AFTER server shutdown renders embedded excerpt instead of Transcript unavailable.
   const firstCard = get("map").children.filter((c) => c.dataset.kind === "agent")[0]!;
   firstCard.onclick!();
-  expect(
-    get("body")
-      .all()
-      .some((el) => el.textContent === "step one prompt"),
-  ).toBe(true);
-  expect(
-    get("body")
-      .all()
-      .some((el) => el.textContent === "Transcript unavailable"),
-  ).toBe(false);
+  expect(hasText(get, "step one prompt")).toBe(true);
+  expect(hasText(get, "Transcript unavailable")).toBe(false);
 });
 
 it("remaps pre-start invokeWorkflow selection on SSE expansion and displays skipped/failed child disposition in card and inspector", async () => {
@@ -364,22 +341,14 @@ it("remaps pre-start invokeWorkflow selection on SSE expansion and displays skip
   const collapsedCard = get("map").children.find((c) => c.dataset.kind === "agent")!;
   expect(collapsedCard.attrs["aria-pressed"]).toBe("true");
   expect(collapsedCard.dataset.status).toBe("running");
-  expect(
-    get("body")
-      .all()
-      .some((el) => el.textContent === "Child workflow: boundaries · running"),
-  ).toBe(true);
+  expect(hasText(get, "Child workflow: boundaries · running")).toBe(true);
 
   // Inner agent finishes, but enclosing child fails -> red failed status + explicit Child workflow line!
   child.end("c1", conversation("inner done") + jsonl(assistant("a1", "u")), { slotKey: "s" });
   child.settle("failed");
   events.get("state")!({ data: JSON.stringify(projectWorkflowRun(root.input)) });
   expect(collapsedCard.dataset.status).toBe("failed");
-  expect(
-    get("body")
-      .all()
-      .some((el) => el.textContent === "Child workflow: boundaries · failed"),
-  ).toBe(true);
+  expect(hasText(get, "Child workflow: boundaries · failed")).toBe(true);
 
   // Skipped child via --resume shows skipped status + reused prior run note while keeping recorded attempt inspectable.
   const resumeRoot = runFixture(parentSource, "resume-root", projectRoot, { storageRootRunId: runId, kind: "attempt" });
@@ -395,18 +364,8 @@ it("remaps pre-start invokeWorkflow selection on SSE expansion and displays skip
   const skippedCard = skippedDom.get("map").children.find((c) => c.dataset.kind === "agent")!;
   expect(skippedCard.dataset.status).toBe("skipped");
   skippedCard.onclick!();
-  expect(
-    skippedDom
-      .get("body")
-      .all()
-      .some((el) => el.textContent === "Child workflow: boundaries · skipped (reused prior run)"),
-  ).toBe(true);
-  expect(
-    skippedDom
-      .get("body")
-      .all()
-      .some((el) => el.textContent === "prior turn"),
-  ).toBe(true);
+  expect(hasText(skippedDom.get, "Child workflow: boundaries · skipped (reused prior run)")).toBe(true);
+  expect(hasText(skippedDom.get, "prior turn")).toBe(true);
 
   // Tampered child transitions to unavailable card cleanly.
   chmodSync(child.scriptIdentity.snapshotPath, 0o600);
@@ -415,4 +374,65 @@ it("remaps pre-start invokeWorkflow selection on SSE expansion and displays skip
   const unavailableCard = get("map").children.find((c) => c.dataset.kind === "invokeWorkflow")!;
   expect(unavailableCard.dataset.status).toBe("unavailable");
   expect(unavailableCard.attrs["aria-pressed"]).toBe("true");
+});
+
+it("clears cached unverified live dialogue on terminal settlement when settled evidence is tampered, failed without transcript, or budget-omitted", async () => {
+  const openLiveDrawer = async (runId: string, liveText: string) => {
+    const run = runFixture(simple, runId);
+    run.log("agent_start", { callId: "c1", slotKey: "s1" });
+    run.live("c1", conversation(liveText));
+    const dom = await browser(projectWorkflowRun(run.input), "live", {
+      failAfterTerminal: true,
+      transcriptItems: [{ kind: "user", text: liveText }],
+      nextCursor: null,
+    });
+    dom.get("map").children.find((c) => c.dataset.kind === "agent")!.onclick!();
+    await vi.waitFor(() => expect(hasText(dom.get, liveText)).toBe(true));
+    const searchInput = bodyAll(dom.get).find((el) => el.tag === "input")!;
+    searchInput.focus();
+    return { run, dom, searchInput };
+  };
+
+  // (a) Tampered settled transcriptArtifact -> telemetry.status === "unavailable", excerpts: []
+  const tampered = await openLiveDrawer("tampered-term", "live unverified tampered");
+  const settledFile = tampered.run.end("c1", conversation("settled") + jsonl(assistant("a1", "u")), { slotKey: "s1" });
+  chmodSync(settledFile, 0o600);
+  writeFileSync(settledFile, "corrupted transcript bytes");
+  tampered.run.settle("completed");
+  const tamperedTerminal = projectWorkflowRunWithExcerpts(tampered.run.input).state;
+  expect(tamperedTerminal.excerpts).toEqual([]);
+  tampered.dom.events.get("terminal")!({ data: JSON.stringify(tamperedTerminal) });
+  expect(bodyAll(tampered.dom.get).filter((el) => el.tag === "article")).toHaveLength(0);
+  expect(hasText(tampered.dom.get, "live unverified tampered")).toBe(false);
+  expect(bodyAll(tampered.dom.get).some((el) => el.tag === "p" && el.textContent === "unavailable")).toBe(true);
+  expect(tampered.dom.get("notice").textContent).not.toContain("showing embedded dialogue");
+  expect(bodyAll(tampered.dom.get)).toContain(tampered.searchInput);
+  expect(tampered.dom.document.activeElement).toBe(tampered.searchInput);
+
+  // (b) Call-scoped terminal error without transcriptArtifact -> unavailable, prior live messages removed
+  const errored = await openLiveDrawer("error-term", "live unverified pre-error");
+  errored.run.log("error", { callId: "c1", message: "child execution failed" });
+  errored.run.settle("failed");
+  const errorTerminal = projectWorkflowRunWithExcerpts(errored.run.input).state;
+  expect(errorTerminal.excerpts).toEqual([]);
+  errored.dom.events.get("terminal")!({ data: JSON.stringify(errorTerminal) });
+  expect(bodyAll(errored.dom.get).filter((el) => el.tag === "article")).toHaveLength(0);
+  expect(hasText(errored.dom.get, "live unverified pre-error")).toBe(false);
+  expect(bodyAll(errored.dom.get).some((el) => el.tag === "p" && el.textContent === "unavailable")).toBe(true);
+  expect(errored.dom.get("notice").textContent).not.toContain("showing embedded dialogue");
+  expect(bodyAll(errored.dom.get)).toContain(errored.searchInput);
+
+  // (c) Ready settled telemetry with excerpt omitted by snapshot budget -> budget notice, prior live messages removed
+  const omitted = await openLiveDrawer("budget-term", "live unverified pre-budget");
+  omitted.run.end("c1", conversation("settled") + jsonl(assistant("a1", "u")), { slotKey: "s1" });
+  omitted.run.settle("completed");
+  const budgetTerminal = projectWorkflowRunWithExcerpts(omitted.run.input).state;
+  budgetTerminal.excerpts = [];
+  budgetTerminal.truncated = true;
+  omitted.dom.events.get("terminal")!({ data: JSON.stringify(budgetTerminal) });
+  expect(bodyAll(omitted.dom.get).filter((el) => el.tag === "article")).toHaveLength(0);
+  expect(
+    hasText(omitted.dom.get, "Dialogue excerpt omitted by snapshot budget — use /workflows view budget-term"),
+  ).toBe(true);
+  expect(bodyAll(omitted.dom.get)).toContain(omitted.searchInput);
 });

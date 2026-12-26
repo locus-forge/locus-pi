@@ -153,6 +153,7 @@ function collectDescendantStatuses(list: GraphNode[]): string[] {
       if (n.status) out.push(n.status);
       continue;
     }
+    if ((n.kind === "parallel" || n.kind === "pipeline") && n.status) out.push(n.status);
     for (const lane of n.lanes) out.push(...collectDescendantStatuses(lane));
   }
   return out;
@@ -162,17 +163,15 @@ function reconcileGroupStatuses(nodes: GraphNode[]): void {
   for (const node of nodes) {
     for (const lane of node.lanes) reconcileGroupStatuses(lane);
     if (node.kind !== "parallel" && node.kind !== "pipeline") continue;
-    const laneStatuses = node.lanes.map((lane) => collectDescendantStatuses(lane));
-    const all = laneStatuses.flat();
-    if (all.some((s) => s === "running" || s === "queued" || s === "awaiting_operator")) {
+    const all = node.lanes.flatMap((lane) => collectDescendantStatuses(lane));
+    if (all.some((s) => s === "running" || s === "queued")) {
       node.status = "running";
+    } else if (all.some((s) => s === "awaiting_operator")) {
+      node.status = "awaiting_operator";
     } else if (node.status === undefined && all.length > 0) {
       if (all.some((s) => s === "failed")) node.status = "failed";
       else if (all.some((s) => s === "unavailable")) node.status = "unavailable";
       else if (all.some((s) => s === "cancelled")) node.status = "cancelled";
-      else if (laneStatuses.every((ls) => ls.length > 0)) {
-        node.status = all.every((s) => s === "skipped") ? "skipped" : "completed";
-      }
     }
   }
 }

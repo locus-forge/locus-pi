@@ -330,15 +330,23 @@ it("keeps unstarted invokeWorkflow nodes neutral while marking failed child link
   expect(afterDup.find((n) => n.key === "b")).toMatchObject({ status: "unavailable", badge: "unavailable" });
 });
 
-it("enforces one unified 256 KiB post-embeddedJson dialogue budget across 16-call and 64-call ASCII, escaped, and multibyte fixtures", () => {
-  for (const callCount of [16, 64]) {
-    for (const fillChar of ["A", "<", "Я", "🚀"]) {
-      const { state, combinedBytes } = buildDialogueBudgetSnapshot(callCount, fillChar);
-      expect(combinedBytes, `${callCount} calls / ${fillChar}`).toBeLessThanOrEqual(262_144);
-      expect(state.truncated).toBe(true);
-    }
-  }
-});
+it.each([
+  [16, "ASCII", "A"],
+  [16, "escaped", "<"],
+  [16, "Cyrillic", "Я"],
+  [16, "surrogate", "🚀"],
+  [64, "ASCII", "A"],
+  [64, "escaped", "<"],
+  [64, "Cyrillic", "Я"],
+  [64, "surrogate", "🚀"],
+] as const)(
+  "enforces one unified 256 KiB post-embeddedJson dialogue budget for %i %s calls",
+  (callCount, _kind, fillChar) => {
+    const { state, combinedBytes } = buildDialogueBudgetSnapshot(callCount, fillChar);
+    expect(combinedBytes).toBeLessThanOrEqual(262_144);
+    expect(state.truncated).toBe(true);
+  },
+);
 
 it("applies enclosing invokeWorkflow disposition precedence over inner agent status in scene and static SVG", () => {
   const parentSource = `export default async function run(dsl) {
@@ -390,70 +398,89 @@ it("applies enclosing invokeWorkflow disposition precedence over inner agent sta
 });
 
 it("tracks recurring parallel group status across loop rounds and keeps ambiguous same-phase groups honest", () => {
+  const doneAgent = (r: ReturnType<typeof runFixture>, id: string, label: string, status = "completed") => {
+    r.log("agent_start", { callId: id, label, slotKey: label });
+    r.log("agent_end", { callId: id, label, slotKey: label, status });
+  };
+  const endGroup = (r: ReturnType<typeof runFixture>, groupId: string, status: "completed" | "failed") =>
+    r.log("group_end", {
+      groupId,
+      groupKind: "parallel",
+      groupTotal: 2,
+      groupCompleted: status === "completed" ? 2 : 1,
+      groupFailed: status === "completed" ? 0 : 1,
+      status,
+    });
   const loopSource = `export default async function run(dsl) {
     for (let r = 1; r <= 2; r += 1) {
       dsl.phase("gate");
-      await dsl.parallel([
-        () => dsl.agent("rev", { label: "review" }),
-        () => dsl.agent("chk", { label: "checks" }),
-      ]);
+      await dsl.parallel([() => dsl.agent("rev", { label: "review" }), () => dsl.agent("chk", { label: "checks" })]);
     }
   }`;
   const run = runFixture(loopSource, "loop-grp");
   run.log("phase", { phase: "gate" });
   run.log("group_start", { groupId: "g1", groupKind: "parallel", groupTotal: 2, phase: "gate" });
-  run.log("agent_start", { callId: "r1", label: "review", slotKey: "r" });
-  run.log("agent_end", { callId: "r1", label: "review", slotKey: "r", status: "completed" });
-  run.log("agent_start", { callId: "c1", label: "checks", slotKey: "c" });
-  run.log("agent_end", { callId: "c1", label: "checks", slotKey: "c", status: "completed" });
-  run.log("group_end", {
-    groupId: "g1",
-    groupKind: "parallel",
-    groupTotal: 2,
-    groupCompleted: 2,
-    groupFailed: 0,
-    status: "completed",
-  });
+  doneAgent(run, "r1", "review");
+  doneAgent(run, "c1", "checks");
+  endGroup(run, "g1", "completed");
   // Round 2 starts: review done, checks still running -> fork & join bars must reflect running!
   run.log("phase", { phase: "gate" });
   run.log("group_start", { groupId: "g2", groupKind: "parallel", groupTotal: 2, phase: "gate" });
-  run.log("agent_start", { callId: "r2", label: "review", slotKey: "r" });
-  run.log("agent_end", { callId: "r2", label: "review", slotKey: "r", status: "completed" });
+  doneAgent(run, "r2", "review");
   run.log("agent_start", { callId: "c2", label: "checks", slotKey: "c" });
-  const mid = projectWorkflowRun(run.input);
-  expect(mid.scene.bars.map((b) => [b.role, b.status])).toEqual([
+  expect(projectWorkflowRun(run.input).scene.bars.map((b) => [b.role, b.status])).toEqual([
     ["fork", "running"],
     ["join", "running"],
   ]);
   run.log("agent_end", { callId: "c2", label: "checks", slotKey: "c", status: "failed" });
-  run.log("group_end", {
-    groupId: "g2",
-    groupKind: "parallel",
-    groupTotal: 2,
-    groupCompleted: 1,
-    groupFailed: 1,
-    status: "failed",
-  });
+  endGroup(run, "g2", "failed");
   run.settle("failed");
-  const done = projectWorkflowRun(run.input);
-  expect(done.scene.bars.map((b) => [b.role, b.status])).toEqual([
+  expect(projectWorkflowRun(run.input).scene.bars.map((b) => [b.role, b.status])).toEqual([
     ["fork", "failed"],
     ["join", "failed"],
   ]);
 
-  // Two parallel groups in the same phase where group 1 is skipped (branch not taken) and group 2 runs.
+  // Two same-phase parallel groups: group 1 skipped; group 2 loops, inner agents complete, then round 2 branch throws -> group_end failed!
   const multiSource = `export default async function run(dsl, flag) {
     dsl.phase("audit");
     if (flag) { await dsl.parallel([() => dsl.agent("a", { label: "a" }), () => dsl.agent("b", { label: "b" })]); }
-    await dsl.parallel([() => dsl.agent("c", { label: "c" }), () => dsl.agent("d", { label: "d" })]);
+    for (let r = 1; r <= 2; r += 1) {
+      await dsl.parallel([() => dsl.agent("c", { label: "c" }), () => dsl.agent("d", { label: "d" })]);
+    }
   }`;
   const multi = runFixture(multiSource, "multi-grp");
   multi.log("phase", { phase: "audit" });
   multi.log("group_start", { groupId: "gm1", groupKind: "parallel", groupTotal: 2, phase: "audit" });
-  multi.log("agent_start", { callId: "c1", label: "c", slotKey: "c" });
-  multi.log("agent_end", { callId: "c1", label: "c", slotKey: "c", status: "completed" });
+  doneAgent(multi, "c1", "c");
   multi.log("agent_start", { callId: "d1", label: "d", slotKey: "d" });
-  const multiState = projectWorkflowRun(multi.input);
-  const forkStatuses = multiState.scene.bars.filter((b) => b.role === "fork").map((b) => b.status);
-  expect(forkStatuses).toEqual([undefined, "running"]);
+  expect(
+    projectWorkflowRun(multi.input)
+      .scene.bars.filter((b) => b.role === "fork")
+      .map((b) => b.status),
+  ).toEqual([undefined, "running"]);
+  multi.log("agent_end", { callId: "d1", label: "d", slotKey: "d", status: "completed" });
+  endGroup(multi, "gm1", "completed");
+  multi.log("group_start", { groupId: "gm2", groupKind: "parallel", groupTotal: 2, phase: "audit" });
+  doneAgent(multi, "c2", "c");
+  doneAgent(multi, "d2", "d");
+  endGroup(multi, "gm2", "failed");
+  multi.settle("failed");
+  const multiDone = projectWorkflowRun(multi.input);
+  const groupIds = flattenGraph(multiDone.graph.nodes)
+    .filter((n) => n.kind === "parallel")
+    .map((n) => n.id);
+  expect(multiDone.scene.bars.filter((b) => b.nodeId === groupIds[0]).map((b) => [b.role, b.status ?? ""])).toEqual([
+    ["fork", ""],
+    ["join", ""],
+  ]);
+  expect(multiDone.scene.bars.filter((b) => b.nodeId === groupIds[1]).map((b) => [b.role, b.status ?? ""])).toEqual([
+    ["fork", "failed"],
+    ["join", "failed"],
+  ]);
+
+  // Without group_end evidence, completed inner agents never fabricate a green completed group status.
+  const unresolved = runFixture(multiSource, "unresolved-grp");
+  doneAgent(unresolved, "c1", "c");
+  doneAgent(unresolved, "d1", "d");
+  expect(projectWorkflowRun(unresolved.input).scene.bars.every((b) => b.status === undefined)).toBe(true);
 });

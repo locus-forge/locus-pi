@@ -311,12 +311,21 @@ function apply(next) {
   byId("name").textContent = state.graph.meta.name;
   byId("summary").textContent = [state.graph.meta.profile, state.graph.meta.description].filter(Boolean).join(" · ");
   byId("status").textContent = state.status;
+  const hasEmbeddedDialogue = Boolean(state.excerpts?.some((e) => e.items?.length));
+  const hasUnavailableDialogue = state.calls.some((c) => c.attempts.some((a) => a.telemetry?.status === "unavailable"));
   byId("notice").textContent = [
     ...state.graph.warnings,
     state.truncated
       ? "Dialogue excerpts truncated. Use /workflows view " + state.runId + " for full transcripts."
       : terminalOffline && state.runId
-        ? "Run settled · showing embedded dialogue. Use /workflows view " + state.runId + " for full transcripts."
+        ? (hasEmbeddedDialogue && !hasUnavailableDialogue
+            ? "Run settled · showing embedded dialogue."
+            : hasUnavailableDialogue
+              ? "Run settled · dialogue unavailable."
+              : "Run settled.") +
+          " Use /workflows view " +
+          state.runId +
+          " for full transcripts."
         : "",
   ]
     .filter(Boolean)
