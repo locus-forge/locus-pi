@@ -7,7 +7,7 @@ import { replaceWorkflowRunFileAtomically, workflowRunViewerHtmlPath } from "../
 
 const RESULT_TEXT_MAX_BYTES = 12 * 1024;
 const REQUEST_TEXT_MAX_BYTES = 8 * 1024;
-const SNAPSHOT_TEXT_BUDGET_BYTES = 192 * 1024;
+const DIALOGUE_BUDGET_BYTES = 256 * 1024;
 
 export interface ViewerOptions extends ViewerRun {
   lookup?: ViewerDisplayLookup;
@@ -138,6 +138,45 @@ function presentAttempt(input: ViewerOptions, attempt: AttemptEvidence, dialogue
   };
 }
 
+function collectDescendantStatuses(list: GraphNode[]): string[] {
+  const out: string[] = [];
+  for (const n of list) {
+    if (n.kind === "invokeWorkflow") {
+      const inner = flattenGraph(n.lanes.flat()).filter((c) => c.kind === "agent");
+      const innerActive = inner.some((c) => c.status === "running" || c.status === "queued");
+      const st =
+        n.status === "running" && innerActive ? "running" : n.status || (inner.length === 1 ? inner[0]!.status : "");
+      if (st) out.push(st);
+      continue;
+    }
+    if (n.kind === "agent") {
+      if (n.status) out.push(n.status);
+      continue;
+    }
+    for (const lane of n.lanes) out.push(...collectDescendantStatuses(lane));
+  }
+  return out;
+}
+
+function reconcileGroupStatuses(nodes: GraphNode[]): void {
+  for (const node of nodes) {
+    for (const lane of node.lanes) reconcileGroupStatuses(lane);
+    if (node.kind !== "parallel" && node.kind !== "pipeline") continue;
+    const laneStatuses = node.lanes.map((lane) => collectDescendantStatuses(lane));
+    const all = laneStatuses.flat();
+    if (all.some((s) => s === "running" || s === "queued" || s === "awaiting_operator")) {
+      node.status = "running";
+    } else if (node.status === undefined && all.length > 0) {
+      if (all.some((s) => s === "failed")) node.status = "failed";
+      else if (all.some((s) => s === "unavailable")) node.status = "unavailable";
+      else if (all.some((s) => s === "cancelled")) node.status = "cancelled";
+      else if (laneStatuses.every((ls) => ls.length > 0)) {
+        node.status = all.every((s) => s === "skipped") ? "skipped" : "completed";
+      }
+    }
+  }
+}
+
 function project(input: ViewerOptions, dialogues?: Excerpt[]) {
   const evidence = readViewerEvidence(input);
   const { graph, attempts, status, runDir } = evidence;
@@ -193,6 +232,7 @@ function project(input: ViewerOptions, dialogues?: Excerpt[]) {
       }
     }
   }
+  reconcileGroupStatuses(graph.nodes);
   const state: ViewerState = { graph, scene: layoutWorkflowGraph(graph.nodes), status, runId: input.runId, calls };
   return { runDir, state, watchDirs: evidence.watchDirs, authorizedRunIds: evidence.authorizedRunIds };
 }
@@ -243,76 +283,174 @@ export function readWorkflowTranscript(
   return read.authorized ? read.page : { status: "unavailable" as const, items: [], nextCursor: null };
 }
 
-const excerptLimit = 256 * 1024;
-function serializedBytes(value: unknown) {
+const ELLIPSIS_SERIALIZED_BYTES = Buffer.byteLength(embeddedJson("…"));
+function serializedBytes(value: unknown): number {
   return Buffer.byteLength(embeddedJson(value));
 }
+function trimSurrogateTail(value: string, cut: number): number {
+  return cut > 0 && value.charCodeAt(cut - 1) >= 0xd800 && value.charCodeAt(cut - 1) <= 0xdbff ? cut - 1 : cut;
+}
+function boundEmbeddedString(value: string, maxBytes: number): { text: string; truncated: boolean } {
+  if (serializedBytes(value) <= maxBytes) return { text: value, truncated: false };
+  if (maxBytes < ELLIPSIS_SERIALIZED_BYTES) return { text: "", truncated: true };
+  let lo = 0;
+  let hi = value.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const cut = trimSurrogateTail(value, mid);
+    if (serializedBytes(value.slice(0, cut) + "…") <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  const cut = trimSurrogateTail(value, lo);
+  return { text: value.slice(0, cut) + "…", truncated: true };
+}
+function serializedDialogueBytes(state: ViewerState): number {
+  const answersAndPrompts = state.calls.flatMap((call) =>
+    call.attempts.map((attempt) => ({
+      ...(attempt.resultText !== undefined ? { resultText: attempt.resultText } : {}),
+      ...(attempt.requestText !== undefined ? { requestText: attempt.requestText } : {}),
+    })),
+  );
+  return serializedBytes({ excerpts: state.excerpts ?? [], answersAndPrompts });
+}
 function fitExcerpt(excerpt: Excerpt, budget: number): Excerpt | undefined {
+  if (budget <= 0 || !excerpt.items.length) return undefined;
   if (serializedBytes(excerpt) <= budget) return excerpt;
   const items = excerpt.items;
   const last = items.map((item) => item.kind === "assistant" || item.kind === "recorded answer").lastIndexOf(true);
-  const priority = new Set([0, last < 0 ? items.length - 1 : last]);
+  const tailIndex = last < 0 ? items.length - 1 : last;
+  const priority = new Set([0, tailIndex]);
   // Bound item count as well as text. Retain both ends before adding middle turns.
-  const selected = items.filter((_, i) => priority.has(i) || i < Math.floor(budget / 256));
-  let lo = 0,
-    hi = Math.min(budget, Math.max(...selected.map((item) => item.text.length)));
-  let best: Excerpt | undefined;
-  while (lo <= hi) {
-    const size = Math.floor((lo + hi) / 2);
-    const candidate = {
-      ...excerpt,
-      items: selected.map((item) => ({
-        kind: item.kind.slice(0, 80),
-        text: item.text.length > size ? item.text.slice(0, size) + "…" : item.text,
-      })),
-    };
-    if (serializedBytes(candidate) <= budget) {
-      best = candidate;
-      lo = size + 1;
-    } else hi = size - 1;
+  const candidateSets: DialogueItem[][] = [
+    items.filter((_, i) => priority.has(i) || i < Math.floor(budget / 256)),
+    [items[tailIndex]!],
+  ];
+  for (const selected of candidateSets) {
+    let lo = 0;
+    let hi = Math.min(budget, Math.max(0, ...selected.map((item) => item.text.length)));
+    let best: Excerpt | undefined;
+    while (lo <= hi) {
+      const size = Math.floor((lo + hi) / 2);
+      const candidate: Excerpt = {
+        ...excerpt,
+        items: selected.map((item) => {
+          if (item.text.length <= size) return { kind: item.kind.slice(0, 80), text: item.text };
+          const cut = trimSurrogateTail(item.text, size);
+          return { kind: item.kind.slice(0, 80), text: item.text.slice(0, cut) + "…" };
+        }),
+      };
+      if (serializedBytes(candidate) <= budget) {
+        best = candidate;
+        lo = size + 1;
+      } else hi = size - 1;
+    }
+    if (best) return best;
   }
-  return best;
+  return undefined;
+}
+function fitAttemptField(
+  attempts: LogicalCall["attempts"],
+  field: "resultText" | "requestText",
+  flag: "resultTruncated" | "requestTruncated",
+  budget: number,
+  state: ViewerState,
+): number {
+  const overhead = field.length + 4;
+  const entries = attempts
+    .filter((attempt) => attempt[field] !== undefined)
+    .map((attempt) => ({ attempt, cost: serializedBytes(attempt[field]!) + overhead }))
+    .sort((a, b) => a.cost - b.cost);
+  let remaining = Math.max(0, budget);
+  for (let i = 0; i < entries.length; i += 1) {
+    const { attempt, cost } = entries[i]!;
+    const share = Math.floor(remaining / (entries.length - i));
+    if (cost <= share) {
+      remaining -= cost;
+      continue;
+    }
+    const valueBudget = share - overhead;
+    if (valueBudget < ELLIPSIS_SERIALIZED_BYTES) {
+      delete attempt[field];
+      attempt[flag] = true;
+      state.truncated = true;
+      continue;
+    }
+    const bounded = boundEmbeddedString(attempt[field]!, valueBudget);
+    attempt[field] = bounded.text;
+    attempt[flag] = true;
+    state.truncated = true;
+    remaining = Math.max(0, remaining - (serializedBytes(bounded.text) + overhead));
+  }
+  return remaining;
+}
+function fitDialogueBudget(state: ViewerState, dialogues: Excerpt[]): void {
+  state.excerpts = dialogues;
+  if (serializedDialogueBytes(state) <= DIALOGUE_BUDGET_BYTES) return;
+  const attempts = state.calls.flatMap((call) => call.attempts);
+  state.excerpts = [];
+  const wrapperOverhead = serializedBytes({ excerpts: [], answersAndPrompts: attempts.map(() => ({})) });
+  const netBudget = Math.max(0, DIALOGUE_BUDGET_BYTES - wrapperOverhead);
+  const currentTextUsed = Math.max(0, serializedDialogueBytes(state) - wrapperOverhead);
+  const targetTextBudget = dialogues.length === 0 ? netBudget : Math.min(currentTextUsed, Math.floor(netBudget * 0.45));
+  if (currentTextUsed > targetTextBudget && attempts.length > 0) {
+    const hasResult = attempts.some((a) => a.resultText !== undefined);
+    const hasRequest = attempts.some((a) => a.requestText !== undefined);
+    const resultShare = hasResult ? (hasRequest ? Math.floor(targetTextBudget * 0.65) : targetTextBudget) : 0;
+    const requestShare = targetTextBudget - resultShare;
+    const resultSurplus = fitAttemptField(attempts, "resultText", "resultTruncated", resultShare, state);
+    fitAttemptField(attempts, "requestText", "requestTruncated", requestShare + resultSurplus, state);
+  }
+  const excerptBudget = Math.max(0, DIALOGUE_BUDGET_BYTES - serializedDialogueBytes(state));
+  const indexed = dialogues
+    .map((dialogue, index) => ({ dialogue, index, cost: serializedBytes(dialogue) }))
+    .sort((a, b) => a.cost - b.cost);
+  const fittedByIndex = new Map<number, Excerpt>();
+  let remaining = excerptBudget;
+  for (let i = 0; i < indexed.length; i += 1) {
+    const { dialogue, index } = indexed[i]!;
+    const share = Math.floor(remaining / (indexed.length - i)) - 1;
+    const fitted = fitExcerpt(dialogue, share);
+    if (fitted !== dialogue) state.truncated = true;
+    if (fitted) {
+      fittedByIndex.set(index, fitted);
+      remaining = Math.max(0, remaining - (serializedBytes(fitted) + 1));
+    }
+  }
+  state.excerpts = dialogues.flatMap((_, index) => {
+    const entry = fittedByIndex.get(index);
+    return entry ? [entry] : [];
+  });
+  while (state.excerpts.length > 0 && serializedDialogueBytes(state) > DIALOGUE_BUDGET_BYTES) {
+    state.excerpts.pop();
+    state.truncated = true;
+  }
+  for (const field of ["requestText", "resultText"] as const) {
+    const flag = field === "requestText" ? "requestTruncated" : "resultTruncated";
+    for (let i = attempts.length - 1; i >= 0 && serializedDialogueBytes(state) > DIALOGUE_BUDGET_BYTES; i -= 1) {
+      const attempt = attempts[i]!;
+      if (attempt[field] === undefined) continue;
+      delete attempt[field];
+      attempt[flag] = true;
+      state.truncated = true;
+    }
+  }
 }
 
-function fitSnapshotAttemptTexts(state: ViewerState): void {
-  const attempts = state.calls.flatMap((call) => call.attempts);
-  const totalBytes = attempts.reduce(
-    (sum, a) =>
-      sum + (a.resultText ? serializedBytes(a.resultText) : 0) + (a.requestText ? serializedBytes(a.requestText) : 0),
-    0,
-  );
-  if (totalBytes <= SNAPSHOT_TEXT_BUDGET_BYTES || !attempts.length) return;
-  const perAttempt = Math.max(512, Math.floor(SNAPSHOT_TEXT_BUDGET_BYTES / attempts.length));
-  const resultBudget = Math.floor(perAttempt * 0.65);
-  const requestBudget = perAttempt - resultBudget;
-  for (const a of attempts) {
-    if (a.resultText && serializedBytes(a.resultText) > resultBudget) {
-      const bounded = boundUtf8Text(a.resultText, Math.max(128, Math.floor(resultBudget * 0.85)));
-      a.resultText = bounded.text;
-      a.resultTruncated = true;
-      state.truncated = true;
-    }
-    if (a.requestText && serializedBytes(a.requestText) > requestBudget) {
-      const bounded = boundUtf8Text(a.requestText, Math.max(128, Math.floor(requestBudget * 0.85)));
-      a.requestText = bounded.text;
-      a.requestTruncated = true;
-      state.truncated = true;
-    }
-  }
+export function projectWorkflowRunWithExcerpts(input: ViewerOptions): {
+  runDir: string;
+  state: ViewerState;
+  watchDirs: readonly string[];
+  authorizedRunIds: ReadonlySet<string>;
+} {
+  const dialogues: Excerpt[] = [];
+  const projected = project(input, dialogues);
+  fitDialogueBudget(projected.state, dialogues);
+  return projected;
 }
 
 export function writeWorkflowRunSnapshotHtml(input: ViewerOptions): string {
-  const dialogues: Excerpt[] = [];
-  const { runDir, state } = project(input, dialogues);
+  const { runDir, state } = projectWorkflowRunWithExcerpts(input);
   if (state.status === "running") state.status = "running / initial snapshot";
-  fitSnapshotAttemptTexts(state);
-  const share = Math.floor((excerptLimit - 2) / Math.max(1, dialogues.length)) - 1;
-  state.excerpts = [];
-  for (const dialogue of dialogues) {
-    const fitted = fitExcerpt(dialogue, share);
-    if (fitted !== dialogue) state.truncated = true;
-    if (fitted) state.excerpts.push(fitted);
-  }
   const file = workflowRunViewerHtmlPath(runDir);
   replaceWorkflowRunFileAtomically(runDir, file, renderWorkflowDocument(state));
   return file;

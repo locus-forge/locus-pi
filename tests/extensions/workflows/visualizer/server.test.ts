@@ -236,7 +236,10 @@ describe("capability-gated loopback workflow viewer HTTP+SSE server", () => {
     await server.finalize("completed");
     await sse.closed;
     expect(sse.events.at(-1)?.event).toBe("terminal");
-    expect(JSON.parse(sse.events.at(-1)!.data).status).toBe("completed");
+    const terminalPayload = JSON.parse(sse.events.at(-1)!.data);
+    expect(terminalPayload.status).toBe("completed");
+    expect(terminalPayload.excerpts).toHaveLength(1);
+    expect(terminalPayload.excerpts[0].items[0].text).toBe("final transcript");
   });
 
   it("disambiguates mixed-resume parent+child duplicate call-0001 transcripts and rejects unrelated or tampered runs", async () => {

@@ -5,7 +5,12 @@ import type { AddressInfo } from "node:net";
 import type { WorkflowDispositionStatus } from "../runtime/workflow-result.js";
 import { assertWorkflowRunId } from "../runtime/workflow-run-layout.js";
 import { renderLiveBootstrapDocument } from "./document.js";
-import { projectWorkflowRunForServer, readAuthorizedWorkflowTranscript, type ViewerState } from "./projection.js";
+import {
+  projectWorkflowRunForServer,
+  projectWorkflowRunWithExcerpts,
+  readAuthorizedWorkflowTranscript,
+  type ViewerState,
+} from "./projection.js";
 import type { ViewerDisplayLookup } from "./sessions.js";
 
 const MAX_AUTH_BODY_BYTES = 4096;
@@ -159,9 +164,9 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
     idleTimer = setTimeout(() => void api.close(), idleTimeoutMs);
     idleTimer.unref?.();
   };
-  const currentProjection = () =>
+  const currentProjection = (withExcerpts = false) =>
     binding
-      ? projectWorkflowRunForServer({
+      ? (withExcerpts ? projectWorkflowRunWithExcerpts : projectWorkflowRunForServer)({
           projectRoot: binding.projectRoot,
           runId: binding.runId,
           ...(finalizedStatus === undefined ? {} : { settledStatus: finalizedStatus }),
@@ -320,7 +325,7 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
         "X-Accel-Buffering": "no",
       });
       res.flushHeaders?.();
-      const projection = currentProjection();
+      const projection = currentProjection(finalized);
       if (mode === "historical" || finalized) {
         if (projection) res.write(`event: terminal\ndata: ${sseJson(projection.state)}\n\n`);
         res.end();
@@ -441,7 +446,7 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
       if (!binding || sseClients.size === 0) return;
       let frame = "";
       try {
-        const projection = currentProjection();
+        const projection = currentProjection(true);
         if (projection) frame = `event: terminal\ndata: ${sseJson(projection.state)}\n\n`;
       } catch {
         // Best-effort terminal flush.

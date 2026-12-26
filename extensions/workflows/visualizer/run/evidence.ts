@@ -130,19 +130,69 @@ function snapshot(projectRoot: string, runId: string, runDir: string, useResultS
   return { source: bytes.toString("utf8"), ref: binding?.target.ref ?? child!.key };
 }
 
-function markProgress(nodes: GraphNode[], lines: WorkflowJournalLine[], settled: boolean) {
+function indexGroupPhases(nodes: GraphNode[]): Map<string, string | undefined> {
+  const phases = new Map<string, string | undefined>();
+  const walk = (list: GraphNode[], startPhase?: string) => {
+    let phase = startPhase;
+    for (const node of list) {
+      if (node.kind === "phase") phase = node.title;
+      if (node.kind === "parallel" || node.kind === "pipeline") phases.set(node.id, phase);
+      for (const lane of node.lanes) walk(lane, phase);
+    }
+  };
+  walk(nodes);
+  return phases;
+}
+
+function sameGroupKeys(staticKeys: unknown, runtimeKeys: readonly string[] | undefined): boolean {
+  return (
+    Array.isArray(staticKeys) &&
+    runtimeKeys !== undefined &&
+    staticKeys.length === runtimeKeys.length &&
+    staticKeys.every((key, i) => String(key) === runtimeKeys[i])
+  );
+}
+
+function markProgress(rootNodes: GraphNode[], lines: WorkflowJournalLine[], settled: boolean) {
+  const nodes = flattenGraph(rootNodes);
   const phases = lines.filter((l) => l.kind === "phase");
-  const groups = nodes.filter((n) => n.kind === "parallel" || n.kind === "pipeline");
-  const starts = lines.filter((l) => l.kind === "group_start");
   for (const n of nodes) {
     if (n.kind === "phase" && phases.some((p) => p.phase === n.title))
       n.status = !settled && phases.at(-1)?.phase === n.title ? "running" : "completed";
   }
-  for (const [i, start] of starts.entries()) {
-    const group = groups[i];
-    if (!group || group.kind !== start.groupKind) continue;
-    const end = lines.find((l) => l.kind === "group_end" && l.groupId === start.groupId);
-    group.status = end?.status ?? (settled ? "unavailable" : "running");
+  const groups = nodes.filter((n) => n.kind === "parallel" || n.kind === "pipeline");
+  const groupPhases = indexGroupPhases(rootNodes);
+  const endById = new Map<string, WorkflowJournalLine>();
+  for (const l of lines) {
+    if (l.kind === "group_end" && l.groupId) endById.set(l.groupId, l);
+  }
+  const occurrences = new Map<string, Array<{ active: boolean; status: string }>>();
+  let activePhase: string | undefined;
+  for (const line of lines) {
+    if (line.kind === "phase" && line.phase) activePhase = line.phase;
+    if (line.kind !== "group_start" || !line.groupId || !line.groupKind) continue;
+    let candidates = groups.filter((g) => g.kind === line.groupKind);
+    if (candidates.length > 1 && line.groupKeys?.length) {
+      const byKeys = candidates.filter((g) => sameGroupKeys(g.options?.keys, line.groupKeys));
+      if (byKeys.length > 0) candidates = byKeys;
+    }
+    const linePhase = line.phase ?? activePhase;
+    if (candidates.length > 1 && linePhase !== undefined) {
+      const byPhase = candidates.filter((g) => groupPhases.get(g.id) === linePhase);
+      if (byPhase.length > 0) candidates = byPhase;
+    }
+    if (candidates.length !== 1) continue;
+    const end = endById.get(line.groupId);
+    const active = end === undefined && !settled;
+    const status = end?.status ?? (settled ? "unavailable" : "running");
+    const target = candidates[0]!;
+    occurrences.set(target.id, [...(occurrences.get(target.id) ?? []), { active, status }]);
+  }
+  for (const group of groups) {
+    const history = occurrences.get(group.id);
+    if (!history?.length) continue;
+    const active = history.find((entry) => entry.active);
+    group.status = active ? "running" : history.at(-1)!.status;
   }
 }
 
@@ -182,7 +232,7 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
   }
   const nodes = flattenGraph(graph.nodes);
   for (const node of nodes) node.evidenceRunId = runId;
-  markProgress(nodes, lines, settled);
+  markProgress(graph.nodes, lines, settled);
   const invocations = nodes.filter((n) => n.kind === "invokeWorkflow");
   const links = lines.map(childLink).filter((link): link is ChildLink => !!link);
   const markUnavailable = (node: GraphNode) => {
@@ -213,7 +263,7 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
       const child = extractWorkflowGraph(frozen.source, frozen.ref, 1, invocation.id + "-" + childId);
       const journal = readWorkflowRunJournalState(projectRoot, childId, childDir);
       const childNodes = flattenGraph(child.nodes);
-      markProgress(childNodes, journal.lines, done);
+      markProgress(child.nodes, journal.lines, done);
       for (const node of childNodes) node.evidenceRunId = childId;
       const outcome = childHasResult ? readWorkflowRunResult(projectRoot, childId, childDir) : null;
       const childStatus = link.skipped

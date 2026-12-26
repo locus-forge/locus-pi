@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "@sinclair/typebox";
 import {
   errorResult,
@@ -45,22 +46,91 @@ const WorkflowViewParams = Type.Object(
   { additionalProperties: false },
 );
 
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export interface TerminalViewerLineOptions {
+  plain?: boolean;
+  continuationIndent?: string;
+}
+
+interface ViewerWidgetEntry {
+  label: string;
+  value: string;
+  link?: boolean;
+}
+
 function isSafeViewerUrl(url: string): boolean {
   return !/[\u0000-\u001f\u007f]/u.test(url) && (url.startsWith("http://127.0.0.1:") || url.startsWith("file://"));
 }
 
-/** Format one dedicated, never-truncated viewer URL line with OSC 8 hyperlink when supported. */
-export function formatTerminalViewerLine(url: string, label = "Live view", plain = false): string {
-  const safe = url.replace(/[\u0000-\u001f\u007f]/gu, "");
-  const display = !plain && isSafeViewerUrl(safe) ? `\u001b]8;;${safe}\u0007${safe}\u001b]8;;\u0007` : safe;
-  return `${label}: ${display}`;
+function sliceToVisibleWidth(value: string, maxWidth: number): { head: string; rest: string } {
+  let used = 0;
+  let cut = 0;
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(value)) {
+    const w = visibleWidth(segment);
+    if (used + w > maxWidth) break;
+    used += w;
+    cut += segment.length;
+  }
+  return { head: value.slice(0, cut), rest: value.slice(cut) };
 }
 
-function presentViewerLines(ctx: ExtensionContext, tuiLines: string[], plainLines: string[]): void {
+/** Soft-wrap a labeled viewer URL or path to fit `width` without dropping characters, preserving full OSC 8 targets. */
+export function formatTerminalViewerLines(
+  label: string,
+  target: string,
+  width: number,
+  options: TerminalViewerLineOptions = {},
+): string[] {
+  const safeTarget = target.replace(/[\u0000-\u001f\u007f]/gu, "");
+  const safeLabel = label.replace(/[\u0000-\u001f\u007f]/gu, "");
+  const prefix = safeLabel === "" ? "" : `${safeLabel}: `;
+  const link = options.plain !== true && isSafeViewerUrl(safeTarget);
+  const decorate = (chunk: string): string =>
+    link && chunk.length > 0 ? `\u001b]8;;${safeTarget}\u0007${chunk}\u001b]8;;\u0007` : chunk;
+  const maxWidth = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : Number.POSITIVE_INFINITY;
+  if (maxWidth === Number.POSITIVE_INFINITY || visibleWidth(prefix) + visibleWidth(safeTarget) <= maxWidth) {
+    return [`${prefix}${decorate(safeTarget)}`];
+  }
+  const lines: string[] = [];
+  let remaining = safeTarget;
+  const prefixWidth = visibleWidth(prefix);
+  if (prefix !== "" && prefixWidth < maxWidth) {
+    const first = sliceToVisibleWidth(remaining, maxWidth - prefixWidth);
+    if (first.head.length > 0) {
+      lines.push(`${prefix}${decorate(first.head)}`);
+      remaining = first.rest;
+    } else {
+      lines.push(sliceToVisibleWidth(prefix.trimEnd(), maxWidth).head);
+    }
+  } else if (prefix !== "") {
+    lines.push(sliceToVisibleWidth(prefix.trimEnd(), maxWidth).head);
+  }
+  const preferredIndent = options.continuationIndent ?? (maxWidth >= 6 ? "  " : "");
+  const indent = visibleWidth(preferredIndent) < maxWidth ? preferredIndent : "";
+  const chunkWidth = Math.max(1, maxWidth - visibleWidth(indent));
+  while (remaining.length > 0) {
+    const next = sliceToVisibleWidth(remaining, chunkWidth);
+    if (next.head.length === 0) break;
+    lines.push(`${indent}${decorate(next.head)}`);
+    remaining = next.rest;
+  }
+  return lines.length > 0 ? lines : [sliceToVisibleWidth(prefix.trimEnd(), maxWidth).head];
+}
+
+/** Format one dedicated, never-truncated viewer URL line with OSC 8 hyperlink when supported. */
+export function formatTerminalViewerLine(url: string, label = "Live view", plain = false): string {
+  return formatTerminalViewerLines(label, url, Number.POSITIVE_INFINITY, { plain })[0]!;
+}
+
+function presentViewerLines(ctx: ExtensionContext, entries: readonly ViewerWidgetEntry[], plainLines: string[]): void {
   if (ctx.hasUI === false) return;
   if (ctx.mode === "tui") {
     const component: CustomUiComponent = {
-      render: () => [...tuiLines],
+      render: (width: number) =>
+        entries.flatMap((entry) =>
+          formatTerminalViewerLines(entry.label, entry.value, width, { plain: entry.link !== true }),
+        ),
       invalidate() {},
     };
     setCommandWidget(ctx, "workflows", () => component, { placement: "belowEditor" });
@@ -137,7 +207,10 @@ export async function handleWorkflowViewCommand(
       });
       presentViewerLines(
         ctx,
-        [`Preview ready: ${preview.htmlPath}`, formatTerminalViewerLine(preview.url, "Open")],
+        [
+          { label: "Preview ready", value: preview.htmlPath },
+          { label: "Open", value: preview.url, link: true },
+        ],
         [`Preview ready: ${preview.htmlPath}`, preview.url],
       );
     } catch (error) {
@@ -163,7 +236,10 @@ export async function handleWorkflowViewCommand(
       const snapshot = buildSnapshot(projectRoot, selected.runId, isLive);
       presentViewerLines(
         ctx,
-        [`Snapshot ready: ${snapshot.htmlPath}`, formatTerminalViewerLine(snapshot.url, "Open")],
+        [
+          { label: "Snapshot ready", value: snapshot.htmlPath },
+          { label: "Open", value: snapshot.url, link: true },
+        ],
         [`Snapshot ready: ${snapshot.htmlPath}`, snapshot.url],
       );
     } catch (error) {
@@ -207,7 +283,10 @@ export async function handleWorkflowViewCommand(
       const htmlPath = active.htmlPath ?? workflowRunViewerHtmlPath(active.runDir);
       presentViewerLines(
         ctx,
-        [formatTerminalViewerLine(active.url, "Live view"), `Snapshot: ${htmlPath}`],
+        [
+          { label: "Live view", value: active.url, link: true },
+          { label: "Snapshot", value: htmlPath },
+        ],
         [`Live view: ${active.url}`, `Snapshot: ${htmlPath}`],
       );
       return;
@@ -224,7 +303,10 @@ export async function handleWorkflowViewCommand(
     const label = opened.live ? "Live view" : "Viewer";
     presentViewerLines(
       ctx,
-      [formatTerminalViewerLine(opened.url, label), `Snapshot: ${opened.htmlPath}`],
+      [
+        { label, value: opened.url, link: true },
+        { label: "Snapshot", value: opened.htmlPath },
+      ],
       [`${label}: ${opened.url}`, `Snapshot: ${opened.htmlPath}`],
     );
   } catch (error) {

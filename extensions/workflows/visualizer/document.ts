@@ -1,5 +1,5 @@
 import { flattenGraph, type GraphNode } from "./graph.js";
-import type { Scene, SceneEdge } from "./layout.js";
+import type { Scene } from "./layout.js";
 import { viewerClient } from "./browser/client.js";
 import type { ViewerState } from "./projection.js";
 
@@ -11,38 +11,9 @@ const MARKER_DEFS: ReadonlyArray<readonly [string, string]> = [
   ["arrow-feedback", "#8a63c4"],
 ];
 
-function statusBadgeText(status: string): string {
-  switch (status) {
-    case "running":
-      return "● running";
-    case "completed":
-      return "✓ completed";
-    case "failed":
-      return "✕ failed";
-    case "unavailable":
-      return "✕ unavailable";
-    case "replayed":
-      return "↺ replayed";
-    case "queued":
-      return "◌ queued";
-    case "skipped":
-      return "↷ skipped";
-    default:
-      return status;
-  }
-}
-
-function markerForEdge(kind: SceneEdge["kind"], status: string): string {
-  if (kind === "feedback") return "url(#arrow-feedback)";
-  if (status === "running") return "url(#arrow-running)";
-  if (status === "completed" || status === "replayed") return "url(#arrow-completed)";
-  if (status === "failed" || status === "unavailable") return "url(#arrow-failed)";
-  return "url(#arrow)";
-}
-
 /** Static map for readers with scripting disabled. SVG element and attribute
  * names are fixed here. Workflow values can enter text and quoted attributes only. */
-export function renderSnapshotSvg(scene: Scene, nodes: GraphNode[]): string {
+export function renderSnapshotSvg(scene: Scene, nodes: GraphNode[] = []): string {
   const escape = (value: string) =>
     value
       .replaceAll("&", "&amp;")
@@ -60,7 +31,7 @@ export function renderSnapshotSvg(scene: Scene, nodes: GraphNode[]): string {
     ).join("")}</defs>`,
   ];
   for (const frame of scene.frames) {
-    const status = escape(statuses.get(frame.nodeId) ?? "");
+    const status = escape(frame.status ?? statuses.get(frame.nodeId) ?? "");
     parts.push(
       `<g class="frame frame-${escape(frame.kind)}" data-node-id="${escape(frame.nodeId)}" data-kind="${escape(frame.kind)}" data-status="${status}">` +
         `<rect class="frame-box" rx="16" x="${frame.x}" y="${frame.y}" width="${frame.width}" height="${frame.height}"/>` +
@@ -72,9 +43,9 @@ export function renderSnapshotSvg(scene: Scene, nodes: GraphNode[]): string {
     );
   }
   for (const edge of scene.edges) {
-    const status = statuses.get(edge.target) ?? "";
+    const status = edge.status ?? statuses.get(edge.target) ?? "";
     parts.push(
-      `<path data-edge-id="${escape(edge.id)}" class="edge ${escape(edge.kind)}" d="${escape(edge.path)}" data-status="${escape(status)}" marker-end="${markerForEdge(edge.kind, status)}"/>`,
+      `<path data-edge-id="${escape(edge.id)}" class="edge ${escape(edge.kind)}" d="${escape(edge.path)}" data-status="${escape(status)}" marker-end="${escape(edge.markerEnd ?? "url(#arrow)")}"/>`,
     );
     if (edge.label) {
       const pillW = Math.round(Math.max(36, edge.label.text.length * 6.8 + 16));
@@ -85,7 +56,7 @@ export function renderSnapshotSvg(scene: Scene, nodes: GraphNode[]): string {
     }
   }
   for (const bar of scene.bars) {
-    const status = escape(statuses.get(bar.nodeId) ?? "");
+    const status = escape(bar.status ?? statuses.get(bar.nodeId) ?? "");
     if (bar.role === "fork") {
       parts.push(
         `<g class="bar bar-fork" data-node-id="${escape(bar.nodeId)}" data-kind="${escape(bar.kind)}" data-status="${status}" transform="translate(${bar.x} ${bar.y})">` +
@@ -101,9 +72,9 @@ export function renderSnapshotSvg(scene: Scene, nodes: GraphNode[]): string {
     }
   }
   for (const card of scene.cards) {
-    const rawStatus = statuses.get(card.id) || (card.wrapperId ? statuses.get(card.wrapperId) : "") || "";
+    const rawStatus = card.status ?? "";
     const status = escape(rawStatus);
-    const badge = escape(statusBadgeText(rawStatus));
+    const badge = escape(card.statusLabel ?? rawStatus);
     parts.push(
       `<g class="card" data-node-id="${escape(card.id)}" data-kind="${escape(card.kind)}" data-status="${status}" transform="translate(${card.x} ${card.y})">` +
         `<rect class="select-ring" x="-4" y="-4" width="${card.width + 8}" height="${card.height + 8}" rx="15"/>` +
@@ -123,7 +94,7 @@ export function renderSnapshotSvg(scene: Scene, nodes: GraphNode[]): string {
     if (card.choices?.length) {
       let cx = 14;
       for (const choice of card.choices) {
-        const chosen = statuses.get(choice.id) === "completed";
+        const chosen = choice.chosen ?? statuses.get(choice.id) === "completed";
         const label = chosen ? `✓ ${choice.label}` : choice.label;
         const pw = Math.round(Math.max(38, label.length * 6.5 + 14));
         parts.push(
@@ -220,6 +191,9 @@ svg{display:block;margin:auto}
 .card[data-status=replayed] .card-box{stroke:#0f8a8a;stroke-width:2;fill:#f0fbfb}
 .card[data-status=running] .card-box{stroke:#1470d2;stroke-width:2.5;fill:#f3f8ff}
 .card[data-status=queued] .card-box{stroke:#8b7a2b;stroke-width:1.8;fill:#fffdf2}
+.card[data-status=skipped] .card-box{stroke:#6c7f78;stroke-width:1.8;stroke-dasharray:5 3;fill:#f4f7f5}
+.card[data-status=cancelled] .card-box{stroke:#8c6c2d;stroke-width:1.8;fill:#fdf8ee}
+.card[data-status=awaiting_operator] .card-box{stroke:#b86b14;stroke-width:2.2;fill:#fff7ea}
 .card:is([data-status=failed],[data-status=unavailable]) .card-box{stroke:#bc4539;stroke-width:2.2;fill:#fff5f4}
 .card[data-kind=phase][data-status=completed] .card-box{fill:#145243;stroke:#1b9a76}
 .card[data-kind=phase][data-status=running] .card-box{fill:#104d94;stroke:#1470d2}
@@ -233,6 +207,9 @@ svg{display:block;margin:auto}
 .card[data-status=running] .status-tag{fill:#1470d2}
 .card[data-status=completed] .status-tag{fill:#147a5d}
 .card[data-status=replayed] .status-tag{fill:#0e7575}
+.card[data-status=skipped] .status-tag{fill:#4f665e}
+.card[data-status=cancelled] .status-tag{fill:#8c6c2d}
+.card[data-status=awaiting_operator] .status-tag{fill:#a85d0a}
 .card:is([data-status=failed],[data-status=unavailable]) .status-tag{fill:#bc4539}
 .choice-pill rect{fill:#edf3f0;stroke:#c4d5ce;stroke-width:1}
 .choice-pill text{font:600 10.5px system-ui,sans-serif;fill:#335046}
@@ -249,6 +226,9 @@ button:hover,button[aria-pressed=true]{background:#155648;color:white}
 .badge[data-status=running]{background:#e3f0ff;color:#1259ab}
 .badge[data-status=completed]{background:#dff5ea;color:#116c52}
 .badge[data-status=replayed]{background:#def4f4;color:#0e6c6c}
+.badge[data-status=skipped]{background:#e8efec;color:#415951}
+.badge[data-status=cancelled]{background:#faefd8;color:#7a5b1e}
+.badge[data-status=awaiting_operator]{background:#ffedd2;color:#934f06}
 .badge:is([data-status=failed],[data-status=unavailable]){background:#fde9e7;color:#a33126}
 .tabs{margin:10px 0}
 .dialogue-head{justify-content:space-between;margin:16px 0 6px}

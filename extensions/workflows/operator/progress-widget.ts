@@ -32,7 +32,7 @@ import { setCommandWidget, type CommandWidgetPresentation } from "../../_shared/
 import { FLEET_MENU_PLACEMENT } from "../../_shared/operator/widget-render.js";
 import { clearViewerExternalRows, setViewerExternalRows } from "../../_shared/operator/viewer-geometry.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
-import { formatTerminalViewerLine } from "../visualizer/index.js";
+import { formatTerminalViewerLines } from "../visualizer/index.js";
 import {
   agentCollapseRank,
   alignWorkflowRail,
@@ -235,13 +235,9 @@ export class WorkflowProgressComponent implements CustomUiComponent {
   #project(width: number): string[] {
     const liveViewerLines =
       this.done === undefined && this.options.viewerUrl !== undefined
-        ? [
-            formatTerminalViewerLine(
-              this.options.viewerUrl,
-              "Live view",
-              this.theme.fg === undefined && this.theme.bg === undefined,
-            ),
-          ]
+        ? formatTerminalViewerLines("Live view", this.options.viewerUrl, width, {
+            plain: this.theme.fg === undefined && this.theme.bg === undefined,
+          })
         : [];
     if (this.options.compactActivity) {
       const actionable = this.done !== undefined && this.done.status !== "completed";

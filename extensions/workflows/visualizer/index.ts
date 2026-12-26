@@ -32,9 +32,11 @@ export {
 } from "./run/lifecycle.js";
 export {
   formatTerminalViewerLine,
+  formatTerminalViewerLines,
   handleWorkflowViewCommand,
   registerWorkflowViewTool,
   workflowViewCompletions,
+  type TerminalViewerLineOptions,
 } from "./pi/surface.js";
 
 export function renderWorkflowSourcePreview(input: { projectRoot: string; target: string; workingDirectory?: string }) {

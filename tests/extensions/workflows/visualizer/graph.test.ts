@@ -235,3 +235,77 @@ it("refuses unsafe preview components and symlink ancestors before creating any 
   expect(() => workflowSourcePreviewHtmlPath(project, "allowed")).toThrow();
   expect(readdirSync(outside)).toEqual([]);
 });
+
+it("scopes switch break to switch continuation, preserves loop break as exit loop, and connects missing-default switch fallthrough", () => {
+  // 1) switch where both cases end with break -> both join and connect to subsequent agent (no BREAK/exit loop).
+  const g1 = extractWorkflowGraph(
+    `export default async function run({agent}, mode) {
+      switch (mode) {
+        case "a": await agent("A", { label: "a", title: "Case A" }); break;
+        case "b": await agent("B", { label: "b", title: "Case B" }); break;
+      }
+      return agent("After", { label: "after", title: "After switch" });
+    }`,
+    "switch-breaks",
+  );
+  const s1 = layoutWorkflowGraph(g1.nodes);
+  const sw1 = s1.cards.find((c) => c.kind === "switch")!;
+  const a1 = s1.cards.find((c) => c.lines.join(" ") === "Case A")!;
+  const b1 = s1.cards.find((c) => c.lines.join(" ") === "Case B")!;
+  const after1 = s1.cards.find((c) => c.lines.join(" ") === "After switch")!;
+  expect(s1.cards.some((c) => c.kind === "break")).toBe(false);
+  expect(s1.edges.some((e) => e.label?.text === "exit loop")).toBe(false);
+  expect(s1.edges.some((e) => e.kind === "branch" && e.target === a1.id && e.label?.text === "a")).toBe(true);
+  expect(s1.edges.some((e) => e.kind === "branch" && e.target === b1.id && e.label?.text === "b")).toBe(true);
+  expect(s1.edges.some((e) => e.kind === "branch" && e.label?.text === "no match")).toBe(true);
+  expect(s1.edges.some((e) => e.kind === "join" && e.target === a1.id)).toBe(true);
+  expect(s1.edges.some((e) => e.kind === "join" && e.target === b1.id)).toBe(true);
+  expect(s1.edges.some((e) => e.kind === "flow" && e.id.startsWith(sw1.id) && e.target === after1.id)).toBe(true);
+
+  // 2) switch inside while loop: switch case break continues to next agent INSIDE loop; if break routes to exit loop.
+  const g2 = extractWorkflowGraph(
+    `export default async function run({agent}, input) {
+      let i = 0;
+      while (i < 3) {
+        switch (input) {
+          case "x": await agent("X", { label: "x", title: "Switch X" }); break;
+          default: await agent("D", { label: "d", title: "Switch Default" }); break;
+        }
+        await agent("Inside", { label: "inside", title: "Inside loop next" });
+        if (i > 1) break;
+        i += 1;
+      }
+      return agent("Outside", { label: "outside", title: "After loop" });
+    }`,
+    "switch-in-loop",
+  );
+  const s2 = layoutWorkflowGraph(g2.nodes);
+  const sw2 = s2.cards.find((c) => c.kind === "switch")!;
+  const x2 = s2.cards.find((c) => c.lines.join(" ") === "Switch X")!;
+  const inside2 = s2.cards.find((c) => c.lines.join(" ") === "Inside loop next")!;
+  const outside2 = s2.cards.find((c) => c.lines.join(" ") === "After loop")!;
+  expect(s2.cards.filter((c) => c.kind === "break")).toHaveLength(1);
+  expect(s2.edges.some((e) => e.kind === "join" && e.target === x2.id)).toBe(true);
+  expect(s2.edges.some((e) => e.kind === "flow" && e.id.startsWith(sw2.id) && e.target === inside2.id)).toBe(true);
+  expect(s2.edges.filter((e) => e.label?.text === "exit loop")).toHaveLength(1);
+  expect(s2.edges.some((e) => e.kind === "flow" && e.target === outside2.id)).toBe(true);
+
+  // 3) switch without default whose only case returns -> unmatched fallthrough edge connects switch to next agent.
+  const g3 = extractWorkflowGraph(
+    `export default async function run({agent}, mode) {
+      switch (mode) {
+        case "abort": return await agent("Abort", { label: "abort", title: "Abort step" });
+      }
+      return agent("Continue", { label: "cont", title: "Continue step" });
+    }`,
+    "switch-no-default",
+  );
+  const s3 = layoutWorkflowGraph(g3.nodes);
+  const sw3 = s3.cards.find((c) => c.kind === "switch")!;
+  const abort3 = s3.cards.find((c) => c.lines.join(" ") === "Abort step")!;
+  const cont3 = s3.cards.find((c) => c.lines.join(" ") === "Continue step")!;
+  expect(s3.edges.some((e) => e.kind === "branch" && e.target === abort3.id && e.label?.text === "abort")).toBe(true);
+  expect(s3.edges.some((e) => e.kind === "join" && e.target === abort3.id)).toBe(false);
+  expect(s3.edges.some((e) => e.kind === "branch" && e.label?.text === "no match")).toBe(true);
+  expect(s3.edges.some((e) => e.kind === "flow" && e.id.startsWith(sw3.id) && e.target === cont3.id)).toBe(true);
+});

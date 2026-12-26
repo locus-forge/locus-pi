@@ -19,7 +19,7 @@ import {
   type AgentLiveRow,
   type AgentLiveStatus,
 } from "../../_shared/agent-runtime/agent-live-store.js";
-import { formatTerminalViewerLine } from "../visualizer/index.js";
+import { formatTerminalViewerLines } from "../visualizer/index.js";
 
 const SPINNER_FRAMES = ["⠿", "⠻", "⠽", "⠾"] as const;
 /**
@@ -156,7 +156,11 @@ export class WorkflowToolCardComponent implements CustomUiComponent {
     const lines = [
       this.#rail(this.#renderHeader(technicalWidth), safeWidth),
       ...(this.#model.status === "running" && this.#model.viewerUrl !== undefined
-        ? [`${this.#fg(TECHNICAL_TONE, "│")} ${formatTerminalViewerLine(this.#model.viewerUrl)}`]
+        ? formatTerminalViewerLines("Live view", this.#model.viewerUrl, technicalWidth).map((line) =>
+            safeWidth >= 3
+              ? `${this.#fg(TECHNICAL_TONE, "│")} ${line}`
+              : truncateToWidth(`${this.#fg(TECHNICAL_TONE, "│")} ${line}`, safeWidth),
+          )
         : []),
       ...this.#renderInputJSON(technicalWidth, safeWidth),
       ...this.#renderTaskTitle(technicalWidth, safeWidth),

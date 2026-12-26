@@ -204,7 +204,7 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
     } else node.title = staticStringValue(first) ?? first?.text() ?? kind;
     return node;
   }
-  function walk(n: SgNode | null | undefined): GraphNode[] {
+  function walk(n: SgNode | null | undefined, breakTarget?: "switch" | "loop"): GraphNode[] {
     if (!n || n.kind() === "comment") return [];
     const kind = String(n.kind());
     if (kind === "call_expression") {
@@ -216,17 +216,24 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
       const branches = ["consequence", "alternative"].map((field, i) => {
         const body = n.field(field);
         const route = make(body ?? n, "route", i === 0 ? "Yes" : "No");
-        return [route, ...walk(body)];
+        return [route, ...walk(body, breakTarget)];
       });
-      return [...walk(test), make(n, "if", test?.text() ?? "Condition", branches)];
+      return [...walk(test, breakTarget), make(n, "if", test?.text() ?? "Condition", branches)];
     }
     if (kind === "switch_statement") {
       const value = n.field("value");
       const cases = n.field("body");
-      const lanes = cases
-        ? named(cases).map((c) => [make(c, "route", c.field("value")?.text() ?? "default"), ...named(c).flatMap(walk)])
-        : [];
-      return [...walk(value), make(n, "switch", value?.text() ?? "Switch", lanes)];
+      const caseNodes = cases ? named(cases) : [];
+      const lanes = caseNodes.map((c) => [
+        make(c, "route", c.field("value")?.text() ?? "default"),
+        ...named(c).flatMap((child) => walk(child, "switch")),
+      ]);
+      if (!caseNodes.some((c) => c.kind() === "switch_default")) {
+        const unmatched = make(n, "route", "no match");
+        unmatched.id = `${prefix}-${n.range().start.index}-switch-unmatched`;
+        lanes.push([unmatched]);
+      }
+      return [...walk(value, breakTarget), make(n, "switch", value?.text() ?? "Switch", lanes)];
     }
     if (["for_statement", "for_in_statement", "while_statement", "do_statement"].includes(kind)) {
       const body = n.field("body");
@@ -239,7 +246,7 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
               .filter((c) => c.id() !== body?.id())
               .map((c) => c.text())
               .join(" ");
-      const loop = make(n, "loop", title, [[...walk(condition), ...walk(body)]]);
+      const loop = make(n, "loop", title, [[...walk(condition, "loop"), ...walk(body, "loop")]]);
       const bound = (condition?.kind() === "parenthesized_expression" ? named(condition)[0] : condition)?.field(
         "right",
       );
@@ -248,8 +255,15 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
     }
     if (["return_statement", "throw_statement", "break_statement", "continue_statement"].includes(kind)) {
       const exit = kind.split("_")[0] as GraphNode["kind"];
-      const steps = named(n).flatMap(walk);
-      return [...steps, make(n, exit, steps.length ? exit : n.text())];
+      const steps = named(n).flatMap((child) => walk(child, breakTarget));
+      const node = make(n, exit, steps.length ? exit : n.text());
+      if (exit === "break") {
+        const labelId = named(n)
+          .find((child) => child.kind() === "statement_identifier")
+          ?.text();
+        if (!labelId && breakTarget) node.options = { target: breakTarget };
+      }
+      return [...steps, node];
     }
     if (kind === "function_declaration") return [];
     if (kind === "function_expression" || kind === "arrow_function") {
@@ -259,13 +273,13 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
         !n.findAll({ rule: { kind: "call_expression" } }).some((call) => ownedStandardDslCall(root, call))
       )
         return [];
-      return walk(n.field("body"));
+      return walk(n.field("body"), undefined);
     }
     const children = named(n);
     if (meta.profile === "dataflow-v1" && kind === "statement_block") {
       const result: GraphNode[] = [];
       for (const c of children) {
-        const steps = walk(c);
+        const steps = walk(c, breakTarget);
         if (steps.length) {
           result.push(...steps);
           continue;
@@ -276,7 +290,7 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
       }
       return result;
     }
-    return children.flatMap(walk);
+    return children.flatMap((child) => walk(child, breakTarget));
   }
   const nodes = walk(fn?.field("body"));
   if (meta.profile === "dataflow-v1") {

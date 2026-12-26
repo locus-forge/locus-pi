@@ -1,5 +1,14 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import path from "node:path";
+import {
+  getOsc8LinkAtColumn,
+  stripTerminalSequences,
+  TuiMainScreen,
+  visibleWidth,
+  type Component,
+  type Terminal,
+} from "@earendil-works/pi-tui";
 import { createPersistedRunFixtures, digest } from "../../../fixtures/workflow-persisted-run.js";
 import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
 import {
@@ -17,7 +26,8 @@ import {
   type WorkflowRunLocation,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import { workflowJournalLineProblem } from "../../../../extensions/workflows/runtime/workflow-journal-format.js";
-import type { ViewerState } from "../../../../extensions/workflows/visualizer/index.js";
+import { embeddedJson } from "../../../../extensions/workflows/visualizer/document.js";
+import { writeWorkflowRunSnapshotHtml, type ViewerState } from "../../../../extensions/workflows/visualizer/index.js";
 
 export const roots = createPersistedRunFixtures("workflow-viewer-");
 export const simple = 'export default async function run({agent}) {return agent("review", {label:"review"})}';
@@ -125,4 +135,217 @@ export function assistant(id: string, parentId: string, stopReason = "stop", tot
       usage: { input: totalTokens - 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens },
     },
   };
+}
+
+class RecordingTerminal implements Terminal {
+  readonly writes: string[] = [];
+  readonly kittyProtocolActive = false;
+  constructor(
+    readonly columns: number,
+    readonly rows: number,
+  ) {}
+  start(): void {}
+  stop(): void {}
+  async drainInput(): Promise<void> {}
+  write(data: string): void {
+    this.writes.push(data);
+  }
+  moveBy(): void {}
+  hideCursor(): void {}
+  showCursor(): void {}
+  clearLine(): void {}
+  clearFromCursor(): void {}
+  clearScreen(): void {}
+  setTitle(): void {}
+  setProgress(): void {}
+  setProgramStatus(): void {}
+}
+
+/** Mount a TUI component in Pi's real TuiMainScreen, run initial + differential frames, and assert width safety. */
+export async function renderThroughTuiMainScreen(
+  width: number,
+  build: (tui: TuiMainScreen) => Component,
+  onLiveUpdate?: (tui: TuiMainScreen) => void,
+): Promise<readonly string[]> {
+  const terminal = new RecordingTerminal(width, 24);
+  const tui = new TuiMainScreen(terminal, false);
+  const component = build(tui);
+  tui.addChild(component);
+  try {
+    tui.requestRender(true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (onLiveUpdate) {
+      onLiveUpdate(tui);
+      tui.requestRender();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    const rendered = component.render(width);
+    for (const line of rendered) {
+      if (visibleWidth(line) > width) {
+        throw new Error(`Line exceeded width ${width}: (${visibleWidth(line)}) ${stripTerminalSequences(line)}`);
+      }
+    }
+    return rendered;
+  } finally {
+    tui.stop();
+  }
+}
+
+/** Recover a soft-wrapped labeled URL/path across rendered TUI lines (stripping rail prefix, ANSI, and indent). */
+export function recoverWrappedTerminalValue(lines: readonly string[], label = "Live view"): string {
+  const stripped = lines.map((line) => stripTerminalSequences(line).replace(/^│ /u, ""));
+  const prefix = `${label}: `;
+  const start = stripped.findIndex((line) => line.startsWith(prefix) || line === `${label}:`);
+  if (start < 0) return "";
+  const parts: string[] = [];
+  if (stripped[start]!.startsWith(prefix)) parts.push(stripped[start]!.slice(prefix.length));
+  for (let i = start + 1; i < stripped.length; i += 1) {
+    const line = stripped[i]!;
+    if (!line.startsWith("  ") || /^  (?:waiting|○|●|✓|✗|↳|\(|[a-z]+:)/u.test(line)) break;
+    parts.push(line.slice(2));
+  }
+  return parts.join("");
+}
+
+/** Assert every visible chunk of a wrapped OSC 8 hyperlink resolves to the complete URL. */
+export function osc8LinksOnWrappedLines(lines: readonly string[], label = "Live view"): string[] {
+  const found: string[] = [];
+  const prefix = `${label}: `;
+  let active = false;
+  for (const line of lines) {
+    const plain = stripTerminalSequences(line);
+    const hasRail = plain.startsWith("│ ");
+    const content = hasRail ? plain.slice(2) : plain;
+    const baseCol = hasRail ? 2 : 0;
+    if (!active) {
+      if (content.startsWith(prefix)) {
+        active = true;
+        const col = baseCol + visibleWidth(prefix);
+        if (col < visibleWidth(line)) {
+          const link = getOsc8LinkAtColumn(line, col);
+          if (link) found.push(link);
+        }
+      }
+      continue;
+    }
+    if (!content.startsWith("  ")) break;
+    const col = baseCol + 2;
+    if (col < visibleWidth(line)) {
+      const link = getOsc8LinkAtColumn(line, col);
+      if (link) found.push(link);
+    }
+  }
+  return found;
+}
+
+/** Build a finalized multi-call run fixture for unified 256 KiB escaped dialogue budget testing. */
+export function buildDialogueBudgetSnapshot(callCount: number, fillChar: string) {
+  const makeSized = (bytes: number) => fillChar.repeat(Math.max(1, Math.floor(bytes / Buffer.byteLength(fillChar))));
+  const answerBody = makeSized(12 * 1024);
+  const promptBody = makeSized(8 * 1024);
+  const toolBody = makeSized(4 * 1024);
+  const fixture = runFixture(simple, `budget-${callCount}-${fillChar.codePointAt(0)}`);
+  for (let i = 0; i < callCount; i += 1) {
+    const cid = `call-${String(i + 1).padStart(4, "0")}`;
+    const ev = fixture.store.recordAgentEvidence({ callId: cid, name: "review", text: answerBody, replayed: false });
+    fixture.log("agent_start", { callId: cid, slotKey: `slot-${i}` });
+    const tool = {
+      type: "message",
+      id: "t",
+      parentId: "u",
+      message: { role: "toolResult", toolName: "read", content: [{ type: "text", text: toolBody }] },
+    };
+    fixture.end(cid, conversation(promptBody) + jsonl(tool, assistant("a", "t")), {
+      slotKey: `slot-${i}`,
+      answerArtifact: ev.answer,
+    });
+  }
+  fixture.settle("completed");
+  const file = writeWorkflowRunSnapshotHtml(fixture.input);
+  const state = embedded(file);
+  const answersAndPrompts = state.calls.flatMap((c) =>
+    c.attempts.map((a) => ({
+      ...(a.resultText !== undefined ? { resultText: a.resultText } : {}),
+      ...(a.requestText !== undefined ? { requestText: a.requestText } : {}),
+    })),
+  );
+  const combinedBytes = Buffer.byteLength(embeddedJson({ excerpts: state.excerpts, answersAndPrompts }));
+  return { file, state, combinedBytes };
+}
+
+export function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+export function writeProjectWorkflow(
+  projectRoot: string,
+  name: string,
+  source = `export const meta = { name: ${JSON.stringify(name)}, profile: "standard" }; export default async function run() { return "ok"; }\n`,
+): void {
+  const dir = path.join(projectRoot, ".locus-pi", "workflows", name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, `${name}.workflow.mjs`), source, "utf8");
+}
+
+export function settledRunResult(run: ReturnType<typeof runFixture>, resultText = "ok") {
+  run.settle("completed");
+  return {
+    runId: run.input.runId,
+    runDir: run.runDir,
+    ok: true,
+    result: resultText,
+    journal: [],
+    resultPersistence: { ok: true as const, path: path.join(run.runDir, "runtime", "result.json") },
+  };
+}
+
+export async function fetchViewerStateFromUrl(
+  url: string,
+): Promise<{ status: string; runId?: string; bootstrap: string }> {
+  const parsed = new URL(url);
+  const port = Number(parsed.port);
+  const request = (opts: { method?: string; path: string; headers?: Record<string, string>; body?: string }) =>
+    new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+      const req = http.request(
+        { host: "127.0.0.1", port, method: opts.method ?? "GET", path: opts.path, headers: opts.headers },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer | string) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+          res.on("end", () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              headers: res.headers,
+              body: Buffer.concat(chunks).toString("utf8"),
+            }),
+          );
+        },
+      );
+      req.on("error", reject);
+      if (opts.body !== undefined) req.write(opts.body);
+      req.end();
+    });
+  const bootstrap = await request({ path: parsed.pathname, headers: { Host: `127.0.0.1:${port}` } });
+  if (bootstrap.status !== 200 || bootstrap.body.includes('id="state"')) {
+    throw new Error(`Unexpected bootstrap response: ${bootstrap.status}`);
+  }
+  const auth = await request({
+    method: "POST",
+    path: `${parsed.pathname}api/auth`,
+    headers: { Host: `127.0.0.1:${port}`, Origin: parsed.origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ capability: parsed.hash.slice(1) }),
+  });
+  if (auth.status !== 200) throw new Error(`Auth failed: ${auth.status}`);
+  const cookie = auth.headers["set-cookie"]![0]!.split(";")[0]!;
+  const state = await request({
+    path: `${parsed.pathname}api/state`,
+    headers: { Host: `127.0.0.1:${port}`, Cookie: cookie },
+  });
+  if (state.status !== 200) throw new Error(`State failed: ${state.status}`);
+  return { ...(JSON.parse(state.body) as { status: string; runId?: string }), bootstrap: bootstrap.body };
 }

@@ -1,6 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import http from "node:http";
-import path from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import workflows from "../../../../extensions/workflows/index.js";
 import { WORKFLOW_RUN_CUSTOM_TYPE } from "../../../../extensions/workflows/command/receipts.js";
@@ -20,67 +18,21 @@ import {
   liveWorkflowDisplayLookup,
   type WorkflowViewerMetadata,
 } from "../../../../extensions/workflows/visualizer/index.js";
+import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { createHarness, emit, renderToolResult, runTool } from "../../../test-harness.js";
-import { conversation, embedded, roots, runFixture } from "./fixtures.js";
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-async function fetchViewerStateFromUrl(url: string): Promise<{ status: string; runId?: string; bootstrap: string }> {
-  const parsed = new URL(url);
-  const port = Number(parsed.port);
-  const request = (opts: { method?: string; path: string; headers?: Record<string, string>; body?: string }) =>
-    new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
-      const req = http.request(
-        { host: "127.0.0.1", port, method: opts.method ?? "GET", path: opts.path, headers: opts.headers },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on("data", (chunk: Buffer | string) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
-          res.on("end", () =>
-            resolve({
-              status: res.statusCode ?? 0,
-              headers: res.headers,
-              body: Buffer.concat(chunks).toString("utf8"),
-            }),
-          );
-        },
-      );
-      req.on("error", reject);
-      if (opts.body !== undefined) req.write(opts.body);
-      req.end();
-    });
-
-  const bootstrap = await request({ path: parsed.pathname, headers: { Host: `127.0.0.1:${port}` } });
-  expect(bootstrap.status).toBe(200);
-  expect(bootstrap.body).not.toContain('id="state"');
-  const auth = await request({
-    method: "POST",
-    path: `${parsed.pathname}api/auth`,
-    headers: { Host: `127.0.0.1:${port}`, Origin: parsed.origin, "Content-Type": "application/json" },
-    body: JSON.stringify({ capability: parsed.hash.slice(1) }),
-  });
-  expect(auth.status).toBe(200);
-  const cookie = auth.headers["set-cookie"]![0]!.split(";")[0]!;
-  const state = await request({
-    path: `${parsed.pathname}api/state`,
-    headers: { Host: `127.0.0.1:${port}`, Cookie: cookie },
-  });
-  expect(state.status).toBe(200);
-  return { ...(JSON.parse(state.body) as { status: string; runId?: string }), bootstrap: bootstrap.body };
-}
-
-function writeProjectWorkflow(projectRoot: string, name: string, source: string): void {
-  const dir = path.join(projectRoot, ".locus-pi", "workflows", name);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, `${name}.workflow.mjs`), source, "utf8");
-}
+import {
+  conversation,
+  deferred,
+  embedded,
+  fetchViewerStateFromUrl,
+  osc8LinksOnWrappedLines,
+  recoverWrappedTerminalValue,
+  renderThroughTuiMainScreen,
+  roots,
+  runFixture,
+  settledRunResult,
+  writeProjectWorkflow,
+} from "./fixtures.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -93,11 +45,7 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
   it("surfaces complete untruncated live URL during /workflows run across narrow start card, progress widget (normal + compact), and 0o600 viewer.json, then finalizes runtime/index.html before settlement", async () => {
     const projectRoot = roots.temporaryRoot();
     const run = runFixture(undefined, "live-cmd-run", projectRoot);
-    writeProjectWorkflow(
-      projectRoot,
-      "live-demo",
-      'export const meta = { name: "live-demo", profile: "standard" }; export default async function run() { return "ok"; }\n',
-    );
+    writeProjectWorkflow(projectRoot, "live-demo");
     const gate = deferred<void>();
     const started = deferred<void>();
 
@@ -105,15 +53,7 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
       options.onRunStart?.({ runId: run.input.runId, runDir: run.runDir });
       started.resolve();
       await gate.promise;
-      run.settle("completed");
-      return {
-        runId: run.input.runId,
-        runDir: run.runDir,
-        ok: true,
-        result: "all done",
-        journal: [],
-        resultPersistence: { ok: true, path: path.join(run.runDir, "runtime", "result.json") },
-      };
+      return settledRunResult(run, "all done");
     });
 
     const h = createHarness(projectRoot, { liveViewer: true });
@@ -128,16 +68,19 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
     const viewerUrl = String(startMessage.details?.viewerUrl ?? "");
     expect(viewerUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/runs\/live-cmd-run\/#cap_/u);
 
-    // 2) Start banner renderer survives narrow width (36 cols) without truncating viewerUrl.
+    // 2) Start banner renderer survives narrow width (36 cols) without overflowing or truncating viewerUrl.
     const startRenderer = h.messageRenderers.get(WORKFLOW_RUN_CUSTOM_TYPE)!;
-    const startLines = startRenderer(
+    const startComponent = startRenderer(
       startMessage,
       { expanded: false, outputPad: 0 },
       { fg: (_c, t) => t, bg: (_c, t) => t, bold: (t) => t },
-    )!.render(36);
-    expect(startLines.some((line) => line.includes(viewerUrl))).toBe(true);
+    )!;
+    const startLines = startComponent.render(36);
+    expect(startLines.every((line) => visibleWidth(line) <= 36)).toBe(true);
+    expect(recoverWrappedTerminalValue(startLines, "Live view")).toBe(viewerUrl);
+    expect(osc8LinksOnWrappedLines(startLines, "Live view")).toContain(viewerUrl);
 
-    // 3) Progress widget renders complete untruncated viewerUrl in narrow normal mode AND compact mode.
+    // 3) Progress widget renders complete wrapped viewerUrl in narrow normal mode AND compact mode within width.
     const widgetFactory = h.widgetPayloads.get("workflows-live") as (
       tui: unknown,
       theme: unknown,
@@ -146,13 +89,18 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
       { requestRender() {}, terminal: { rows: 24, columns: 40 } },
       { fg: (_c: string, t: string) => t, bg: (_c: string, t: string) => t, bold: (t: string) => t },
     );
-    expect(widget.render(40).some((line) => line.includes(viewerUrl))).toBe(true);
+    const normalLines = widget.render(40);
+    expect(normalLines.every((line) => visibleWidth(line) <= 40)).toBe(true);
+    expect(recoverWrappedTerminalValue(normalLines, "Live view")).toBe(viewerUrl);
+    expect(osc8LinksOnWrappedLines(normalLines, "Live view")).toContain(viewerUrl);
     const compactPanel = new WorkflowProgressComponent({ requestRender() {} }, {}, "live-demo", run.input.runId, {
       compactActivity: true,
       scope: "workflow",
       viewerUrl,
     });
-    expect(compactPanel.render(34).some((line) => line.includes(viewerUrl))).toBe(true);
+    const compactLines = compactPanel.render(34);
+    expect(compactLines.every((line) => visibleWidth(line) <= 34)).toBe(true);
+    expect(recoverWrappedTerminalValue(compactLines, "Live view")).toBe(viewerUrl);
     compactPanel.dispose();
 
     // 4) External tmux-style disk readback: runtime/viewer.json exists with 0o600 permissions and works over HTTP before settlement.
@@ -185,11 +133,7 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
   it("emits complete viewerUrl on initial and all subsequent workflow tool onUpdate calls outside details.transcript and returns viewerHtmlPath", async () => {
     const projectRoot = roots.temporaryRoot();
     const run = runFixture(undefined, "live-tool-run", projectRoot);
-    writeProjectWorkflow(
-      projectRoot,
-      "tool-demo",
-      'export const meta = { name: "tool-demo", profile: "standard" }; export default async function run() { return "done"; }\n',
-    );
+    writeProjectWorkflow(projectRoot, "tool-demo");
     const gate = deferred<void>();
     const started = deferred<void>();
 
@@ -205,15 +149,7 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
       });
       started.resolve();
       await gate.promise;
-      run.settle("completed");
-      return {
-        runId: run.input.runId,
-        runDir: run.runDir,
-        ok: true,
-        result: "tool complete",
-        journal: [],
-        resultPersistence: { ok: true, path: path.join(run.runDir, "runtime", "result.json") },
-      };
+      return settledRunResult(run, "tool complete");
     });
 
     const h = createHarness(projectRoot, { liveViewer: true });
@@ -241,7 +177,7 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
       expect(update.details).not.toHaveProperty("transcript");
     }
 
-    // Collapsed tool card renders complete untruncated viewerUrl even at narrow width (42 cols).
+    // Collapsed tool card renders complete wrapped viewerUrl within narrow width (42 cols).
     const card = renderToolResult(
       tool,
       { content: [{ type: "text", text: "running" }], details: updates.at(-1)!.details! },
@@ -249,7 +185,10 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
       { name: "tool-demo" },
       { expanded: false, isPartial: true },
     );
-    expect(card.render(42).some((line) => line.includes(viewerUrl))).toBe(true);
+    const cardLines = card.render(42);
+    expect(cardLines.every((line) => visibleWidth(line) <= 42)).toBe(true);
+    expect(recoverWrappedTerminalValue(cardLines, "Live view")).toBe(viewerUrl);
+    expect(osc8LinksOnWrappedLines(cardLines, "Live view")).toContain(viewerUrl);
     card.dispose?.();
 
     // Reachable live before settlement!
@@ -270,26 +209,14 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
   it("exposes live viewerUrl in non-blocking JSON workflow_start receipt before settlement", async () => {
     const projectRoot = roots.temporaryRoot();
     const run = runFixture(undefined, "json-live-run", projectRoot);
-    writeProjectWorkflow(
-      projectRoot,
-      "json-demo",
-      'export const meta = { name: "json-demo", profile: "standard" }; export default async function run() { return "json ok"; }\n',
-    );
+    writeProjectWorkflow(projectRoot, "json-demo");
     const gate = deferred<void>();
     const startObserved = deferred<string>();
 
     vi.spyOn(runner, "runWorkflowScript").mockImplementation(async (options) => {
       options.onRunStart?.({ runId: run.input.runId, runDir: run.runDir });
       await gate.promise;
-      run.settle("completed");
-      return {
-        runId: run.input.runId,
-        runDir: run.runDir,
-        ok: true,
-        result: "json ok",
-        journal: [],
-        resultPersistence: { ok: true, path: path.join(run.runDir, "runtime", "result.json") },
-      };
+      return settledRunResult(run, "json ok");
     });
 
     const h = createHarness(projectRoot, { mode: "json", liveViewer: true });
@@ -342,7 +269,9 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
 
     // 2) /workflows view snapshot + workflow_view(mode: "snapshot")
     await h.commands.get("workflows")!.handler("view snapshot hist-run", h.ctx);
-    expect(h.widgets.get("workflows")).toContain(workflowRunViewerHtmlPath(run.runDir));
+    expect(recoverWrappedTerminalValue((h.widgets.get("workflows") ?? "").split("\n"), "Snapshot ready")).toBe(
+      workflowRunViewerHtmlPath(run.runDir),
+    );
     const toolSnap = await runTool(h, "workflow_view", { mode: "snapshot", runId: "hist-run" });
     expect(toolSnap.isError).not.toBe(true);
     expect(toolSnap.details?.htmlPath).toBe(workflowRunViewerHtmlPath(run.runDir));
@@ -399,15 +328,7 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
       async (opts) => {
         opts.onRunStart?.({ runId: run.input.runId, runDir: run.runDir });
         expect(failingBindController.liveUrl(run.input.runId)).toBeUndefined();
-        run.settle("completed");
-        return {
-          runId: run.input.runId,
-          runDir: run.runDir,
-          ok: true,
-          result: "still ok",
-          journal: [],
-          resultPersistence: { ok: true, path: path.join(run.runDir, "runtime", "result.json") },
-        };
+        return settledRunResult(run, "still ok");
       },
     );
     expect(result.ok).toBe(true);
@@ -474,5 +395,78 @@ describe("live workflow viewer surfaces, automatic untruncated links, and lifecy
     expect(externalSkill).toContain("<runDir>/runtime/viewer.json");
     expect(externalSkill).toContain("<runDir>/runtime/index.html");
     expect(externalSkill).toContain("never scrape interactive PTY ANSI output as JSON receipts");
+  });
+
+  it("mounts progress widgets, start banner, and tool card in Pi TuiMainScreen at 34/36/40 cols without throwing", async () => {
+    const projectRoot = roots.temporaryRoot();
+    const h = createHarness(projectRoot, { liveViewer: true });
+    workflows(h.pi);
+    const viewerUrl = "http://127.0.0.1:54321/runs/live-narrow-run/#cap_0123456789abcdef0123456789abcdef";
+    const theme = { fg: (_c: string, t: string) => t, bg: (_c: string, t: string) => t, bold: (t: string) => t };
+    const startRenderer = h.messageRenderers.get(WORKFLOW_RUN_CUSTOM_TYPE)!;
+    const tool = h.tools.get("workflow")!;
+    for (const width of [34, 36, 40]) {
+      for (const compactActivity of [false, true]) {
+        let comp!: WorkflowProgressComponent;
+        const lines = await renderThroughTuiMainScreen(
+          width,
+          (tui) => {
+            comp = new WorkflowProgressComponent(tui, theme, "live-demo", "live-narrow-run", {
+              scope: "workflow",
+              compactActivity,
+              viewerUrl,
+            });
+            return comp;
+          },
+          () => comp.push({ ts: new Date().toISOString(), runId: "live-narrow-run", kind: "phase", phase: "review" }),
+        );
+        comp.dispose();
+        expect(recoverWrappedTerminalValue(lines, "Live view")).toBe(viewerUrl);
+        expect(osc8LinksOnWrappedLines(lines, "Live view").every((u) => u === viewerUrl)).toBe(true);
+      }
+      const startLines = await renderThroughTuiMainScreen(width, () =>
+        startRenderer(
+          {
+            customType: WORKFLOW_RUN_CUSTOM_TYPE,
+            content: `Live view: ${viewerUrl}`,
+            display: true,
+            details: { eventKind: "workflow_start", displayLabel: "live-demo", viewerUrl },
+          },
+          { expanded: false, outputPad: 0 },
+          theme,
+        )!,
+      );
+      expect(recoverWrappedTerminalValue(startLines, "Live view")).toBe(viewerUrl);
+      for (const expanded of [false, true]) {
+        const card = renderToolResult(
+          tool,
+          { content: [{ type: "text", text: "running" }], details: { status: "running", viewerUrl, agents: [] } },
+          h.ctx,
+          { name: "live-demo" },
+          { expanded, isPartial: true },
+        );
+        const cardLines = await renderThroughTuiMainScreen(width, () => card);
+        card.dispose?.();
+        expect(recoverWrappedTerminalValue(cardLines, "Live view")).toBe(viewerUrl);
+        expect(osc8LinksOnWrappedLines(cardLines, "Live view").every((u) => u === viewerUrl)).toBe(true);
+      }
+      const endLines = await renderThroughTuiMainScreen(width, () =>
+        startRenderer(
+          {
+            customType: WORKFLOW_RUN_CUSTOM_TYPE,
+            content: `workflow live-demo completed\nFiles\nviewer: ${projectRoot}/.locus-pi/runs/live-narrow-run/runtime/index.html`,
+            display: true,
+            details: { eventKind: "workflow_end", runId: "live-narrow-run" },
+          },
+          { expanded: false, outputPad: 1 },
+          theme,
+        )!,
+      );
+      expect(endLines.length).toBeGreaterThan(0);
+    }
+    await h.commands.get("workflows")!.handler("view source post-code-review", h.ctx);
+    const viewFactory = h.widgetPayloads.get("workflows") as () => Component;
+    const viewLines = await renderThroughTuiMainScreen(34, () => viewFactory());
+    expect(recoverWrappedTerminalValue(viewLines, "Open")).toMatch(/^file:\/\//u);
   });
 });

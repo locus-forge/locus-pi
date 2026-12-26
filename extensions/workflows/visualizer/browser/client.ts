@@ -18,11 +18,14 @@ let state,
   zoom = 1,
   stream,
   dialogue,
+  mounted,
+  terminalOffline = false,
   dialogueFilter = "all",
   dialogueQuery = "",
   techOpen = false,
   didInitialDeepLink = false;
 const offline = byId("state");
+const isOfflineMode = () => Boolean(offline || terminalOffline);
 const nodes = new Map(),
   cards = new Map(),
   bars = new Map(),
@@ -57,7 +60,31 @@ function statusBadge(status) {
   if (status === "replayed") return "↺ replayed";
   if (status === "queued") return "◌ queued";
   if (status === "skipped") return "↷ skipped";
+  if (status === "cancelled") return "⊘ cancelled";
+  if (status === "awaiting_operator") return "◐ awaiting operator";
   return status || "";
+}
+function sceneGeometryKey(scene) {
+  return JSON.stringify(scene, (k, v) =>
+    k === "status" || k === "statusLabel" || k === "markerEnd" || k === "childDisposition" || k === "chosen"
+      ? undefined
+      : v,
+  );
+}
+function syncSceneData(scene) {
+  for (const card of scene.cards) {
+    const entry = cards.get(card.id);
+    if (entry) entry.card = card;
+  }
+  for (const bar of scene.bars || []) {
+    const entry = bars.get(bar.id);
+    if (entry) entry.bar = bar;
+  }
+  const edgeById = new Map(scene.edges.map((e) => [e.id, e]));
+  for (const [line, oldEdge] of edges) {
+    const nextEdge = edgeById.get(oldEdge.id);
+    if (nextEdge) edges.set(line, nextEdge);
+  }
 }
 function markerForEdge(kind, status) {
   if (kind === "feedback") return "url(#arrow-feedback)";
@@ -91,6 +118,7 @@ function closePanel() {
   selected = undefined;
   logical = physical = undefined;
   dialogue = undefined;
+  mounted = undefined;
   update();
 }
 byId("close").onclick = closePanel;
@@ -99,7 +127,7 @@ document.addEventListener("keydown", (e) => {
 });
 function timer(attempt) {
   if (attempt.durationMs != null) return (attempt.durationMs / 1000).toFixed(1) + "s";
-  if (attempt.status !== "running" || offline) return "";
+  if (attempt.status !== "running" || isOfflineMode()) return "";
   const elapsed = Date.now() - Date.parse(attempt.startedAt);
   return Number.isFinite(elapsed) ? Math.max(0, Math.floor(elapsed / 1000)) + "s" : "";
 }
@@ -181,16 +209,23 @@ function updateActivity() {
 function update() {
   for (const [id, entry] of cards) {
     const n = nodes.get(id);
-    const wrapper = entry.card.wrapperId ? nodes.get(entry.card.wrapperId) : undefined;
-    const rawStatus = n?.status || wrapper?.status || "";
+    const rawStatus = entry.card.wrapperId ? entry.card.status || "" : n?.status ?? entry.card.status ?? "";
     entry.group.dataset.status = rawStatus;
     entry.group.setAttribute(
       "aria-pressed",
-      String(id === selected || Boolean(entry.card.wrapperId && entry.card.wrapperId === selected)),
+      String(
+        id === selected ||
+          Boolean(entry.card.wrapperId && entry.card.wrapperId === selected) ||
+          Boolean(entry.card.aliasIds && entry.card.aliasIds.includes(selected)),
+      ),
     );
-    entry.status.textContent = statusBadge(rawStatus);
+    entry.status.textContent =
+      rawStatus === (entry.card.status || "") && entry.card.statusLabel != null
+        ? entry.card.statusLabel
+        : statusBadge(rawStatus);
     for (const item of entry.choiceEls || []) {
-      const chosen = nodes.get(item.choice.id)?.status === "completed";
+      const latestChoice = entry.card.choices?.find((c) => c.id === item.choice.id);
+      const chosen = latestChoice?.chosen ?? nodes.get(item.choice.id)?.status === "completed";
       item.pill.setAttribute("class", chosen ? "choice-pill chosen" : "choice-pill");
       item.textEl.textContent = chosen ? "✓ " + item.choice.label : item.choice.label;
     }
@@ -210,15 +245,21 @@ function update() {
     }
   }
   for (const [, entry] of bars) {
-    const st = nodes.get(entry.bar.nodeId)?.status || "";
+    const st = entry.bar.status ?? nodes.get(entry.bar.nodeId)?.status ?? "";
     entry.el.dataset.status = st;
     if (entry.bar.role === "fork") entry.el.setAttribute("aria-pressed", String(entry.bar.nodeId === selected));
   }
-  for (const [id, frameEl] of frames) frameEl.dataset.status = nodes.get(id)?.status || "";
+  const frameByNodeId = new Map((state.scene.frames || []).map((f) => [f.nodeId, f]));
+  for (const [id, frameEl] of frames) {
+    frameEl.dataset.status = frameByNodeId.get(id)?.status ?? nodes.get(id)?.status ?? "";
+  }
   for (const [line, edge] of edges) {
-    const st = nodes.get(edge.target)?.status || "";
+    const st = edge.status ?? nodes.get(edge.target)?.status ?? "";
     line.dataset.status = st;
-    line.setAttribute("marker-end", markerForEdge(edge.kind, st));
+    line.setAttribute(
+      "marker-end",
+      edge.markerEnd && st === (edge.status ?? "") ? edge.markerEnd : markerForEdge(edge.kind, st),
+    );
   }
   updateActivity();
   const clock = byId("clock");
@@ -257,6 +298,7 @@ function applyDeepLinkIfRequested() {
 }
 function apply(next) {
   const first = !state;
+  const prevWrapperId = selected ? cards.get(selected)?.card.wrapperId : undefined;
   state = next;
   nodes.clear();
   function visit(list) {
@@ -271,14 +313,32 @@ function apply(next) {
   byId("status").textContent = state.status;
   byId("notice").textContent = [
     ...state.graph.warnings,
-    state.truncated ? "Dialogue excerpts truncated. Use /workflows view " + state.runId + " for full transcripts." : "",
+    state.truncated
+      ? "Dialogue excerpts truncated. Use /workflows view " + state.runId + " for full transcripts."
+      : terminalOffline && state.runId
+        ? "Run settled · showing embedded dialogue. Use /workflows view " + state.runId + " for full transcripts."
+        : "",
   ]
     .filter(Boolean)
     .join(" · ");
-  const key = JSON.stringify(state.scene);
+  const key = sceneGeometryKey(state.scene);
   if (previous !== key) {
     draw(state.scene);
     previous = key;
+  } else {
+    syncSceneData(state.scene);
+  }
+  if (selected && !cards.has(selected)) {
+    const remapped = state.scene.cards.find((c) => c.aliasIds?.includes(selected) || c.wrapperId === selected);
+    if (remapped) {
+      selected = remapped.id;
+      logical = physical = undefined;
+      panel.scrollTop = 0;
+    } else if (!nodes.has(selected) && prevWrapperId && cards.has(prevWrapperId)) {
+      selected = prevWrapperId;
+      logical = physical = undefined;
+      panel.scrollTop = 0;
+    }
   }
   if (first) {
     fitWorkspaceHeight();
@@ -326,7 +386,9 @@ async function start() {
   stream.addEventListener("state", stream.onmessage);
   stream.addEventListener("terminal", (e) => {
     stream.close();
-    apply(JSON.parse(e.data));
+    const next = JSON.parse(e.data);
+    if (Array.isArray(next.excerpts)) terminalOffline = true;
+    apply(next);
   });
   stream.onerror = () => {
     byId("status").textContent = "Connection interrupted";

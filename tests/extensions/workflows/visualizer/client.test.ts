@@ -1,145 +1,11 @@
-import { runInNewContext } from "node:vm";
+import { chmodSync, writeFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  projectWorkflowRun,
-  renderLiveBootstrapDocument,
-  renderWorkflowDocument,
-  type ViewerState,
-} from "../../../../extensions/workflows/visualizer/index.js";
-import { assistant, conversation, hostile, jsonl, roots, runFixture } from "./fixtures.js";
+import { projectWorkflowRunWithExcerpts } from "../../../../extensions/workflows/visualizer/projection.js";
+import { projectWorkflowRun } from "../../../../extensions/workflows/visualizer/index.js";
+import { browser } from "./helpers/browser-harness.js";
+import { assistant, conversation, hostile, jsonl, roots, runFixture, simple } from "./fixtures.js";
 
 afterEach(roots.cleanup);
-
-// The inline program gets only the DOM operations and requests expected from this document.
-class Element {
-  parent: Element | undefined;
-  children: Element[] = [];
-  attrs: Record<string, string> = {};
-  dataset: Record<string, string> = {};
-  style: Record<string, string> = {};
-  listeners = new Map<string, Array<(e: unknown) => void>>();
-  clientWidth = 360;
-  clientHeight = 560;
-  scrollLeft = 0;
-  scrollTop = 0;
-  hidden = false;
-  open = false;
-  value = "";
-  type = "";
-  placeholder = "";
-  className = "";
-  textContent = "";
-  onclick?: () => void;
-  oninput?: () => void;
-  ontoggle?: () => void;
-  constructor(readonly tag: string) {}
-  setAttribute(key: string, value: string) {
-    if (/^on|href|src/iu.test(key)) throw Error("Unexpected executable attribute");
-    this.attrs[key] = value;
-  }
-  getAttribute(key: string) {
-    return this.attrs[key] ?? null;
-  }
-  set innerHTML(_value: string) {
-    throw Error("Markup sink");
-  }
-  addEventListener(name: string, fn: (e: unknown) => void) {
-    this.listeners.set(name, [...(this.listeners.get(name) ?? []), fn]);
-  }
-  dispatch(name: string, event: unknown) {
-    for (const fn of this.listeners.get(name) ?? []) fn(event);
-  }
-  append(child: Element) {
-    child.parent?.children.splice(child.parent.children.indexOf(child), 1);
-    child.parent = this;
-    this.children.push(child);
-  }
-  replaceChildren() {
-    for (const child of this.children) child.parent = undefined;
-    this.children = [];
-  }
-  remove() {
-    if (!this.parent) return;
-    const index = this.parent.children.indexOf(this);
-    if (index >= 0) this.parent.children.splice(index, 1);
-    this.parent = undefined;
-  }
-  all(): Element[] {
-    return [this, ...this.children.flatMap((c) => c.all())];
-  }
-}
-
-interface BrowserOptions {
-  search?: string;
-  transcriptItems?: Array<{ kind: string; text: string }>;
-  nextCursor?: number | null;
-}
-
-async function browser(
-  state: ViewerState,
-  mode: "offline" | "live" | "denied" | "transcript-error",
-  opts: BrowserOptions = {},
-) {
-  const html = mode === "offline" ? renderWorkflowDocument(state) : renderLiveBootstrapDocument();
-  const ids = new Map<string, Element>();
-  for (const match of html.matchAll(/ id="([\w-]+)"/gu)) ids.set(match[1]!, new Element(match[1]!));
-  const get = (id: string) => ids.get(id)!;
-  if (get("panel")) get("panel").hidden = true;
-  if (get("canvas") && get("map")) get("canvas").append(get("map"));
-  if (mode === "offline") get("state").textContent = html.match(/type="application\/json">([^<]*)<\/script>/u)![1]!;
-  const items = opts.transcriptItems ?? [{ kind: "tool result", text: hostile }];
-  const fetch = vi.fn(async (url: string, _options?: unknown) => ({
-    ok: mode === "denied" ? false : mode === "transcript-error" ? !url.includes("/transcript") : true,
-    json: () =>
-      url === "./api/state"
-        ? state
-        : {
-            status: "ready",
-            items,
-            nextCursor: opts.nextCursor !== undefined ? opts.nextCursor : url.includes("cursor=0") ? 1 : null,
-          },
-  }));
-  const events = new Map<string, (event: { data: string }) => void>();
-  const close = vi.fn();
-  class Stream {
-    constructor(url: string) {
-      expect(url).toBe("./events");
-    }
-    addEventListener(name: string, handler: (event: { data: string }) => void) {
-      events.set(name, handler);
-    }
-    close = close;
-  }
-  const document = {
-    getElementById: get,
-    addEventListener: vi.fn(),
-    createElement: (tag: string) => new Element(tag),
-    createElementNS: (_: string, tag: string) => new Element(tag),
-  };
-  const history = { replaceState: vi.fn() };
-  const open = vi.fn();
-  const win = {
-    self: null as unknown,
-    top: null as unknown,
-    innerHeight: 900,
-    open,
-    addEventListener: vi.fn(),
-  };
-  win.self = win;
-  win.top = win;
-  const context = {
-    document,
-    window: win,
-    fetch,
-    history,
-    URLSearchParams,
-    EventSource: Stream,
-    location: { hash: "#cap_test", pathname: "/runs/root/", search: opts.search ?? "" },
-    setInterval: vi.fn(),
-  };
-  await runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/u)![1]!, context);
-  return { get, fetch, events, close, history, open };
-}
 
 it("authenticates before state, then updates the selected card without resetting zoom or evaluating SSE or transcript content", async () => {
   const run = runFixture();
@@ -383,4 +249,170 @@ it("replaces previous transcript error placeholders instead of stacking duplicat
   const bodyElements = get("body").all();
   expect(bodyElements.some((c) => c.tag === "h3" && c.textContent === "Decision")).toBe(true);
   expect(bodyElements.some((c) => c.tag === "pre" && c.textContent.includes('"value": "revise"'))).toBe(true);
+});
+
+it("preserves dialogue search focus, caret selection, filter, scroll, and zoom across SSE updates and keeps dialogue readable after terminal shutdown", async () => {
+  const twoStep = `export default async function run({agent}) {
+    await agent("first", { label: "first", title: "Step 1" });
+    return agent("second", { label: "second", title: "Step 2" });
+  }`;
+  const run = runFixture(twoStep);
+  run.log("agent_start", { callId: "c1", label: "first", slotKey: "s1" });
+  run.end("c1", conversation("step one prompt") + jsonl(assistant("a1", "u")), { label: "first", slotKey: "s1" });
+  run.log("agent_start", { callId: "c2", label: "second", slotKey: "s2" });
+  run.live("c2", conversation("live alpha prompt") + jsonl(assistant("a2", "u")));
+  const liveState = projectWorkflowRun(run.input);
+  const { get, events, document } = await browser(liveState, "live", {
+    failAfterTerminal: true,
+    transcriptItems: [
+      { kind: "user", text: "live alpha prompt" },
+      { kind: "tool call · read", text: "alpha tool" },
+      { kind: "assistant", text: "alpha answer" },
+    ],
+    nextCursor: null,
+  });
+
+  get("in").onclick!();
+  const zoomedWidth = get("map").style.width;
+  const secondCard = get("map").children.filter((c) => c.dataset.kind === "agent")[1]!;
+  secondCard.onclick!();
+  await vi.waitFor(() =>
+    expect(
+      get("body")
+        .all()
+        .some((el) => el.textContent === "alpha answer"),
+    ).toBe(true),
+  );
+  // Activate Chat filter, focus search input, type query, position caret [2, 4], scroll panel.
+  get("body")
+    .all()
+    .find((el) => el.textContent === "Chat")!.onclick!();
+  const searchInput = get("body")
+    .all()
+    .find((el) => el.tag === "input")!;
+  searchInput.focus();
+  searchInput.value = "alpha";
+  searchInput.setSelectionRange(2, 4);
+  searchInput.oninput!();
+  get("panel").scrollTop = 180;
+
+  // Fire SSE state update: searchInput must NEVER be detached/blurred; state stays intact.
+  events.get("state")!({ data: JSON.stringify(liveState) });
+  expect(document.activeElement).toBe(searchInput);
+  expect(get("body").all()).toContain(searchInput);
+  expect(searchInput.selectionStart).toBe(2);
+  expect(searchInput.selectionEnd).toBe(4);
+  expect(searchInput.value).toBe("alpha");
+  expect(
+    get("body")
+      .all()
+      .find((el) => el.textContent === "Chat")!.attrs["aria-pressed"],
+  ).toBe("true");
+  expect(get("panel").scrollTop).toBe(180);
+  expect(get("map").style.width).toBe(zoomedWidth);
+
+  // Now finalize with embedded excerpts; live server closes (fetch throws ECONNREFUSED).
+  run.end("c2", conversation("settled alpha prompt") + jsonl(assistant("a2", "u")), { label: "second", slotKey: "s2" });
+  run.settle("completed");
+  const terminalState = projectWorkflowRunWithExcerpts(run.input).state;
+  events.get("terminal")!({ data: JSON.stringify(terminalState) });
+  expect(get("notice").textContent).toContain("/workflows view root");
+  expect(
+    get("body")
+      .all()
+      .some((el) => el.textContent === "Transcript unavailable"),
+  ).toBe(false);
+  // Clicking the other card AFTER server shutdown renders embedded excerpt instead of Transcript unavailable.
+  const firstCard = get("map").children.filter((c) => c.dataset.kind === "agent")[0]!;
+  firstCard.onclick!();
+  expect(
+    get("body")
+      .all()
+      .some((el) => el.textContent === "step one prompt"),
+  ).toBe(true);
+  expect(
+    get("body")
+      .all()
+      .some((el) => el.textContent === "Transcript unavailable"),
+  ).toBe(false);
+});
+
+it("remaps pre-start invokeWorkflow selection on SSE expansion and displays skipped/failed child disposition in card and inspector", async () => {
+  const parentSource = `export default async function run(dsl) {
+    await dsl.invokeWorkflow({ key: "sub", child: "boundaries" });
+  }`;
+  const root = runFixture(parentSource);
+  const { projectRoot, runId } = root.input;
+  const loc = { storageRootRunId: runId, kind: "child" } as const;
+  const initialState = projectWorkflowRun(root.input);
+  const { get, events } = await browser(initialState, "live", { nextCursor: null });
+
+  // Select unstarted invokeWorkflow card before [workflow:child-start].
+  const wrapperCard = get("map").children.find((c) => c.dataset.kind === "invokeWorkflow")!;
+  wrapperCard.onclick!();
+  expect(get("panel").hidden).toBe(false);
+
+  // Child starts and collapses into inner agent card -> selection remaps automatically!
+  const child = runFixture(simple, "child-live", projectRoot, loc);
+  root.log("log", {
+    source: "runtime",
+    message: `[workflow:child-start] key="sub" runId=${child.input.runId} childScriptSha256=${child.scriptIdentity.scriptSha256}`,
+  });
+  child.log("agent_start", { callId: "c1", slotKey: "s" });
+  child.live("c1", conversation("child live turn"));
+  events.get("state")!({ data: JSON.stringify(projectWorkflowRun(root.input)) });
+  const collapsedCard = get("map").children.find((c) => c.dataset.kind === "agent")!;
+  expect(collapsedCard.attrs["aria-pressed"]).toBe("true");
+  expect(collapsedCard.dataset.status).toBe("running");
+  expect(
+    get("body")
+      .all()
+      .some((el) => el.textContent === "Child workflow: boundaries · running"),
+  ).toBe(true);
+
+  // Inner agent finishes, but enclosing child fails -> red failed status + explicit Child workflow line!
+  child.end("c1", conversation("inner done") + jsonl(assistant("a1", "u")), { slotKey: "s" });
+  child.settle("failed");
+  events.get("state")!({ data: JSON.stringify(projectWorkflowRun(root.input)) });
+  expect(collapsedCard.dataset.status).toBe("failed");
+  expect(
+    get("body")
+      .all()
+      .some((el) => el.textContent === "Child workflow: boundaries · failed"),
+  ).toBe(true);
+
+  // Skipped child via --resume shows skipped status + reused prior run note while keeping recorded attempt inspectable.
+  const resumeRoot = runFixture(parentSource, "resume-root", projectRoot, { storageRootRunId: runId, kind: "attempt" });
+  const prior = runFixture(simple, "prior-child", projectRoot, loc);
+  prior.log("agent_start", { callId: "c1", slotKey: "s" });
+  prior.end("c1", conversation("prior turn"), { slotKey: "s" });
+  prior.settle("completed");
+  resumeRoot.log("log", {
+    source: "runtime",
+    message: `[workflow:child-skip] key="sub" sourceRunId=${prior.input.runId} childScriptSha256=${prior.scriptIdentity.scriptSha256}`,
+  });
+  const skippedDom = await browser(projectWorkflowRunWithExcerpts(resumeRoot.input).state, "offline");
+  const skippedCard = skippedDom.get("map").children.find((c) => c.dataset.kind === "agent")!;
+  expect(skippedCard.dataset.status).toBe("skipped");
+  skippedCard.onclick!();
+  expect(
+    skippedDom
+      .get("body")
+      .all()
+      .some((el) => el.textContent === "Child workflow: boundaries · skipped (reused prior run)"),
+  ).toBe(true);
+  expect(
+    skippedDom
+      .get("body")
+      .all()
+      .some((el) => el.textContent === "prior turn"),
+  ).toBe(true);
+
+  // Tampered child transitions to unavailable card cleanly.
+  chmodSync(child.scriptIdentity.snapshotPath, 0o600);
+  writeFileSync(child.scriptIdentity.snapshotPath, "tampered");
+  events.get("state")!({ data: JSON.stringify(projectWorkflowRun(root.input)) });
+  const unavailableCard = get("map").children.find((c) => c.dataset.kind === "invokeWorkflow")!;
+  expect(unavailableCard.dataset.status).toBe("unavailable");
+  expect(unavailableCard.attrs["aria-pressed"]).toBe("true");
 });

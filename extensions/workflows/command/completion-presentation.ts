@@ -6,7 +6,7 @@ import { WORKFLOW_RESULT_CUSTOM_TYPE, WORKFLOW_RUN_CUSTOM_TYPE } from "./receipt
 import type { RunWorkflowScriptResult } from "../runtime/workflow-runner.js";
 import { WORKFLOW_SAVED_SOURCE_RELATIVE_ROOT } from "../runtime/workflow-run-layout.js";
 import type { WorkflowDispositionProjection, WorkflowResultPersistence } from "../runtime/workflow-result.js";
-import { formatTerminalViewerLine } from "../visualizer/index.js";
+import { formatTerminalViewerLines } from "../visualizer/index.js";
 
 /** Link to persisted evidence without interpreting the workflow's own result object. */
 export function workflowResultNavigation(
@@ -60,10 +60,13 @@ export function registerWorkflowTranscriptRenderers(pi: ExtensionAPI): void {
       const viewerUrl = detailText(message.details.viewerUrl);
       return {
         invalidate() {},
-        render: (width: number) => [
-          truncateToWidth(`● workflow ${label} started`, Math.max(1, width)),
-          ...(viewerUrl === undefined ? [] : [formatTerminalViewerLine(viewerUrl)]),
-        ],
+        render: (width: number) => {
+          const safeWidth = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 80;
+          return [
+            truncateToWidth(`● workflow ${label} started`, safeWidth),
+            ...(viewerUrl === undefined ? [] : formatTerminalViewerLines("Live view", viewerUrl, safeWidth)),
+          ];
+        },
       };
     }
     const title = workflowRunTitle(message.details?.eventKind);

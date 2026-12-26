@@ -65,6 +65,8 @@ function createDialogueSession(a, t, identity) {
   const shell = document.createElement("div");
   const session = {
     identity,
+    attempt: a,
+    telemetry: t,
     shell,
     items: [],
     nextCursor: null,
@@ -74,6 +76,7 @@ function createDialogueSession(a, t, identity) {
     itemsBox: null,
     footerBox: null,
     refresh: () => {},
+    sync: () => {},
     render: () => {},
   };
   buildDialogueControls(session);
@@ -100,35 +103,52 @@ function createDialogueSession(a, t, identity) {
     }
   };
 
-  if (offline) {
-    const excerpt = state.excerpts?.find((e) => e.evidenceRunId === a.evidenceRunId && e.callId === a.callId);
-    if (excerpt) session.items = excerpt.items.slice();
-    else session.statusMessage = t.status;
-    session.render();
-    return session;
-  }
-
   let cursor = 0,
     loading = false,
+    replaceOnNextPage = false,
+    pendingReset = false,
     moreBtn = null,
     unloadedNote = null;
 
+  function loadOfflineExcerpt() {
+    const cur = session.attempt;
+    const excerpt = state.excerpts?.find((e) => e.evidenceRunId === cur.evidenceRunId && e.callId === cur.callId);
+    session.footerBox.replaceChildren();
+    moreBtn = unloadedNote = null;
+    if (excerpt) {
+      session.items = excerpt.items.slice();
+      session.statusMessage = null;
+    } else if (!session.items.length) {
+      session.statusMessage =
+        state.truncated && state.runId
+          ? "Dialogue excerpt omitted from snapshot. Use /workflows view " + state.runId + " for full transcripts."
+          : session.telemetry.status;
+    }
+    session.render();
+  }
+
   async function page() {
-    if (loading) return;
+    if (loading || isOfflineMode()) return;
     loading = true;
+    const cur = session.attempt;
     const path =
       "./api/runs/" +
-      encodeURIComponent(a.evidenceRunId) +
+      encodeURIComponent(cur.evidenceRunId) +
       "/calls/" +
-      encodeURIComponent(a.callId) +
+      encodeURIComponent(cur.callId) +
       "/transcript?cursor=" +
       cursor +
       "&limit=40";
     try {
       const data = await json(path);
-      if (dialogue !== session) return;
-      cursor += data.items.length;
-      if (data.items.length) session.items.push(...data.items);
+      if (dialogue !== session || isOfflineMode()) return;
+      if (replaceOnNextPage) {
+        session.items = data.items.slice();
+        replaceOnNextPage = false;
+      } else if (data.items.length) {
+        session.items.push(...data.items);
+      }
+      cursor = session.items.length;
       session.statusMessage = session.items.length ? null : data.status;
       session.nextCursor = data.nextCursor;
       session.render();
@@ -151,31 +171,67 @@ function createDialogueSession(a, t, identity) {
         });
       }
     } catch {
-      if (dialogue === session) {
+      if (dialogue === session && !isOfflineMode()) {
+        replaceOnNextPage = false;
         if (!session.items.length) session.statusMessage = "Transcript unavailable";
         session.render();
       }
     } finally {
       loading = false;
+      if (pendingReset && dialogue === session && !isOfflineMode()) {
+        pendingReset = false;
+        cursor = 0;
+        replaceOnNextPage = true;
+        page();
+      }
     }
   }
 
   session.refresh = () => {
-    if (!moreBtn) page();
+    if (!moreBtn && !isOfflineMode()) page();
   };
+  session.sync = (nextA, nextT) => {
+    const prevTerminal = session.attempt.terminal;
+    const prevStatus = session.telemetry.status;
+    session.attempt = nextA;
+    session.telemetry = nextT;
+    if (isOfflineMode()) {
+      loadOfflineExcerpt();
+      return;
+    }
+    if ((!prevTerminal && nextA.terminal) || prevStatus !== nextT.status) {
+      if (loading) {
+        pendingReset = true;
+      } else {
+        cursor = 0;
+        replaceOnNextPage = true;
+        page();
+      }
+    } else if (!nextA.terminal) {
+      session.refresh();
+    } else {
+      session.render();
+    }
+  };
+
   dialogue = session;
-  page();
+  if (isOfflineMode()) loadOfflineExcerpt();
+  else page();
   return session;
 }
 
-function inspect() {
-  const n = nodes.get(selected);
-  if (!n) return;
-  body.replaceChildren();
-  const cardMeta = cards.get(selected)?.card;
-  const wrapper = cardMeta?.wrapperId ? nodes.get(cardMeta.wrapperId) : undefined;
-  byId("heading").textContent = cardTitle(selected);
+function renderChildDisposition(parent, cardMeta) {
+  if (!cardMeta?.childDisposition) return;
+  const cd = cardMeta.childDisposition;
+  const text =
+    "Child workflow: " + cd.name + (cd.status ? " · " + cd.status : "") + (cd.note ? " (" + cd.note + ")" : "");
+  const strip = element(parent, "div", null, "meta-strip");
+  const badge = element(strip, "span", text, "badge");
+  if (cd.status) badge.dataset.status = cd.status;
+}
 
+function renderAttemptTop(top, n, cardMeta, calls, a) {
+  top.replaceChildren();
   const metaLine = [
     cardMeta?.stage ? "stage · " + cardMeta.stage : "",
     cardMeta?.subworkflow || "",
@@ -183,35 +239,11 @@ function inspect() {
   ]
     .filter(Boolean)
     .join(" · ");
-  element(body, "small", metaLine);
+  element(top, "small", metaLine);
+  renderChildDisposition(top, cardMeta);
 
-  const calls = state.calls.filter((c) => c.nodeId === selected);
-  if (n.kind !== "agent") {
-    dialogue = undefined;
-    row(body, "Coverage", n.badge);
-    if (n.kind === "phase") row(body, "Stage", state.graph.meta.phases.find((p) => p.title === n.title)?.detail);
-    row(body, "Child", n.child);
-    row(body, "Key", n.key);
-    row(body, "Label", n.label);
-    row(body, "Declared options", n.options);
-    row(body, "Routes", n.routes?.join(" · "));
-    return;
-  }
-
-  if (!calls.length) {
-    dialogue = undefined;
-    element(body, "p", "Pre-run preview · not executed yet", "muted");
-    row(body, "Coverage", n.badge || wrapper?.badge);
-    row(body, "Label", n.label);
-    row(body, "Declared options", n.options);
-    row(body, "Routes", n.routes?.join(" · "));
-    row(body, "Prompt template", n.prompt);
-    return;
-  }
-
-  logical = calls.find((c) => c.id === logical?.id) || calls.at(-1);
   if (calls.length > 1) {
-    const tabs = element(body, "div", null, "tabs");
+    const tabs = element(top, "div", null, "tabs");
     for (const c of calls)
       button(
         tabs,
@@ -224,25 +256,21 @@ function inspect() {
         logical === c,
       );
   }
-
-  physical = logical.attempts.find((a) => a.callId === physical?.callId) || logical.attempts.at(-1);
   if (logical.attempts.length > 1) {
-    const attempts = element(body, "div", null, "tabs");
-    for (const [i, a] of logical.attempts.entries())
+    const attempts = element(top, "div", null, "tabs");
+    for (const [i, att] of logical.attempts.entries())
       button(
         attempts,
-        "attempt " + (a.attempt || i + 1) + "/" + (a.attempts || logical.attempts.length),
+        "attempt " + (att.attempt || i + 1) + "/" + (att.attempts || logical.attempts.length),
         () => {
-          physical = a;
+          physical = att;
           inspect();
         },
-        a === physical,
+        att === physical,
       );
   }
 
-  const a = physical,
-    t = a.telemetry;
-  const strip = element(body, "div", null, "meta-strip");
+  const strip = element(top, "div", null, "meta-strip");
   const statusPill = element(strip, "span", statusBadge(a.status) || a.status, "badge");
   statusPill.dataset.status = a.status;
   element(strip, "span", timer(a)).id = "clock";
@@ -254,60 +282,40 @@ function inspect() {
   if (reqSummary) element(strip, "span", "Requested: " + reqSummary);
 
   // 1. Outcome / Final Result
-  if (a.choiceDecision) row(body, "Decision", a.choiceDecision);
-  if (a.error || a.failureCause) row(body, "Failure", a.error || a.failureCause, "failure-box");
+  if (a.choiceDecision) row(top, "Decision", a.choiceDecision);
+  if (a.error || a.failureCause) row(top, "Failure", a.error || a.failureCause, "failure-box");
   if (a.resultText && !a.resultPartial) {
-    row(body, "Final result", a.resultText, "result-box");
+    row(top, "Final result", a.resultText, "result-box");
     const notes = [
       a.replayed ? "Replayed from " + (a.replaySourceRunId || "prior run") : "",
-      a.resultTruncated ? "Preview truncated to 12 KiB" : "",
+      a.resultTruncated ? "Preview truncated" : "",
     ]
       .filter(Boolean)
       .join(" · ");
-    if (notes) element(body, "p", notes, "muted");
+    if (notes) element(top, "p", notes, "muted");
   } else if (a.resultText && a.resultPartial) {
-    row(body, "Partial output", a.resultText, "result-box partial");
+    row(top, "Partial output", a.resultText, "result-box partial");
   } else if (a.resultUnavailable) {
-    element(body, "h3", "Final result");
-    element(body, "p", "Verified final answer artifact is unavailable.", "muted");
+    element(top, "h3", "Final result");
+    element(top, "p", "Verified final answer artifact is unavailable.", "muted");
   } else if (!a.terminal) {
-    element(body, "h3", "Final result");
-    element(body, "p", "In progress — waiting for final answer…", "muted");
+    element(top, "h3", "Final result");
+    element(top, "p", "In progress — waiting for final answer…", "muted");
   } else if (a.replayed) {
-    row(body, "Replayed answer", a.replaySourceRunId || "Recorded answer");
+    row(top, "Replayed answer", a.replaySourceRunId || "Recorded answer");
   }
+}
 
-  // 2. Dialogue & Actions
-  const dHead = element(body, "div", null, "dialogue-head");
-  element(dHead, "h3", "Dialogue");
-  const actions = element(dHead, "div", null, "chips");
-  const isExpanded = panel.dataset.expanded === "true";
-  const expandBtn = button(actions, isExpanded ? "Collapse" : "Expand", () => toggleExpanded(expandBtn), isExpanded);
-  if (!offline && typeof window !== "undefined" && typeof window.open === "function") {
-    button(actions, "Open in new tab", () => {
-      window.open("./?call=" + encodeURIComponent(a.evidenceRunId + "/" + a.callId), "_blank", "noopener");
-    });
-  }
-
-  const identity = JSON.stringify([a.evidenceRunId, a.callId, a.terminal, t.status]);
-  if (dialogue?.identity === identity) {
-    body.append(dialogue.shell);
-    dialogue.render();
-    if (!offline && !a.terminal) dialogue.refresh();
-  } else {
-    const session = createDialogueSession(a, t, identity);
-    dialogue = session;
-    body.append(session.shell);
-  }
-
+function renderAttemptBottom(bottom, n, wrapper, a, t) {
+  bottom.replaceChildren();
   // 3. Sent Prompt
   if (a.requestText) {
-    row(body, "Sent prompt", a.requestText);
-    if (a.requestTruncated) element(body, "p", "Sent prompt truncated to 8 KiB.", "muted");
+    row(bottom, "Sent prompt", a.requestText);
+    if (a.requestTruncated) element(bottom, "p", "Sent prompt truncated.", "muted");
   }
 
   // 4. Source & Technical Telemetry (collapsible)
-  const details = element(body, "details");
+  const details = element(bottom, "details");
   if (techOpen) details.open = true;
   details.ontoggle = () => {
     techOpen = Boolean(details.open);
@@ -318,7 +326,11 @@ function inspect() {
   row(details, "Routes", n.routes?.join(" · "));
   row(details, "Coverage", n.badge || wrapper?.badge);
   row(details, "Label", n.label);
-  row(details, "Requested", [a.requestedModel, a.modelRole, a.requireModelRole ? "required" : ""].filter(Boolean).join(" · "));
+  row(
+    details,
+    "Requested",
+    [a.requestedModel, a.modelRole, a.requireModelRole ? "required" : ""].filter(Boolean).join(" · "),
+  );
   row(details, "Executed", [a.executedModel, a.thinking, a.modelRoleFallback].filter(Boolean).join(" · "));
   if (!a.replayed) {
     row(details, "Context", context(t));
@@ -330,5 +342,104 @@ function inspect() {
   }
   row(details, "Output acceptance", a.outputAcceptance);
   row(details, "Evidence", a.evidenceRunId + " / " + a.callId + (a.round ? " · journal round " + a.round : ""));
+}
+
+function inspect() {
+  const n = nodes.get(selected);
+  if (!n) return;
+  const cardMeta = cards.get(selected)?.card;
+  const wrapper = cardMeta?.wrapperId ? nodes.get(cardMeta.wrapperId) : undefined;
+  byId("heading").textContent = cardTitle(selected);
+
+  const calls = state.calls.filter((c) => c.nodeId === selected);
+  if (n.kind !== "agent" || !calls.length) {
+    mounted = undefined;
+    dialogue = undefined;
+    body.replaceChildren();
+    const metaLine = [
+      cardMeta?.stage ? "stage · " + cardMeta.stage : "",
+      cardMeta?.subworkflow || "",
+      n.kind + (n.line ? " · lines " + n.line + "–" + n.endLine : ""),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    element(body, "small", metaLine);
+    renderChildDisposition(body, cardMeta);
+    if (n.kind !== "agent") {
+      row(body, "Coverage", n.badge);
+      if (n.kind === "phase") row(body, "Stage", state.graph.meta.phases.find((p) => p.title === n.title)?.detail);
+      row(body, "Child", n.child);
+      row(body, "Key", n.key);
+      row(body, "Label", n.label);
+      row(body, "Declared options", n.options);
+      row(body, "Routes", n.routes?.join(" · "));
+      return;
+    }
+    element(body, "p", "Pre-run preview · not executed yet", "muted");
+    row(body, "Coverage", n.badge || wrapper?.badge);
+    row(body, "Label", n.label);
+    row(body, "Declared options", n.options);
+    row(body, "Routes", n.routes?.join(" · "));
+    row(body, "Prompt template", n.prompt);
+    return;
+  }
+
+  logical = calls.find((c) => c.id === logical?.id) || calls.at(-1);
+  physical = logical.attempts.find((a) => a.callId === physical?.callId) || logical.attempts.at(-1);
+  const a = physical,
+    t = a.telemetry;
+  const attemptKey = JSON.stringify([selected, logical.id, a.evidenceRunId, a.callId]);
+
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  const wasSearchFocused = Boolean(dialogue?.search && activeEl === dialogue.search);
+  const selStart = wasSearchFocused ? dialogue.search.selectionStart : null;
+  const selEnd = wasSearchFocused ? dialogue.search.selectionEnd : null;
+
+  if (mounted?.key === attemptKey && dialogue?.identity === attemptKey) {
+    renderAttemptTop(mounted.top, n, cardMeta, calls, a);
+    if (isOfflineMode() && mounted.openTabBtn) {
+      mounted.openTabBtn.remove();
+      mounted.openTabBtn = null;
+    }
+    dialogue.sync(a, t);
+    renderAttemptBottom(mounted.bottom, n, wrapper, a, t);
+  } else {
+    body.replaceChildren();
+    const top = element(body, "div", null, "meta-slot");
+    top.id = "meta-slot";
+    const dialogueSlot = element(body, "div", null, "dialogue-slot");
+    dialogueSlot.id = "dialogue-slot";
+    const bottom = element(body, "div", null, "tail-slot");
+    bottom.id = "tail-slot";
+
+    renderAttemptTop(top, n, cardMeta, calls, a);
+    const dHead = element(dialogueSlot, "div", null, "dialogue-head");
+    element(dHead, "h3", "Dialogue");
+    const actions = element(dHead, "div", null, "chips");
+    const isExpanded = panel.dataset.expanded === "true";
+    const expandBtn = button(actions, isExpanded ? "Collapse" : "Expand", () => toggleExpanded(expandBtn), isExpanded);
+    let openTabBtn = null;
+    if (!isOfflineMode() && typeof window !== "undefined" && typeof window.open === "function") {
+      openTabBtn = button(actions, "Open in new tab", () => {
+        window.open("./?call=" + encodeURIComponent(a.evidenceRunId + "/" + a.callId), "_blank", "noopener");
+      });
+    }
+    const session = createDialogueSession(a, t, attemptKey);
+    dialogueSlot.append(session.shell);
+    renderAttemptBottom(bottom, n, wrapper, a, t);
+    mounted = { key: attemptKey, top, dialogueSlot, bottom, openTabBtn };
+  }
+
+  if (
+    wasSearchFocused &&
+    dialogue?.search &&
+    typeof document !== "undefined" &&
+    document.activeElement !== dialogue.search
+  ) {
+    dialogue.search.focus?.();
+    if (selStart != null && selEnd != null && typeof dialogue.search.setSelectionRange === "function") {
+      dialogue.search.setSelectionRange(selStart, selEnd);
+    }
+  }
 }
 `;

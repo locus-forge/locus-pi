@@ -3,6 +3,13 @@ import type { GraphNode } from "../graph.js";
 export interface DisplayChoice {
   id: string;
   label: string;
+  chosen?: boolean;
+}
+
+export interface DisplayChildDisposition {
+  name: string;
+  status: string;
+  note?: string;
 }
 
 export interface DisplayCardNode {
@@ -15,11 +22,15 @@ export interface DisplayCardNode {
   stageNodeId?: string;
   subworkflow?: string;
   wrapperId?: string;
+  aliasIds?: string[];
+  status?: string;
+  statusLabel?: string;
+  childDisposition?: DisplayChildDisposition;
   detail: string;
   choices?: DisplayChoice[];
   compact?: boolean;
   terminates?: boolean;
-  exitKind?: "return" | "throw" | "break" | "continue";
+  exitKind?: "return" | "throw" | "break" | "continue" | "switch-break";
 }
 
 export interface DisplayFrameNode {
@@ -30,6 +41,7 @@ export interface DisplayFrameNode {
   subtitle?: string;
   stage?: string;
   stageNodeId?: string;
+  status?: string;
   steps: DisplayNode[];
   stepLabels?: Array<string | undefined>;
   terminates?: boolean;
@@ -41,6 +53,7 @@ export interface DisplayParallelNode {
   title: string;
   stage?: string;
   stageNodeId?: string;
+  status?: string;
   lanes: Array<{ label?: string; steps: DisplayNode[] }>;
   terminates?: boolean;
 }
@@ -52,67 +65,118 @@ export interface DisplayBranchNode {
   title: string;
   stage?: string;
   stageNodeId?: string;
-  lanes: Array<{ label: string; routeId?: string; steps: DisplayNode[] }>;
+  status?: string;
+  lanes: Array<{ label: string; routeId?: string; routeStatus?: string; steps: DisplayNode[] }>;
   terminates?: boolean;
+  hasSwitchBreak?: boolean;
 }
 
 export type DisplayNode = DisplayCardNode | DisplayFrameNode | DisplayParallelNode | DisplayBranchNode;
 
 interface SequenceContext {
   allowFoldTrailingReturn: boolean;
-  insideLoop: boolean;
+  breakTarget?: "switch" | "loop";
+  atSwitchCaseEnd?: boolean;
 }
 
 const EXIT_KINDS = new Set<GraphNode["kind"]>(["return", "throw", "break", "continue"]);
+const OVERRIDING_WRAPPER_STATUSES = new Set(["skipped", "failed", "unavailable", "cancelled", "awaiting_operator"]);
+const STATUS_BADGES: Record<string, string> = {
+  running: "● running",
+  completed: "✓ completed",
+  failed: "✕ failed",
+  unavailable: "✕ unavailable",
+  replayed: "↺ replayed",
+  queued: "◌ queued",
+  skipped: "↷ skipped",
+  cancelled: "⊘ cancelled",
+  awaiting_operator: "◐ awaiting operator",
+};
+const EYEBROWS: Partial<Record<GraphNode["kind"], string>> = {
+  agent: "AGENT",
+  phase: "STAGE",
+  invokeWorkflow: "SUBWORKFLOW",
+  awaitOperator: "OPERATOR",
+  publishArtifact: "ARTIFACT",
+  publishPrimaryArtifact: "ARTIFACT",
+  return: "EXIT",
+  throw: "EXIT",
+  break: "BREAK",
+  continue: "CONTINUE",
+};
+
+export function resolveCardDisplayStatus(nodeStatus: string | undefined, wrapperStatus?: string): string {
+  if (wrapperStatus && OVERRIDING_WRAPPER_STATUSES.has(wrapperStatus)) return wrapperStatus;
+  if (wrapperStatus === "running") return nodeStatus === "queued" || nodeStatus === "running" ? nodeStatus : "running";
+  if (wrapperStatus === "completed") return nodeStatus || "completed";
+  return nodeStatus || wrapperStatus || "";
+}
+
+export function displayStatusBadge(status: string): string {
+  return STATUS_BADGES[status] ?? status;
+}
+
+export function edgeMarkerForStatus(kind: string, status: string): string {
+  if (kind === "feedback") return "url(#arrow-feedback)";
+  if (status === "running") return "url(#arrow-running)";
+  if (status === "completed" || status === "replayed") return "url(#arrow-completed)";
+  if (status === "failed" || status === "unavailable") return "url(#arrow-failed)";
+  return "url(#arrow)";
+}
+
+function containsSwitchBreak(nodes: DisplayNode[]): boolean {
+  return nodes.some((node) =>
+    node.type === "card"
+      ? node.exitKind === "switch-break"
+      : node.type === "branch"
+        ? node.branchKind !== "switch" && node.lanes.some((lane) => containsSwitchBreak(lane.steps))
+        : node.type === "parallel"
+          ? node.lanes.some((lane) => containsSwitchBreak(lane.steps))
+          : containsSwitchBreak(node.steps),
+  );
+}
 
 function shortChildName(raw: string): string {
   const trimmed = raw.trim().replace(/^['"]|['"]$/gu, "");
-  const withoutSuffix = trimmed.replace(/\.workflow\.mjs$/u, "");
-  const parts = withoutSuffix.split("/").filter((part) => part && part !== "." && part !== "..");
+  const parts = trimmed
+    .replace(/\.workflow\.mjs$/u, "")
+    .split("/")
+    .filter((p) => p && p !== "." && p !== "..");
   return parts.at(-1) ?? trimmed;
 }
-
 function humanizeChildName(raw: string): string {
   const base = shortChildName(raw).replace(/[-_]+/gu, " ").trim();
   return base ? base[0]!.toUpperCase() + base.slice(1) : raw;
 }
-
 function cleanRouteLabel(raw: string): string {
   const trimmed = raw.trim();
-  const quoted = /^["']([^"']+)["']$/u.exec(trimmed);
-  return quoted ? quoted[1]! : trimmed;
+  return /^["']([^"']+)["']$/u.exec(trimmed)?.[1] ?? trimmed;
 }
-
 function summarizeExitTitle(node: GraphNode): string {
   if (node.kind !== "return") return node.title;
   const raw = node.title.trim();
   const statusMatch = /\bstatus\s*:\s*["']([^"']+)["']/u.exec(raw);
   const reasonMatch = /\b(?:reason|summary)\s*:\s*["']([^"']+)["']/u.exec(raw);
   if (statusMatch && reasonMatch) return `${statusMatch[1]} · ${reasonMatch[1]}`;
-  if (reasonMatch) return reasonMatch[1]!;
-  if (statusMatch) return `return ${statusMatch[1]}`;
-  return raw.replace(/^return\s+/u, "").replace(/;\s*$/u, "") || "return";
-}
-
-function isFailureReturn(node: GraphNode): boolean {
-  if (node.kind !== "return") return false;
   return (
-    /\bok\s*:\s*false\b/u.test(node.title) || /\bstatus\s*:\s*["'](?:failed|blocked|incomplete)["']/u.test(node.title)
+    reasonMatch?.[1] ??
+    (statusMatch ? `return ${statusMatch[1]}` : raw.replace(/^return\s+/u, "").replace(/;\s*$/u, "") || "return")
   );
 }
-
+function isFailureReturn(node: GraphNode): boolean {
+  return (
+    node.kind === "return" &&
+    (/\bok\s*:\s*false\b/u.test(node.title) || /\bstatus\s*:\s*["'](?:failed|blocked|incomplete)["']/u.test(node.title))
+  );
+}
 function cleanDisplayTitle(raw: string): string {
   const trimmed = raw.trim();
-  const backtick = /^`([\s\S]+)`$/u.exec(trimmed);
-  if (backtick) return backtick[1]!.trim();
-  return trimmed;
+  return /^`([\s\S]+)`$/u.exec(trimmed)?.[1]!.trim() ?? trimmed;
 }
-
 function cleanBranchCondition(raw: string): string {
   const trimmed = raw.replace(/\s+/gu, " ").trim();
   return trimmed.startsWith("(") && trimmed.endsWith(")") ? trimmed.slice(1, -1).trim() : trimmed;
 }
-
 function compactLoopCondition(raw: string): string {
   return raw
     .replace(/\(\s+/gu, "(")
@@ -121,42 +185,22 @@ function compactLoopCondition(raw: string): string {
     .replace(/\s+/gu, " ")
     .trim();
 }
-
 function buildAgentDetail(node: GraphNode, extra?: string): string {
   const role = node.options?.modelRole ?? node.options?.model;
   const thinking = node.options?.thinking;
-  const modelText =
+  const model =
     typeof role === "string" && typeof thinking === "string" && !role.includes(":")
       ? `${role}:${thinking}`
       : typeof role === "string"
         ? role
         : undefined;
-  return [extra, modelText, node.badge].filter(Boolean).join(" · ");
+  return [extra, model, node.badge].filter(Boolean).join(" · ");
 }
-
-function eyebrowFor(kind: GraphNode["kind"]): string {
-  switch (kind) {
-    case "agent":
-      return "AGENT";
-    case "phase":
-      return "STAGE";
-    case "invokeWorkflow":
-      return "SUBWORKFLOW";
-    case "awaitOperator":
-      return "OPERATOR";
-    case "publishArtifact":
-    case "publishPrimaryArtifact":
-      return "ARTIFACT";
-    case "return":
-    case "throw":
-      return "EXIT";
-    case "break":
-      return "BREAK";
-    case "continue":
-      return "CONTINUE";
-    default:
-      return kind.toUpperCase();
+function peelRoute(rawLane: GraphNode[], requireTail: boolean): { route?: GraphNode; rest: GraphNode[] } {
+  if (rawLane[0]?.kind === "route" && (!requireTail || rawLane.length > 1)) {
+    return { route: rawLane[0], rest: rawLane.slice(1) };
   }
+  return { rest: rawLane };
 }
 
 function makeCard(
@@ -169,7 +213,11 @@ function makeCard(
       ? node.lanes
           .flat()
           .filter((child) => child.kind === "route")
-          .map((route) => ({ id: route.id, label: route.title }))
+          .map((route) => ({
+            id: route.id,
+            label: route.title,
+            ...(route.status === "completed" ? { chosen: true } : {}),
+          }))
       : undefined;
   const detail =
     overrides.detail ??
@@ -190,12 +238,14 @@ function makeCard(
       node.kind === "publishPrimaryArtifact" ||
       isExit);
   const exitKind = isExit ? (node.kind as NonNullable<DisplayCardNode["exitKind"]>) : undefined;
+  const status = resolveCardDisplayStatus(node.status);
   return {
     type: "card",
     id: node.id,
     kind: node.kind,
-    eyebrow: eyebrowFor(node.kind),
+    eyebrow: EYEBROWS[node.kind] ?? node.kind.toUpperCase(),
     title: overrides.title ?? (isExit ? summarizeExitTitle(node) : cleanDisplayTitle(node.title)),
+    ...(status ? { status, statusLabel: displayStatusBadge(status) } : {}),
     detail,
     ...(choices && choices.length ? { choices } : {}),
     ...(compact ? { compact: true } : {}),
@@ -215,7 +265,7 @@ function attachStage(target: DisplayNode, phase: GraphNode): void {
   }
 }
 
-function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
+function projectNode(node: GraphNode, ctx: SequenceContext, isLast = false): DisplayNode {
   if (node.kind === "invokeWorkflow") {
     const childName = shortChildName(node.child ?? node.key ?? node.title);
     const nonEmptyLanes = node.lanes.filter((lane) => lane.length > 0);
@@ -229,21 +279,36 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
         compact: true,
       });
     }
-    const inner = nonEmptyLanes.flatMap((lane) =>
-      projectSequence(lane, { allowFoldTrailingReturn: true, insideLoop: false }),
-    );
+    const inner = nonEmptyLanes.flatMap((lane) => projectSequence(lane, { allowFoldTrailingReturn: true }));
     if (nonEmptyLanes.length === 1 && inner.length === 1 && inner[0]!.type === "card" && inner[0]!.kind === "agent") {
       const innerCard = inner[0]!;
       const subworkflow = `workflow · ${childName}`;
       const title =
         innerCard.title === "agent" || !innerCard.title.trim() ? humanizeChildName(childName) : innerCard.title;
-      const badgeNote = node.badge && node.badge !== childName ? node.badge : undefined;
+      const resolvedStatus = resolveCardDisplayStatus(innerCard.status, node.status);
+      const childDisposition: DisplayChildDisposition | undefined = node.status
+        ? {
+            name: childName || node.key || node.title,
+            status: node.status,
+            ...(node.status === "skipped" ? { note: "reused prior run" } : {}),
+          }
+        : undefined;
+      const badgeNote =
+        node.badge &&
+        node.badge !== childName &&
+        node.badge !== node.status &&
+        (!node.status || !node.badge.endsWith(`· ${node.status}`))
+          ? node.badge
+          : undefined;
       const detail = [subworkflow, innerCard.detail, badgeNote].filter(Boolean).join(" · ");
       return {
         ...innerCard,
         title,
         subworkflow,
         wrapperId: node.id,
+        aliasIds: [node.id],
+        ...(resolvedStatus ? { status: resolvedStatus, statusLabel: displayStatusBadge(resolvedStatus) } : {}),
+        ...(childDisposition ? { childDisposition } : {}),
         detail,
       };
     }
@@ -253,6 +318,7 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
       id: node.id,
       title: `workflow · ${childName}`,
       ...(node.badge ? { subtitle: node.badge } : {}),
+      ...(node.status ? { status: node.status } : {}),
       steps: inner,
       terminates: inner.length > 0 && inner.at(-1)?.terminates === true,
     };
@@ -261,23 +327,17 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
   if (node.kind === "parallel") {
     const concurrency = node.options?.concurrency ? ` · ×${node.options.concurrency}` : "";
     const lanes = node.lanes.map((rawLane) => {
-      let label: string | undefined;
-      let rest = rawLane;
-      if (rawLane.length > 1 && rawLane[0]!.kind === "route") {
-        label = cleanRouteLabel(rawLane[0]!.title);
-        rest = rawLane.slice(1);
-      }
-      const steps = projectSequence(rest, { allowFoldTrailingReturn: true, insideLoop: false });
-      return { ...(label ? { label } : {}), steps };
+      const { route, rest } = peelRoute(rawLane, true);
+      const steps = projectSequence(rest, { allowFoldTrailingReturn: true });
+      return { ...(route ? { label: cleanRouteLabel(route.title) } : {}), steps };
     });
-    const base =
-      node.title && node.title !== "parallel"
-        ? `${node.title} · ${lanes.length} parallel ${lanes.length === 1 ? "branch" : "branches"}`
-        : `${lanes.length} parallel ${lanes.length === 1 ? "branch" : "branches"}`;
+    const suffix = `${lanes.length} parallel ${lanes.length === 1 ? "branch" : "branches"}`;
+    const base = node.title && node.title !== "parallel" ? `${node.title} · ${suffix}` : suffix;
     return {
       type: "parallel",
       id: node.id,
       title: base + concurrency,
+      ...(node.status ? { status: node.status } : {}),
       lanes,
       terminates: lanes.length > 0 && lanes.every((lane) => lane.steps.length > 0 && lane.steps.at(-1)?.terminates),
     };
@@ -288,16 +348,9 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
     const steps: DisplayNode[] = [];
     const stepLabels: Array<string | undefined> = [];
     node.lanes.forEach((rawStage, index) => {
-      let label: string | undefined;
-      let rest = rawStage;
-      if (rawStage.length > 1 && rawStage[0]!.kind === "route") {
-        label = cleanRouteLabel(rawStage[0]!.title);
-        rest = rawStage.slice(1);
-      } else if (node.lanes.length > 1) {
-        label = `stage ${index + 1}`;
-      }
-      const projected = projectSequence(rest, { allowFoldTrailingReturn: true, insideLoop: false });
-      projected.forEach((step, stepIndex) => {
+      const { route, rest } = peelRoute(rawStage, true);
+      const label = route ? cleanRouteLabel(route.title) : node.lanes.length > 1 ? `stage ${index + 1}` : undefined;
+      projectSequence(rest, { allowFoldTrailingReturn: true }).forEach((step, stepIndex) => {
         steps.push(step);
         stepLabels.push(stepIndex === 0 ? label : undefined);
       });
@@ -307,6 +360,7 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
       frameKind: "pipeline",
       id: node.id,
       title: `Pipeline${concurrency}`,
+      ...(node.status ? { status: node.status } : {}),
       steps,
       stepLabels,
       terminates: steps.length > 0 && steps.at(-1)?.terminates === true,
@@ -317,37 +371,56 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
     const bound = node.options?.bound;
     const cond = compactLoopCondition(node.title);
     const title = bound != null ? `Loop (max ${bound}) · ${cond}` : `Loop · ${cond}`;
-    const steps = projectSequence(node.lanes[0] ?? [], { allowFoldTrailingReturn: false, insideLoop: true });
     return {
       type: "frame",
       frameKind: "loop",
       id: node.id,
       title,
-      steps,
+      ...(node.status ? { status: node.status } : {}),
+      steps: projectSequence(node.lanes[0] ?? [], { allowFoldTrailingReturn: false, breakTarget: "loop" }),
       terminates: false,
     };
   }
 
   if (node.kind === "if" || node.kind === "switch") {
+    const laneCtx: SequenceContext =
+      node.kind === "switch"
+        ? { allowFoldTrailingReturn: false, breakTarget: "switch", atSwitchCaseEnd: true }
+        : {
+            allowFoldTrailingReturn: false,
+            ...(ctx.breakTarget ? { breakTarget: ctx.breakTarget } : {}),
+            ...(ctx.atSwitchCaseEnd && isLast ? { atSwitchCaseEnd: true } : {}),
+          };
     const lanes = node.lanes.map((rawLane, index) => {
-      let label = node.kind === "if" ? (index === 0 ? "Yes" : "No") : "default";
-      let routeId: string | undefined;
-      let rest = rawLane;
-      if (rawLane[0]?.kind === "route") {
-        label = cleanRouteLabel(rawLane[0].title);
-        routeId = rawLane[0].id;
-        rest = rawLane.slice(1);
-      }
-      const steps = projectSequence(rest, { allowFoldTrailingReturn: false, insideLoop: ctx.insideLoop });
-      return { label, ...(routeId ? { routeId } : {}), steps };
+      const { route, rest } = peelRoute(rawLane, false);
+      const label = route
+        ? cleanRouteLabel(route.title)
+        : node.kind === "if"
+          ? index === 0
+            ? "Yes"
+            : "No"
+          : "default";
+      const steps = projectSequence(rest, laneCtx);
+      return {
+        label,
+        ...(route ? { routeId: route.id } : {}),
+        ...(route?.status ? { routeStatus: route.status } : {}),
+        steps,
+      };
     });
+    const hasSwitchBreak = node.kind === "switch" && lanes.some((lane) => containsSwitchBreak(lane.steps));
     return {
       type: "branch",
       branchKind: node.kind,
       id: node.id,
       title: cleanBranchCondition(node.title),
+      ...(node.status ? { status: node.status } : {}),
       lanes,
-      terminates: lanes.length > 0 && lanes.every((lane) => lane.steps.length > 0 && lane.steps.at(-1)?.terminates),
+      ...(hasSwitchBreak ? { hasSwitchBreak: true } : {}),
+      terminates:
+        !hasSwitchBreak &&
+        lanes.length > 0 &&
+        lanes.every((lane) => lane.steps.length > 0 && lane.steps.at(-1)?.terminates),
     };
   }
 
@@ -355,8 +428,7 @@ function projectNode(node: GraphNode, ctx: SequenceContext): DisplayNode {
 }
 
 export function projectSequence(nodes: GraphNode[], ctx: SequenceContext): DisplayNode[] {
-  const filtered = nodes.filter((node) => node.kind !== "helpers");
-  const trimmed = [...filtered];
+  const trimmed = nodes.filter((node) => node.kind !== "helpers");
   if (
     ctx.allowFoldTrailingReturn &&
     trimmed.length > 1 &&
@@ -365,9 +437,15 @@ export function projectSequence(nodes: GraphNode[], ctx: SequenceContext): Displ
   ) {
     trimmed.pop();
   }
-
   const out: DisplayNode[] = [];
   let pendingPhase: GraphNode | undefined;
+  const emit = (item: DisplayNode) => {
+    if (pendingPhase) {
+      attachStage(item, pendingPhase);
+      pendingPhase = undefined;
+    }
+    out.push(item);
+  };
 
   for (let i = 0; i < trimmed.length; i += 1) {
     const current = trimmed[i]!;
@@ -376,8 +454,17 @@ export function projectSequence(nodes: GraphNode[], ctx: SequenceContext): Displ
       pendingPhase = current;
       continue;
     }
-
-    // Fold synthetic bare `return` emitted right after `return awaitOperator(...)` or `return publishPrimaryArtifact(...)`.
+    if (current.kind === "break") {
+      const target = (current.options?.target as "switch" | "loop" | undefined) ?? ctx.breakTarget;
+      if (target === "switch") {
+        if (ctx.atSwitchCaseEnd && i === trimmed.length - 1) continue;
+        const card = makeCard(current, { title: "exit switch", compact: true });
+        card.exitKind = "switch-break";
+        card.terminates = true;
+        emit(card);
+        continue;
+      }
+    }
     const previous = out.at(-1);
     if (
       current.kind === "return" &&
@@ -391,22 +478,12 @@ export function projectSequence(nodes: GraphNode[], ctx: SequenceContext): Displ
       previous.exitKind = "return";
       continue;
     }
-
-    const projected = projectNode(current, ctx);
-    if (pendingPhase) {
-      attachStage(projected, pendingPhase);
-      pendingPhase = undefined;
-    }
-    out.push(projected);
+    emit(projectNode(current, ctx, i === trimmed.length - 1));
   }
-
-  if (pendingPhase) {
-    out.push(makeCard(pendingPhase));
-  }
-
+  if (pendingPhase) out.push(makeCard(pendingPhase));
   return out;
 }
 
 export function projectDisplayGraph(nodes: GraphNode[]): DisplayNode[] {
-  return projectSequence(nodes, { allowFoldTrailingReturn: true, insideLoop: false });
+  return projectSequence(nodes, { allowFoldTrailingReturn: true });
 }
