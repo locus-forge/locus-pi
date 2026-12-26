@@ -13,7 +13,7 @@ It does not enforce Pi's `enabledModels` setting. That list keeps its Pi meaning
 
 `/clean` starts an empty Pi session with the provider, model and thinking level selected in the current session. Saved conversations remain available through `/resume`. Use Pi’s built-in `/new` to start with the configured defaults.
 
-`/model-roles` opens an interactive selector for the current model and saved roles such as `default`, `agent`, and `tier-s`. Non-default assignments affect matching child-agent and workflow role resolution; they do not silently change the current Pi session model.
+`/model-roles` opens an interactive selector for the current model and saved roles such as `default`, `agent`, and `tier-s`. Non-default assignments affect matching child-agent and workflow role resolution; they do not silently change the current Pi session model. Saved role assignments are passive routing configuration and are not published to the shared session status bar (`status:locus`), so Pi and RPC hosts show only the active session model and live runtime activity.
 
 The selector uses the shared [TUI visual language](../../docs/tui-design.md). Its purple frame and provider pill identify the active selection surface. Strong row focus moves from model to role to effort, while saved assignments remain green and unset routes remain warnings.
 

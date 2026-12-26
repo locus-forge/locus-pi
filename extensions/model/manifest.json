@@ -30,10 +30,9 @@
       },
       {
         "name": "model-roles",
-        "taxonomy": ["overlay-selector", "transient-widget", "persistent-state", "status"],
+        "taxonomy": ["overlay-selector", "transient-widget", "persistent-state"],
         "transient": ["widget:model-roles"],
         "persistent": [
-          "status:locus contribution model.roles",
           "~/.pi/agent/model-roles/config.json",
           ".locus/runtime/session-state.jsonl",
           ".pi/model-roles/config.json"
@@ -58,7 +57,7 @@
     "network": [],
     "browser": false,
     "models": true,
-    "ui": ["custom", "notify", "setStatus", "setWidget"]
+    "ui": ["custom", "notify", "setWidget"]
   },
   "risk": "medium",
   "docsPath": "extensions/model/README.md",

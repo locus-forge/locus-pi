@@ -1,6 +1,5 @@
 import { registerCommandWithUiLifecycle } from "../_shared/operator/command-ui.js";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ThinkingLevel } from "../_shared/host/pi-api.js";
-import { updateModelRoleStatus } from "./operator-surface.js";
 import { runModelUi } from "./role-command.js";
 
 export default function model(pi: ExtensionAPI): void {
@@ -9,7 +8,7 @@ export default function model(pi: ExtensionAPI): void {
     {
       command: "model-roles",
       group: "model-roles",
-      surfaces: ["overlay-selector", "transient-widget", "persistent-state", "status"],
+      surfaces: ["overlay-selector", "transient-widget", "persistent-state"],
       transientWidgets: ["model-roles"],
     },
     {
@@ -31,7 +30,6 @@ export default function model(pi: ExtensionAPI): void {
 
   pi.on("session_start", async (event, ctx) => {
     if (event.reason === "new") await restoreCleanSelection(pi, ctx);
-    await updateModelRoleStatus(ctx, undefined, pi);
   });
 }
 
