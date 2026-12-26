@@ -339,11 +339,11 @@ describe("npm public package boundary", () => {
       "schemas/extension-manifest.schema.json",
       "skills/",
     ]);
-    expect(dryRun.files).toHaveLength(315);
+    expect(packedPaths).toHaveLength(318);
     for (const filename of [
       ...["center", "editor", "model"].map((name) => `extensions/agents/fleet/command-center/${name}.ts`),
-      "extensions/_shared/agent-runtime/session/startup.ts",
-      "extensions/_shared/agent-runtime/session/startup-format.ts",
+      ...["chat", "session", "view"].map((name) => `extensions/agents/side-chat/${name}.ts`),
+      ...["startup", "startup-format"].map((name) => `extensions/_shared/agent-runtime/session/${name}.ts`),
       "extensions/_shared/model/model-role-config.ts",
       "extensions/model/selector/options.ts",
       "extensions/workflows/catalog/workflow-action-prompt.ts",
