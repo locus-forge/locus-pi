@@ -160,6 +160,8 @@ strips unknown properties, or converts legacy text into JSON.
 /workflows dashboard              persisted run → stage → evidence viewer
 /workflows info [name]            explain discovery, metadata, trust, DSL, agents, and model routing
 /workflows status [runId]         interactive persisted viewer and stage evidence
+/workflows view source <name|path> build an offline pre-run HTML graph preview without executing JS
+/workflows view [live|snapshot] [runId|last]  open live/historical loopback viewer or write runtime/index.html
 /workflows result [runId|last]    whole text the run finished with, scrollable and untruncated
 /workflows run live-smoke         start one background workflow (returns editor)
 /workflows run live-smoke --workspace-dir tmp/reviews/review-1 <input>  select a fresh project-relative workspace
@@ -289,14 +291,15 @@ them.
 
 The project-local state map is:
 
-| Path                               | Owner and cleanup meaning                                                                                                                             |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.locus-pi/workflows/`             | Saved workflow definitions. Deleting it deletes user-authored workflows.                                                                              |
-| `.locus-pi/workspaces/`            | Default/named working directories. Remove one only after its run has settled and its files are no longer needed.                                      |
-| `.locus-pi/runs/`                  | Run evidence, journals, results, artifacts, children, and attempts. Removing it loses inspection/resume evidence; it does not release a live process. |
-| `.locus-pi/workflow-state/`        | Workspace leases, reclaim guards, and saved-child checkpoints. Empty lease namespaces are rebuildable; checkpoints are durable reuse state.           |
-| `.locus-pi/workflow-output-state/` | Historical output-lease records; no new runs allocate them.                                                                                           |
-| `.locus-pi/logs/errors.jsonl`      | Shared host error journal. Deleting the journal loses diagnostics but does not change ownership.                                                      |
+| Path                               | Owner and cleanup meaning                                                                                                                                                                                                   |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.locus-pi/workflows/`             | Saved workflow definitions. Deleting it deletes user-authored workflows.                                                                                                                                                    |
+| `.locus-pi/workspaces/`            | Default/named working directories. Remove one only after its run has settled and its files are no longer needed.                                                                                                            |
+| `.locus-pi/previews/`              | Offline pre-run workflow source HTML previews (`workflows/<previewId>/index.html`). Disposable; regenerate anytime.                                                                                                         |
+| `.locus-pi/runs/`                  | Run evidence, journals, results, artifacts, `runtime/viewer.json` (live `0o600`), `runtime/index.html` snapshots, children, and attempts. Removing it loses inspection/resume evidence; it does not release a live process. |
+| `.locus-pi/workflow-state/`        | Workspace leases, reclaim guards, and saved-child checkpoints. Empty lease namespaces are rebuildable; checkpoints are durable reuse state.                                                                                 |
+| `.locus-pi/workflow-output-state/` | Historical output-lease records; no new runs allocate them.                                                                                                                                                                 |
+| `.locus-pi/logs/errors.jsonl`      | Shared host error journal. Deleting the journal loses diagnostics but does not change ownership.                                                                                                                            |
 
 Only `workflow-state` allocates active leases. Retained `workflow-output-state`
 records remain historical evidence; the runtime neither migrates them nor uses
@@ -393,11 +396,11 @@ The caller interprets only terminal records whose `message.role` is `custom` and
 whose `message.customType` is `locus-workflow-run`, then branches on
 `message.details.eventKind`:
 
-| Event               | Meaning                                                                                                                |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `workflow_start`    | Accepted run identity plus absolute `runDir`, `journalPath`, and canonical expected `resultPath`.                      |
-| `workflow_rejected` | Typed pre-start refusal with a closed `code`; no run identity was created.                                             |
-| `workflow_end`      | Authoritative `workflowStatus`, run paths, and `resultPersisted` truth after the background run and callbacks settled. |
+| Event               | Meaning                                                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `workflow_start`    | Accepted run identity plus absolute `runDir`, `journalPath`, canonical expected `resultPath`, and optional `viewerUrl`.       |
+| `workflow_rejected` | Typed pre-start refusal with a closed `code`; no run identity was created.                                                    |
+| `workflow_end`      | Authoritative `workflowStatus`, run paths, optional finalized `viewerHtmlPath`, and `resultPersisted` truth after settlement. |
 
 The skill requires either `workflow_start` or `workflow_rejected` within 30
 seconds. That is a caller policy, not a second runtime protocol. After start,
@@ -555,6 +558,8 @@ Open the group README: it links the original launch, workspace, saved children, 
     result.json            terminal result, run metadata, and bounded finalization errors
     replay.ndjson          replay records when the source is eligible
     script-<sha256>.workflow.mjs
+    viewer.json            0o600 live loopback viewer URL while running (removed on settlement)
+    index.html             atomic initial and finalized static HTML run snapshot
     artifacts/             answers, transcripts, result envelopes, inputs, and publications
   children/<runId>/         separate outputs/ and runtime/ for each saved child
   attempts/<runId>/         separate outputs/ and runtime/ for each resume attempt

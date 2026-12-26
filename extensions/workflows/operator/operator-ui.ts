@@ -38,6 +38,7 @@ export function workflowHelpBlock(): OperatorBlock {
     body: [
       "Dashboard: /workflows dashboard · Catalog: /workflows list [query]",
       "History: /workflows status [runId]",
+      "View: /workflows view source <name|path> | /workflows view [live|snapshot] [runId|last]",
       "Result: /workflows result [runId|last]",
       `Run: ${workflowRunUsage()}`,
       "Continue: /workflows continue <runId> [--answer <text>]",

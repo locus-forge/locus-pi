@@ -75,14 +75,22 @@ describe("extension layer checker negative rules", () => {
     );
     await expectRule(root, "rule 7 (pure modules)");
   });
-  it.each(["source/profiles/workflow-source-dataflow", "source/profiles/workflow-source-profile"])(
-    "rejects cross-feature imports of %s",
-    async (owner) => {
-      const root = await extensionFixture();
-      await appendFile(path.join(root, CROSS_FEATURE_READER), `\nimport "../workflows/${owner}.js";\n`, "utf8");
-      await expectRule(root, "rule 6 (feature-internal facade)");
-    },
-  );
+  it.each([
+    "visualizer/sessions",
+    "visualizer/graph",
+    "visualizer/render/scene",
+    "visualizer/browser/canvas",
+    "visualizer/browser/inspector",
+    "visualizer/server",
+    "visualizer/run/lifecycle",
+    "visualizer/pi/surface",
+    "source/profiles/workflow-source-dataflow",
+    "source/profiles/workflow-source-profile",
+  ])("rejects cross-feature imports of %s", async (owner) => {
+    const root = await extensionFixture();
+    await appendFile(path.join(root, CROSS_FEATURE_READER), `\nimport "../workflows/${owner}.js";\n`, "utf8");
+    await expectRule(root, "rule 6 (feature-internal facade)");
+  });
   it.each(["agent-output-admission", "agent-output-contract"])(
     "rejects feature imports from nested output owner %s",
     async (name) => {

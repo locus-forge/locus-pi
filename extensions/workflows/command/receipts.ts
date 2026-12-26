@@ -38,6 +38,7 @@ export interface WorkflowTranscriptAnnouncement {
   runDir: string;
   journalPath: string;
   resultPath: string;
+  viewerUrl?: string;
 }
 
 export interface WorkflowTranscriptCompletion {
@@ -56,6 +57,7 @@ export interface WorkflowTranscriptCompletion {
   primaryFilePath?: string;
   /** Human-only continuation hint rendered after the exact result text. */
   nextAction?: string;
+  viewerHtmlPath?: string;
 }
 
 export function announceCommandWorkflowStart(
@@ -78,6 +80,7 @@ export function announceCommandWorkflowStart(
       runDir: announcement.runDir,
       journalPath: announcement.journalPath,
       resultPath: announcement.resultPath,
+      ...(announcement.viewerUrl === undefined ? {} : { viewerUrl: announcement.viewerUrl }),
     },
   };
   try {
@@ -170,6 +173,7 @@ export async function persistCommandWorkflowTranscript(
       lineCount: completion.lineCount,
       ...(completion.resultTextPath === undefined ? {} : { resultTextPath: completion.resultTextPath }),
       ...(completion.primaryFilePath === undefined ? {} : { primaryFilePath: completion.primaryFilePath }),
+      ...(completion.viewerHtmlPath === undefined ? {} : { viewerHtmlPath: completion.viewerHtmlPath }),
     },
   };
   try {

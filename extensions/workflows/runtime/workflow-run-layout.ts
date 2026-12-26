@@ -1,25 +1,7 @@
-/**
- * workflow-run-layout.ts — the complete path and confinement contract for workflow execution groups.
- *
- * Automatic evidence for one root execution lives under
- * `<projectRoot>/.locus-pi/runs/<storageRootRunId>/`. Saved children and
- * resume attempts live below that group in `children/<runId>/` and
- * `attempts/<runId>/`. Every execution directory owns the same two zones:
- *
- *   - `outputs/` — the human-readable documents and exact terminal answer the
- *     runtime materializes when the run finishes.
- *   - `runtime/` — journal, replay, result envelope, script snapshot and exact
- *     evidence. Humans can inspect it, but no file there is a deliverable.
- *
- * Fresh workflow workspaces live separately under
- * `<projectRoot>/.locus-pi/workspaces/`; workflow-output owns their selected leaf
- * and confinement while this module owns the shared storage components.
- *
- * This module also owns path discipline for the artifact store: the run id must
- * be a safe component and no element below the physical project root may be a
- * symlink. Checks happen before creation, so a symlinked `.locus-pi` receives nothing.
+/** Owns confined workflow paths. Root evidence lives in .locus-pi/runs/<storageRootRunId>/,
+ * with children and attempts below that group. Each execution separates human outputs
+ * from runtime evidence. Check all descendants of the physical project root before I/O.
  */
-
 import {
   appendFileSync,
   closeSync,
@@ -247,6 +229,18 @@ export function workflowRunRuntimeDir(runDir: string): string {
   return path.join(runDir, WORKFLOW_RUN_RUNTIME_DIRNAME);
 }
 
+export function workflowSourcePreviewHtmlPath(projectRoot: string, previewId: string): string {
+  const root = realpathSync(projectRoot);
+  const directory = path.join(workflowRootDir(root), "previews", "workflows", assertWorkflowRunId(previewId));
+  assertExistingChainIsRegular(root, directory);
+  const file = path.join(directory, "index.html");
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("Unsafe preview file");
+  return file;
+}
+
+export const workflowRunViewerHtmlPath = (runDir: string) => workflowRunRuntimeFile(runDir, "index.html");
+export const workflowRunViewerMetadataPath = (runDir: string) => workflowRunRuntimeFile(runDir, "viewer.json");
+
 export function workflowRunArtifactsDir(runDir: string): string {
   return path.join(workflowRunRuntimeDir(runDir), WORKFLOW_RUN_ARTIFACTS_DIRNAME);
 }
@@ -293,6 +287,7 @@ export function writeWorkflowRunFile(
   const descriptor = openSync(filePath, flags, options.mode ?? 0o666);
   try {
     verifyOpenedWorkflowRunFile(runDir, filePath, descriptor);
+    if (options.mode !== undefined) fchmodSync(descriptor, options.mode);
     if (options.exclusive !== true) ftruncateSync(descriptor, 0);
     writeFileSync(descriptor, bytes);
     if (options.durable === true) fsyncSync(descriptor);
@@ -337,12 +332,12 @@ export function replaceWorkflowRunFileAtomically(
   runDir: string,
   filePath: string,
   bytes: string,
-  options: { beforeRename?: () => void } = {},
+  options: { beforeRename?: () => void; mode?: 0o600 } = {},
 ): void {
   const temporary = path.join(path.dirname(filePath), `.${path.basename(filePath)}.tmp-${process.pid}-${randomUUID()}`);
   let created = false;
   try {
-    writeWorkflowRunFile(runDir, temporary, bytes, { durable: true, exclusive: true });
+    writeWorkflowRunFile(runDir, temporary, bytes, { ...options, durable: true, exclusive: true });
     created = true;
     options.beforeRename?.();
     renameWorkflowRunFile(runDir, temporary, filePath);
@@ -486,13 +481,7 @@ function assertWorkflowRunFilePath(runDir: string, filePath: string, mustExist: 
     const isLeaf = index === parts.length - 1;
     const stat = lstatSync(current, { throwIfNoEntry: false });
     if (stat === undefined) {
-      // Read-side existence probes are deliberately best-effort when a run is
-      // only partially persisted. A missing intermediate directory (for
-      // example `runtime/` after an interrupted setup) is still a normal
-      // "not present" answer; callers that require the file pass `mustExist`
-      // and retain the hard failure. Every ancestor above this point has
-      // already passed the non-symlink and physical-containment checks, so a
-      // symlink or escape cannot be downgraded to false.
+      // Missing is safe only after checking every existing ancestor.
       if (mustExist) throw new Error(`Workflow run path is missing: ${current}`);
       const physicalParent = realpathSync(path.dirname(current));
       if (!isContainedPath(physicalRunDir, physicalParent)) {
