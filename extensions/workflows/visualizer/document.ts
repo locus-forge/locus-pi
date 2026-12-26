@@ -27,7 +27,7 @@ function documentShell(state?: ViewerState) {
 <style>
 *{box-sizing:border-box}
 :root{font:14px/1.5 system-ui,sans-serif;color:#20332f;background:#f6f8f5;--green:#006e55;--rule:#d5dfdb}
-body{margin:0;display:flex;flex-direction:column;height:100dvh}
+body{margin:0;display:flex;flex-direction:column}
 header,nav,.tabs,.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 header{background:white;padding:16px 22px;border-bottom:1px solid var(--rule);justify-content:space-between}
 header>div{min-width:0;flex:1 1 320px}
@@ -37,7 +37,7 @@ small,h3,#status,.kind{letter-spacing:.09em;font-size:11px;font-weight:700;text-
 h1,h2{margin:0;line-height:1.3;overflow-wrap:anywhere;font-size:21px;letter-spacing:-.03em}
 h3{margin:18px 0 4px}
 #notice:not(:empty){background:#fff1d4;padding:9px 20px;color:#794b00;overflow-wrap:anywhere}
-main{position:relative;flex:1;min-height:0;display:flex}
+main{position:relative;flex:1;min-height:520px;display:flex}
 #canvas{flex:1;overflow:auto;background:radial-gradient(#d7e1db .9px,transparent 1px) 0 0/18px 18px;padding-bottom:65px}
 svg{display:block;margin:auto}
 path{fill:none;stroke:#93ada3;stroke-width:1.6;stroke-linejoin:round}
