@@ -36,6 +36,7 @@ export interface AttemptEvidence {
   startedAt: string;
   terminal: boolean;
   record: WorkflowJournalLine;
+  groupNodeId?: string;
 }
 interface ChildLink {
   key: string;
@@ -147,7 +148,7 @@ function indexGroupTree(nodes: GraphNode[]) {
   return { groupPhases, groupAncestors };
 }
 
-function matchStaticAgent(agents: GraphNode[], record: WorkflowJournalLine): GraphNode | undefined {
+export function matchStaticAgent(agents: readonly GraphNode[], record: WorkflowJournalLine): GraphNode | undefined {
   const matches = agents.filter((node) => node.label === record.label);
   if (matches.length === 1) return matches[0];
   if (!record.title) return undefined;
@@ -318,6 +319,43 @@ function markProgress(
     if (!history?.length) continue;
     const active = history.find((entry) => entry.active);
     group.status = active ? "running" : history.at(-1)!.status;
+  }
+  const resolvedByGroupId = new Map<string, GraphNode | null>();
+  for (const span of spans) {
+    const target = resolvedByOrder.get(span.order) ?? null;
+    const prev = resolvedByGroupId.get(span.groupId);
+    if (prev === undefined) resolvedByGroupId.set(span.groupId, target);
+    else if (prev !== target) resolvedByGroupId.set(span.groupId, null);
+  }
+  const firstLineByCallId = new Map<string, number>();
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (
+      line.callId &&
+      !firstLineByCallId.has(line.callId) &&
+      ["agent_queued", "agent_start", "agent_end", "error"].includes(line.kind)
+    ) {
+      firstLineByCallId.set(line.callId, i);
+    }
+  }
+  for (const attempt of attempts) {
+    let resolved: GraphNode | undefined;
+    if (attempt.record.groupId !== undefined) {
+      resolved = resolvedByGroupId.get(attempt.record.groupId) ?? undefined;
+    } else {
+      const idx = firstLineByCallId.get(attempt.callId);
+      if (idx !== undefined) {
+        const enclosing = ordered.filter((span) => span.startIdx < idx && idx < span.endIdx);
+        const nested = enclosing.every(
+          (span, k) =>
+            k === 0 ||
+            (enclosing[k - 1]!.startIdx > span.startIdx &&
+              (enclosing[k - 1]!.endIdx < span.endIdx || enclosing[k - 1]!.parentGroupId === span.groupId)),
+        );
+        if (enclosing.length > 0 && nested) resolved = resolvedByOrder.get(enclosing[0]!.order);
+      }
+    }
+    if (resolved) attempt.groupNodeId = resolved.id;
   }
 }
 

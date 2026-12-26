@@ -1,5 +1,5 @@
 import { embeddedJson, renderWorkflowDocument } from "./document.js";
-import { readViewerEvidence, type AttemptEvidence, type ViewerRun } from "./run/evidence.js";
+import { matchStaticAgent, readViewerEvidence, type AttemptEvidence, type ViewerRun } from "./run/evidence.js";
 import { flattenGraph, type GraphNode, type WorkflowGraph } from "./graph.js";
 import { layoutWorkflowGraph, type Scene } from "./layout.js";
 import { readConversation, readVerifiedAnswer, type DialogueItem, type ViewerDisplayLookup } from "./sessions.js";
@@ -179,11 +179,15 @@ function reconcileGroupStatuses(nodes: GraphNode[]): void {
 function project(input: ViewerOptions, dialogues?: Excerpt[]) {
   const evidence = readViewerEvidence(input);
   const { graph, attempts, status, runDir } = evidence;
-  const agents = flattenGraph(graph.nodes).filter((node) => node.kind === "agent");
+  const allNodes = flattenGraph(graph.nodes);
+  const agents = allNodes.filter((node) => node.kind === "agent");
+  const groupsById = new Map(
+    allNodes.filter((node) => node.kind === "parallel" || node.kind === "pipeline").map((node) => [node.id, node]),
+  );
   const logical = new Map<string, LogicalCall>();
   const iterations = new Map<string, number>();
   for (const attempt of attempts) {
-    const { evidenceRunId, record, callId } = attempt;
+    const { evidenceRunId, record, callId, groupNodeId } = attempt;
     const id = JSON.stringify([
       evidenceRunId,
       record.logicalCallId === undefined ? "physical" : "logical",
@@ -195,8 +199,11 @@ function project(input: ViewerOptions, dialogues?: Excerpt[]) {
       const slot = JSON.stringify([evidenceRunId, slotKey]);
       const iteration = (iterations.get(slot) ?? 0) + 1;
       iterations.set(slot, iteration);
-      const matches = agents.filter((node) => node.evidenceRunId === evidenceRunId && node.label === record.label);
-      let node = matches.length === 1 ? matches[0] : matches.find((n) => record.title && n.title === record.title);
+      const groupNode = groupNodeId !== undefined ? groupsById.get(groupNodeId) : undefined;
+      const candidates = (groupNode ? flattenGraph(groupNode.lanes.flat()) : agents).filter(
+        (node) => node.kind === "agent" && node.evidenceRunId === evidenceRunId,
+      );
+      let node = matchStaticAgent(candidates, record);
       if (!node) {
         // Dynamic or ambiguous labels cannot safely be assigned to a static source line.
         const extra: GraphNode = {
