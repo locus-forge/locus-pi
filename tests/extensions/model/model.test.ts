@@ -13,7 +13,6 @@ import {
   ModelRoleSelectorComponent,
   type AppliedModelRoleState,
 } from "../../../extensions/model/model-role-selector.js";
-import { modelRoleStatusContribution } from "../../../extensions/model/operator-surface.js";
 import {
   buildModelRolesState,
   getModelRolesConfigPath,
@@ -113,9 +112,7 @@ describe("model extension", () => {
     expect(harness.customOptions).toHaveLength(1);
     expect(joinFrames(harness).includes("[OK] default → test/fast:high saved; Current session updated.")).toBe(true);
     expect(harness.statuses.has("model-roles")).toBe(false);
-    expect(harness.statuses.get("locus")).toContain("routes");
-    expect(harness.statuses.get("locus")).not.toContain("current=");
-    expect(harness.statuses.get("locus")).not.toContain("high");
+    expect(harness.statuses.has("locus")).toBe(false);
   });
 
   it("assigns two routes with different efforts in one selector session", async () => {
@@ -535,30 +532,19 @@ describe("model extension", () => {
     });
   });
 
-  it("syncs routing status on session_start without registering providers", async () => {
+  it("does not publish passive model roles to the session status bar or register providers on session_start", async () => {
     await writeJson(getModelRolesConfigPath(), {
       version: 1,
-      roles: { default: "test/fast:high", agent: "test/strong:low" },
+      roles: { default: "test/fast:high", agent: "test/strong:low", "tier-s": "openai/gpt-5.2:high" },
     });
+    const setStatus = vi.spyOn(harness.ctx.ui, "setStatus");
 
     await emit(harness, "session_start");
 
     expect(harness.registeredProviders.size).toBe(0);
-    expect(harness.statuses.get("locus")).toContain("routes");
-    expect(harness.statuses.get("locus")).not.toContain("current=");
+    expect(setStatus).not.toHaveBeenCalled();
+    expect(harness.statuses.has("locus")).toBe(false);
     expect(harness.statuses.has("model-roles")).toBe(false);
-  });
-
-  it("uses a routing-only bounded status contribution", () => {
-    const state = buildModelRolesState("/user/config.json", {
-      roles: { default: "openai/gpt-5.6:high", agent: "deepseek/v4:low", task: "openrouter/long-model-name" },
-    });
-    const contribution = modelRoleStatusContribution(roleSummaries(state));
-
-    expect(contribution).toMatchObject({ id: "model.roles", lane: "route", narrow: "routes 3" });
-    expect(contribution?.wide).toContain("default=gpt-5.6");
-    expect(contribution?.wide).not.toMatch(/current=|effort|high|cwd|context/);
-    expect(contribution?.compact).not.toMatch(/current=|effort|high|cwd|context/);
   });
 });
 
