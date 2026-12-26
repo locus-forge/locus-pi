@@ -108,18 +108,18 @@ function draw(scene) {
       "marker-end": markerForEdge(edge.kind, ""),
     });
     edges.set(line, edge);
-    if (edge.label) {
-      const pillW = Math.round(Math.max(36, edge.label.text.length * 6.8 + 16));
+    for (const label of edge.label ? [edge.label,...(edge.label.more ?? [])] : []) {
+      const pillW = Math.round(Math.max(36, label.text.length * 6.8 + 16));
       const cls = edge.kind === "feedback" ? "edge-label edge-label-feedback" : "edge-label";
       const lbl = shape(map, "g", { class: cls });
       shape(lbl, "rect", {
-        x: Math.round(edge.label.x - pillW / 2),
-        y: Math.round(edge.label.y - 10),
+        x: Math.round(label.x - pillW / 2),
+        y: Math.round(label.y - 10),
         width: pillW,
         height: 20,
         rx: 10,
       });
-      shape(lbl, "text", { x: edge.label.x, y: edge.label.y + 4, "text-anchor": "middle" }, edge.label.text);
+      shape(lbl, "text", { x: label.x, y: label.y + 4, "text-anchor": "middle" }, label.text);
     }
   }
 
@@ -188,21 +188,19 @@ function draw(scene) {
     }
     const choiceEls = [];
     if (card.choices?.length) {
-      let cx = 14;
       for (const choice of card.choices) {
-        const pw = Math.round(Math.max(38, (choice.label.length + 2) * 6.4 + 14));
+        const { width: pw, x: cx, offset } = choice;
         const pill = shape(group, "g", { class: "choice-pill", "data-choice-id": choice.id });
-        shape(pill, "rect", { x: cx, y: y - 11, width: pw, height: 18, rx: 9 });
+        shape(pill, "rect", { x: cx, y: y + offset - 11, width: pw, height: 18, rx: 9 });
         const textEl = shape(
           pill,
           "text",
-          { x: Math.round(cx + pw / 2), y: y + 2, "text-anchor": "middle" },
+          { x: Math.round(cx + pw / 2), y: y + offset + 2, ...(choice.fit ? { textLength: pw - 16, lengthAdjust: "spacingAndGlyphs" } : {}), "text-anchor": "middle" },
           choice.label,
         );
         choiceEls.push({ choice, pill, textEl });
-        cx += pw + 6;
       }
-      y += 24;
+      y += card.choices.at(-1).offset + 24;
     }
     const telemetry = card.kind === "agent" ? shape(group, "text", { x: 14, y, class: "small" }) : null;
     group.onclick = () => select(card.id);

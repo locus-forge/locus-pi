@@ -59,8 +59,8 @@ it("maps packaged namespaces in a clean project with agent-first collapsing, for
     true,
   );
   expect(scene.cards.some((c) => c.kind === "phase" && c.lines.join(" ") === "publish")).toBe(true);
-  expect(scene.edges.some((e) => e.label?.text === "Yes")).toBe(true);
-  expect(scene.edges.some((e) => e.label?.text === "No")).toBe(true);
+  expect(scene.edges.some((e) => e.label?.text === "ready")).toBe(true);
+  expect(scene.edges.some((e) => e.label?.text === "failed")).toBe(true);
 
   // Horizontal parallel lanes share aligned tops across 4 distinct X columns and reunite via join edges.
   const laneHeads = parallel.lanes.map((lane) => {
@@ -188,11 +188,12 @@ it("separates dataflow helpers, stages, schema routes, choices and operator exit
   expect(nodes.find((n) => n.kind === "parallel")?.options).toEqual({ keys: ["a", "b"], concurrency: 2 });
   expect(nodes.find((n) => n.kind === "pipeline")?.lanes).toHaveLength(2);
   expect(nodes.map((n) => n.kind)).toEqual(expect.arrayContaining(["switch", "loop", "awaitOperator", "throw"]));
-  // Display scene omits helpers while preserving switch edge labels, loop feedback, and vertical pipeline.
+  // The required enum exhausts the switch. Both routes exit before the loop and pipeline.
   const scene = layoutWorkflowGraph(graph.nodes);
   expect(scene.cards.some((c) => c.kind === "helpers")).toBe(false);
   expect(scene.edges.some((e) => e.label?.text === "one")).toBe(true);
-  expect(scene.edges.some((e) => e.label?.text === "default")).toBe(true);
+  expect(scene.edges.some((e) => e.label?.text === "two")).toBe(true);
+  expect(scene.frames).toHaveLength(0);
 });
 it("keeps imports inert, marks partial coverage, escapes script boundaries and never fetches remote assets", () => {
   const project = roots.temporaryRoot();

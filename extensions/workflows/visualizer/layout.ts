@@ -1,21 +1,24 @@
-import type { GraphNode } from "./graph.js";
+import { flattenGraph, type GraphNode } from "./graph.js";
 import {
   edgeMarkerForStatus,
   projectDisplayGraph,
-  type DisplayBranchNode,
-  type DisplayCardNode,
   type DisplayChildDisposition,
-  type DisplayChoice,
-  type DisplayFrameNode,
   type DisplayNode,
   type DisplayParallelNode,
 } from "./render/scene.js";
 
-const CARD_WIDTH = 268;
-const COMPACT_WIDTH = 252;
-const FLOW_GAP = 34;
-const COL_GAP = 34;
-const PASS_THROUGH_WIDTH = 86;
+import {
+  CARD_WIDTH,
+  COL_GAP,
+  FLOW_GAP,
+  PASS_THROUGH_WIDTH,
+  measureCard,
+  type PlacedChoice,
+  type Box,
+  type DrawContext,
+} from "./render/geometry.js";
+import { measureBranch, measureFrame } from "./render/control.js";
+import type { callback } from "./render/routes.js";
 
 export interface SceneCard {
   id: string;
@@ -36,7 +39,7 @@ export interface SceneCard {
   height: number;
   lines: string[];
   detail: string;
-  choices?: DisplayChoice[];
+  choices?: PlacedChoice[];
 }
 
 export interface SceneBar {
@@ -68,11 +71,14 @@ export interface SceneFrame {
 export interface SceneEdge {
   id: string;
   target: string;
+  fromId?: string;
+  toId?: string;
+  transition?: string;
   path: string;
   kind: "flow" | "fork" | "join" | "feedback" | "branch";
   status?: string;
   markerEnd?: string;
-  label?: { x: number; y: number; text: string };
+  label?: { x: number; y: number; text: string; more?: Array<{ x: number; y: number; text: string }> };
 }
 
 export interface Scene {
@@ -85,59 +91,32 @@ export interface Scene {
   edges: SceneEdge[];
 }
 
-interface FlowHooks {
-  continuePoints?: Array<{ id: string; rightX: number; midY: number }>;
-  breakPoints?: Array<{ id: string; leftX: number; midY: number }>;
-  switchBreakPoints?: Array<{ id: string; leftX: number; rightX: number; midY: number }>;
-}
-
-interface Box {
-  width: number;
-  height: number;
-  entryId: string;
-  exitId: string;
-  terminates: boolean;
-  draw: (x: number, y: number, hooks?: FlowHooks) => void;
-}
-
-function wrap(value: string, maxChars = 27, maxLines = 3): string[] {
-  const chars = Array.from(value.replace(/\s+/gu, " ").trim());
-  if (!chars.length) return [""];
-  const lines: string[] = [];
-  while (chars.length && lines.length < maxLines) {
-    if (chars.length <= maxChars) {
-      lines.push(chars.splice(0, chars.length).join("").trim());
-      break;
-    }
-    const space = chars.slice(0, maxChars + 1).lastIndexOf(" ");
-    lines.push(
-      chars
-        .splice(0, space >= 6 ? space : maxChars)
-        .join("")
-        .trim(),
-    );
-    while (chars[0] === " ") chars.shift();
-  }
-  if (chars.length) lines[lines.length - 1] += "…";
-  return lines;
-}
-function truncateText(value: string, max = 36): string {
-  const chars = Array.from(value);
-  return chars.length > max ? chars.slice(0, max - 1).join("") + "…" : value;
-}
-
 /** Measure bottom-up from the agent-first display projection. */
 export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
-  const displayNodes = projectDisplayGraph(nodes);
+  const displayNodes = projectDisplayGraph(nodes.filter((n) => n.line !== 0));
   const scene: Scene = { width: 0, height: 0, cardWidth: CARD_WIDTH, cards: [], bars: [], frames: [], edges: [] };
   const statusById = new Map<string, string>();
-  const pushEdge = (
+  const pushEdge: DrawContext["pushEdge"] = (
     id: string,
     target: string,
     path: string,
     kind: SceneEdge["kind"] = "flow",
     label?: SceneEdge["label"],
-  ) => scene.edges.push({ id, target, path, kind, ...(label ? { label } : {}) });
+    fromId?,
+    toId?,
+    transition?,
+  ) =>
+    scene.edges.push({
+      id,
+      target,
+      path,
+      kind,
+      ...(label ? { label } : {}),
+      ...(fromId ? { fromId } : {}),
+      ...(toId ? { toId } : {}),
+      ...(transition ? { transition } : {}),
+    });
+  const ctx = { scene, statusById, pushEdge };
 
   const emptyBox = (id: string): Box => ({
     width: PASS_THROUGH_WIDTH,
@@ -148,9 +127,11 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
     draw() {},
   });
 
-  function measureSequence(steps: DisplayNode[], stepLabels?: Array<string | undefined>): Box {
-    if (!steps.length) return emptyBox("");
-    const boxes = steps.map(measureNode);
+  function measureSequence(steps: DisplayNode[]): Box {
+    return stack(steps.map(measureNode));
+  }
+  function stack(boxes: Box[], stepLabels?: Array<string | undefined>): Box {
+    if (!boxes.length) return emptyBox("");
     const height = boxes.reduce((acc, box) => acc + box.height + FLOW_GAP, 0) - FLOW_GAP;
     return {
       width: Math.max(...boxes.map((box) => box.width)),
@@ -167,11 +148,14 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
           if (next && !box.terminates) {
             const labelText = stepLabels?.[index + 1];
             pushEdge(
-              `${box.exitId || steps[index]!.id}-next-${index}`,
-              next.entryId || steps[index + 1]!.id,
+              `${box.exitId}-next-${index}`,
+              next.entryId,
               `M${x} ${cursorY}V${cursorY + FLOW_GAP - 2}`,
               "flow",
               labelText ? { x, y: cursorY + Math.round(FLOW_GAP / 2), text: labelText } : undefined,
+              box.exitId,
+              next.entryId,
+              "sequence",
             );
           }
           cursorY += FLOW_GAP;
@@ -180,49 +164,27 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
     };
   }
 
-  function measureCard(node: DisplayCardNode): Box {
-    const cardW = node.compact ? COMPACT_WIDTH : CARD_WIDTH;
-    const lines = wrap(node.title, node.compact ? 28 : 29, node.compact ? 2 : 3);
-    const detail = node.detail ? truncateText(node.detail, node.compact ? 32 : 37) : "";
-    const choicesHeight = node.choices?.length ? 26 : 0;
-    const telemetryHeight = node.kind === "agent" ? 18 : 0;
-    const basePad = node.compact ? 34 : 42;
-    const height = basePad + lines.length * 19 + (detail ? 18 : 0) + choicesHeight + telemetryHeight;
+  function measureCallback(body: ReturnType<typeof callback>): Box {
+    const box = measureSequence(body.steps);
+    if (!body.hasResult) return box;
     return {
-      width: cardW,
-      height,
-      entryId: node.id,
-      exitId: node.id,
-      terminates: Boolean(node.terminates),
-      draw(x, y, hooks) {
-        const left = Math.round(x - cardW / 2);
-        if (node.status) statusById.set(node.id, node.status);
-        scene.cards.push({
-          id: node.id,
-          kind: node.kind,
-          eyebrow: node.stage ? `${node.stage} · ${node.eyebrow}` : node.eyebrow,
-          ...(node.stage ? { stage: node.stage } : {}),
-          ...(node.stageNodeId ? { stageNodeId: node.stageNodeId } : {}),
-          ...(node.subworkflow ? { subworkflow: node.subworkflow } : {}),
-          ...(node.wrapperId ? { wrapperId: node.wrapperId } : {}),
-          ...(node.aliasIds ? { aliasIds: node.aliasIds } : {}),
-          ...(node.status ? { status: node.status } : {}),
-          ...(node.statusLabel ? { statusLabel: node.statusLabel } : {}),
-          ...(node.childDisposition ? { childDisposition: node.childDisposition } : {}),
-          ...(node.compact ? { compact: true } : {}),
-          x: left,
-          y,
-          width: cardW,
-          height,
-          lines,
-          detail,
-          ...(node.choices ? { choices: node.choices } : {}),
-        });
-        const midY = Math.round(y + height / 2);
-        if (node.exitKind === "continue") hooks?.continuePoints?.push({ id: node.id, rightX: left + cardW, midY });
-        else if (node.exitKind === "break") hooks?.breakPoints?.push({ id: node.id, leftX: left, midY });
-        else if (node.exitKind === "switch-break")
-          hooks?.switchBreakPoints?.push({ id: node.id, leftX: left, rightX: left + cardW, midY });
+      ...box,
+      width: box.width + 40,
+      height: box.height + 26,
+      terminates: false,
+      draw(x, y) {
+        const points: Array<{ id: string; x: number; y: number }> = [];
+        box.draw(x, y, { resultPoints: points });
+        const bottom = y + box.height + 26;
+        const gutter = x + box.width / 2 + 14;
+        if (!box.terminates) pushEdge(box.exitId + "-complete", box.exitId, `M${x} ${bottom - 26}V${bottom}`, "join");
+        for (const point of points) {
+          const path =
+            point.y === bottom - 26
+              ? `M${point.x} ${point.y}V${bottom - 10}H${x}V${bottom}`
+              : `M${point.x} ${point.y}v10H${gutter}V${bottom - 10}H${x}V${bottom}`;
+          pushEdge(point.id + "-result", point.id, path, "join", undefined, point.id, box.exitId, "result");
+        }
       },
     };
   }
@@ -230,10 +192,10 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
   function measureParallel(node: DisplayParallelNode): Box {
     const forkH = 34;
     const joinH = 10;
-    const laneBoxes = node.lanes.map((lane) => measureSequence(lane.steps));
+    const laneBoxes = node.lanes.map(measureCallback);
     const totalCols = laneBoxes.reduce((acc, box) => acc + box.width + COL_GAP, 0) - COL_GAP;
     const maxLaneH = laneBoxes.length ? Math.max(...laneBoxes.map((box) => box.height)) : 0;
-    const hasJoin = laneBoxes.some((box) => !box.terminates);
+    const hasJoin = !node.terminates;
     const barMinWidth = Math.max(CARD_WIDTH, Math.min(540, node.title.length * 7.5 + 48));
     const width = Math.max(barMinWidth, totalCols);
     const height = forkH + FLOW_GAP + maxLaneH + (hasJoin ? FLOW_GAP + joinH : 0);
@@ -284,6 +246,9 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
             `M${mid} ${y + forkH}V${laneTop - 2}`,
             "fork",
             lane.label ? { x: mid, y: y + forkH + Math.round(FLOW_GAP / 2), text: lane.label } : undefined,
+            node.id,
+            box.entryId || node.id,
+            "parallel-fork",
           );
           box.draw(mid, laneTop, hooks);
           if (!box.terminates && hasJoin) {
@@ -292,6 +257,10 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
               box.exitId || node.id,
               `M${mid} ${laneTop + box.height}V${joinY - 2}`,
               "join",
+              undefined,
+              box.exitId,
+              node.id,
+              "parallel-join",
             );
           }
         });
@@ -300,198 +269,40 @@ export function layoutWorkflowGraph(nodes: GraphNode[]): Scene {
     };
   }
 
-  function measureBranch(node: DisplayBranchNode): Box {
-    const cardW = COMPACT_WIDTH;
-    const lines = wrap(node.title, 25, 2);
-    const headerH = 34 + lines.length * 18;
-    const branchGap = 44;
-    const joinGap = 30;
-    const laneBoxes = node.lanes.map((lane) =>
-      lane.steps.length ? measureSequence(lane.steps) : emptyBox(lane.routeId ?? node.id),
-    );
-    const totalCols = laneBoxes.reduce((acc, box) => acc + box.width + COL_GAP, 0) - COL_GAP;
-    const bodyH = Math.max(24, ...laneBoxes.map((box) => box.height));
-    const allTerminate =
-      !node.hasSwitchBreak &&
-      laneBoxes.length > 0 &&
-      laneBoxes.every((box, i) => node.lanes[i]!.steps.length > 0 && box.terminates);
-    const height = headerH + branchGap + bodyH + (allTerminate ? 0 : joinGap);
-    const kindLabel = node.branchKind === "if" ? "BRANCH" : "SWITCH";
-    const switchGutter = node.hasSwitchBreak ? 18 : 0;
-    return {
-      width: Math.max(cardW, totalCols + switchGutter * 2),
-      height,
-      entryId: node.id,
-      exitId: node.id,
-      terminates: allTerminate,
-      draw(x, y, hooks) {
-        if (node.status) statusById.set(node.id, node.status);
-        scene.cards.push({
-          id: node.id,
-          kind: node.branchKind,
-          eyebrow: node.stage ? `${node.stage} · ${kindLabel}` : kindLabel,
-          ...(node.stage ? { stage: node.stage } : {}),
-          ...(node.stageNodeId ? { stageNodeId: node.stageNodeId } : {}),
-          ...(node.status ? { status: node.status } : {}),
-          compact: true,
-          x: Math.round(x - cardW / 2),
-          y,
-          width: cardW,
-          height: headerH,
-          lines,
-          detail: "",
-        });
-        const startY = y + headerH;
-        const branchTop = startY + branchGap;
-        const endY = y + height;
-        const edge = (suffix: string, target: string, d: string, kind: SceneEdge["kind"], label?: SceneEdge["label"]) =>
-          pushEdge(`${node.id}-${suffix}`, target, d, kind, label);
-        let cursorX = x - totalCols / 2;
-        laneBoxes.forEach((box, index) => {
-          const lane = node.lanes[index]!;
-          if (lane.routeId && lane.routeStatus) statusById.set(lane.routeId, lane.routeStatus);
-          const laneLeft = Math.round(cursorX);
-          const laneRight = Math.round(cursorX + box.width);
-          const mid = Math.round(cursorX + box.width / 2);
-          const labelPos = { x: mid, y: startY + 26, text: lane.label };
-          if (lane.steps.length === 0) {
-            const d = `M${x} ${startY}v12H${mid}V${endY - 12}H${x}V${endY - 2}`;
-            edge(`branch-${index}`, lane.routeId ?? node.id, d, "branch", labelPos);
-          } else {
-            edge(
-              `fork-${index}`,
-              box.entryId || node.id,
-              `M${x} ${startY}v12H${mid}V${branchTop - 2}`,
-              "branch",
-              labelPos,
-            );
-            const switchBreakPoints: FlowHooks["switchBreakPoints"] = node.branchKind === "switch" ? [] : undefined;
-            box.draw(mid, branchTop, switchBreakPoints !== undefined ? { ...hooks, switchBreakPoints } : hooks);
-            if (!box.terminates && !allTerminate) {
-              edge(
-                `join-${index}`,
-                box.exitId || node.id,
-                `M${mid} ${branchTop + box.height}V${endY - 12}H${x}V${endY}`,
-                "join",
-              );
-            }
-            switchBreakPoints?.forEach((pt, bi) => {
-              const goRight = pt.rightX - laneLeft > laneRight - pt.leftX;
-              const startX = goRight ? pt.rightX : pt.leftX;
-              const gutterX = goRight ? laneRight + 14 : laneLeft - 14;
-              edge(
-                `switch-break-${index}-${bi}`,
-                pt.id,
-                `M${startX} ${pt.midY}H${gutterX}V${endY - 12}H${x}V${endY}`,
-                "join",
-              );
-            });
-          }
-          cursorX += box.width + COL_GAP;
-        });
-      },
-    };
-  }
-
-  function measureFrame(node: DisplayFrameNode): Box {
-    const padX = node.frameKind === "loop" ? 24 : 18;
-    const headerH = 32;
-    const padTop = 10;
-    const padBottom = node.frameKind === "loop" ? 22 : 16;
-    const gutter = node.frameKind === "loop" ? 56 : 0;
-    const inner = measureSequence(node.steps, node.stepLabels);
-    const titleMinWidth = Math.min(340, node.title.length * 7.2 + 44);
-    const frameW = Math.max(CARD_WIDTH + padX * 2, titleMinWidth, inner.width + padX * 2);
-    const frameH = headerH + padTop + Math.max(24, inner.height) + padBottom;
-    const totalW = frameW + gutter * 2;
-
-    return {
-      width: totalW,
-      height: frameH,
-      entryId: node.id,
-      exitId: node.frameKind === "loop" ? node.id : inner.exitId || node.id,
-      terminates: node.frameKind === "loop" ? false : Boolean(node.terminates),
-      draw(x, y) {
-        const frameX = Math.round(x - frameW / 2);
-        const innerTop = y + headerH + padTop;
-        const innerBottom = innerTop + inner.height;
-        const frameBottom = y + frameH;
-
-        if (node.status) statusById.set(node.id, node.status);
-        scene.frames.push({
-          id: `${node.id}-frame`,
-          nodeId: node.id,
-          kind: node.frameKind,
-          ...(node.status ? { status: node.status } : {}),
-          x: frameX,
-          y,
-          width: frameW,
-          height: frameH,
-          title: truncateText(node.title, 44),
-          ...(node.subtitle ? { subtitle: truncateText(node.subtitle, 32) } : {}),
-        });
-
-        const innerHooks: FlowHooks | undefined =
-          node.frameKind === "loop" ? { continuePoints: [], breakPoints: [] } : undefined;
-        inner.draw(x, innerTop, innerHooks);
-
-        if (node.frameKind === "loop" && innerHooks) {
-          const gutterX = frameX + frameW + 28;
-          const targetY = y + 18;
-          let labeled = false;
-          if (!inner.terminates) {
-            pushEdge(
-              `${node.id}-feedback`,
-              node.id,
-              `M${x} ${innerBottom}v12H${gutterX}V${targetY}H${frameX + frameW + 2}`,
-              "feedback",
-              { x: gutterX, y: Math.round((targetY + innerBottom) / 2), text: "next iter" },
-            );
-            labeled = true;
-          }
-          innerHooks.continuePoints!.forEach((pt, index) => {
-            pushEdge(
-              `${node.id}-continue-${index}`,
-              pt.id,
-              `M${pt.rightX} ${pt.midY}H${gutterX}V${targetY}H${frameX + frameW + 2}`,
-              "feedback",
-              !labeled && index === 0
-                ? { x: gutterX, y: Math.round((targetY + pt.midY) / 2), text: "next iter" }
-                : undefined,
-            );
-            labeled = true;
-          });
-          const leftGutterX = frameX - 24;
-          innerHooks.breakPoints!.forEach((pt, index) => {
-            pushEdge(
-              `${node.id}-break-${index}`,
-              pt.id,
-              `M${pt.leftX} ${pt.midY}H${leftGutterX}V${frameBottom}H${x - 2}`,
-              "flow",
-              index === 0
-                ? { x: leftGutterX, y: Math.round((pt.midY + frameBottom) / 2), text: "exit loop" }
-                : undefined,
-            );
-          });
-        }
-      },
-    };
-  }
-
   function measureNode(node: DisplayNode): Box {
-    if (node.type === "card") return measureCard(node);
+    if (node.type === "card") return measureCard(ctx, node);
     if (node.type === "parallel") return measureParallel(node);
-    return node.type === "branch" ? measureBranch(node) : measureFrame(node);
+    if (node.type === "branch") return measureBranch(ctx, node, measureSequence);
+    const body = node.callbacks
+      ? stack(
+          node.callbacks.map(measureCallback),
+          node.callbacks.map((c) => c.label),
+        )
+      : measureSequence(node.steps);
+    return measureFrame(ctx, node, body, node.update ? measureSequence(node.update) : undefined);
   }
 
   const tree = measureSequence(displayNodes);
   scene.width = Math.max(360, Math.ceil(tree.width + 64));
-  scene.height = Math.max(160, Math.ceil(tree.height + 64));
-  tree.draw(Math.round(scene.width / 2), 32);
+  const center = Math.round(scene.width / 2);
+  tree.draw(center, 32);
+  // Journal evidence wins over a static reachability estimate. Keep omitted
+  // calls inspectable without inventing edges to the predicted paths.
+  const visible = new Set(scene.cards.map((c) => c.id));
+  let bottom = 32 + tree.height;
+  for (const n of flattenGraph(nodes)) {
+    if (n.kind !== "agent" || visible.has(n.id) || (!n.status && n.line !== 0)) continue;
+    const recorded = n.line === 0 ? n : { ...n, badge: "Recorded · outside predicted path" };
+    const box = measureSequence(projectDisplayGraph([recorded]));
+    bottom += FLOW_GAP;
+    box.draw(center, bottom);
+    bottom += box.height;
+  }
+  scene.height = Math.max(160, Math.ceil(bottom + 32));
   for (const edge of scene.edges) {
     const st = statusById.get(edge.target) ?? "";
     if (st) edge.status = st;
-    edge.markerEnd = edgeMarkerForStatus(edge.kind, st);
+    edge.markerEnd = edge.kind === "join" ? "none" : edgeMarkerForStatus(edge.kind, st);
   }
   return scene;
 }

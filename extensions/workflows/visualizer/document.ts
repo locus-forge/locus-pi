@@ -47,11 +47,11 @@ export function renderSnapshotSvg(scene: Scene, nodes: GraphNode[] = []): string
     parts.push(
       `<path data-edge-id="${escape(edge.id)}" class="edge ${escape(edge.kind)}" d="${escape(edge.path)}" data-status="${escape(status)}" marker-end="${escape(edge.markerEnd ?? "url(#arrow)")}"/>`,
     );
-    if (edge.label) {
-      const pillW = Math.round(Math.max(36, edge.label.text.length * 6.8 + 16));
+    for (const label of edge.label ? [edge.label, ...(edge.label.more ?? [])] : []) {
+      const pillW = Math.round(Math.max(36, label.text.length * 6.8 + 16));
       const cls = edge.kind === "feedback" ? "edge-label edge-label-feedback" : "edge-label";
       parts.push(
-        `<g class="${cls}"><rect x="${Math.round(edge.label.x - pillW / 2)}" y="${Math.round(edge.label.y - 10)}" width="${pillW}" height="20" rx="10"/><text x="${edge.label.x}" y="${edge.label.y + 4}" text-anchor="middle">${escape(edge.label.text)}</text></g>`,
+        `<g class="${cls}"><rect x="${Math.round(label.x - pillW / 2)}" y="${Math.round(label.y - 10)}" width="${pillW}" height="20" rx="10"/><text x="${label.x}" y="${label.y + 4}" text-anchor="middle">${escape(label.text)}</text></g>`,
       );
     }
   }
@@ -92,15 +92,13 @@ export function renderSnapshotSvg(scene: Scene, nodes: GraphNode[] = []): string
       y += 18;
     }
     if (card.choices?.length) {
-      let cx = 14;
       for (const choice of card.choices) {
         const chosen = choice.chosen ?? statuses.get(choice.id) === "completed";
         const label = chosen ? `✓ ${choice.label}` : choice.label;
-        const pw = Math.round(Math.max(38, label.length * 6.5 + 14));
+        const { width: pw, x: cx, offset } = choice;
         parts.push(
-          `<g class="choice-pill${chosen ? " chosen" : ""}" data-choice-id="${escape(choice.id)}"><rect x="${cx}" y="${y - 11}" width="${pw}" height="18" rx="9"/><text x="${Math.round(cx + pw / 2)}" y="${y + 2}" text-anchor="middle">${escape(label)}</text></g>`,
+          `<g class="choice-pill${chosen ? " chosen" : ""}" data-choice-id="${escape(choice.id)}"><rect x="${cx}" y="${y + offset - 11}" width="${pw}" height="18" rx="9"/><text ${choice.fit ? `textLength="${pw - 16}" lengthAdjust="spacingAndGlyphs" ` : ""}x="${Math.round(cx + pw / 2)}" y="${y + offset + 2}" text-anchor="middle">${escape(label)}</text></g>`,
         );
-        cx += pw + 6;
       }
     }
     parts.push("</g>");
@@ -186,6 +184,7 @@ svg{display:block;margin:auto}
 .card[data-kind=phase] text{fill:#f6fff9}
 .card:is([data-kind=if],[data-kind=switch],[data-kind=awaitOperator]) .card-box{fill:#fff7e2;stroke:#e5c377}
 .card:is([data-kind=return],[data-kind=throw],[data-kind=break],[data-kind=continue]) .card-box{fill:#fdf4f2;stroke:#dfaaa3}
+.card[data-kind=result] .card-box{fill:#f0f8ff;stroke:#96bcdf}
 .card[data-kind=invokeWorkflow] .card-box{fill:#f3f7f5;stroke:#a8c0b7;stroke-dasharray:4 2}
 .card[data-status=completed] .card-box{stroke:#1b9a76;stroke-width:2;fill:#f4fcf8}
 .card[data-status=replayed] .card-box{stroke:#0f8a8a;stroke-width:2;fill:#f0fbfb}

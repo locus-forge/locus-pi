@@ -117,6 +117,11 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
   ...[
     "graph",
     "render/scene",
+    "analysis/decisions",
+    "analysis/iterations",
+    "render/routes",
+    "render/geometry",
+    "render/control",
     "layout",
     "document",
     "browser/client",
