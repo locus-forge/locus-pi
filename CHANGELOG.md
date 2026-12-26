@@ -4,11 +4,20 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+## [0.16.4-next.1] - 2026-12-26
+
 ### Added
 
 - Ask a follow-up in a separate, temporary chat with `/side`, `/btw` or `/btv`.
   Use F2 or the Agents menu to switch conversations while replies continue.
   In the side chat, `/close` discards the chat and returns to main.
+- Inspect a workflow before launch, follow its progress and review agent
+  conversations in the HTML viewer with `/workflows view`.
+
+### Changed
+
+- Development and release checks now use Pi 1.11.0. The minimum supported Pi
+  version remains 1.3.0.
 
 ## [0.16.4-next.0] - 2026-12-19
 

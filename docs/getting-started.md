@@ -4,17 +4,17 @@ type: guide
 status: active
 owner: locus-pi maintainers
 tags: [installation, getting-started]
-updated: "2026-12-16T00:27:28Z"
-source_commit: "b6a5a670bdf9"
+updated: "2026-12-26T02:10:37Z"
+source_commit: "6b31ac82af7f"
 update_event: "user_request"
 context: "changes=S files=4"
-description: "Describe the sequential first workflow taught by the create lesson"
+description: "Install Locus Pi and verify the Pi 1.11.0 development baseline"
 ---
 
 # Getting started
 
 Requires Node.js `>=22.19.0`, Pi `>=1.3.0`, and a configured model provider.
-Development checks use Pi `1.10.0`. Pi supplies TypeBox to loaded extensions.
+Development checks use Pi `1.11.0`. Pi supplies TypeBox to loaded extensions.
 The package declares it as a peer to avoid a separate runtime copy.
 Choose one installation source: a Git checkout or the published npm package.
 The npm release can lag this repository. Use the documentation bundled with your
@@ -218,10 +218,10 @@ Do not run it. Project and user workflows are JavaScript with host access; path 
 
 ## Development dependency graph and release consumer verification
 
-Development checks pin all four Pi packages to `1.10.0` and Vitest to `4.1.12`.
-Pi 1.10.0 pins two dependencies that have newer security fixes. This checkout
-uses [minimatch 11.0.13](https://github.com/advisories/GHSA-3924-r96c-gp9w)
-and [semver 7.8.6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
+Development checks pin all four Pi packages to `1.11.0` and Vitest to `4.1.12`.
+Pi 1.11.0 includes minimatch 11.0.13 but pins semver 7.8.5. This checkout
+uses [semver 7.8.6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) to fix
+excessive CPU use when parsing some version ranges.
 npm applies overrides only from the project root. To use the same fixes in a
 project that installs the Pi SDK, merge these entries into its root
 `package.json` and run `npm install`.
@@ -229,16 +229,15 @@ project that installs the Pi SDK, merge these entries into its root
 ```json
 {
   "overrides": {
-    "@earendil-works/pi-coding-agent@1.10.0": {
-      "minimatch@11.0.9": "11.0.13",
+    "@earendil-works/pi-coding-agent@1.11.0": {
       "semver@7.8.5": "7.8.6"
     }
   }
 }
 ```
 
-Installing locus-pi alone leaves Pi's dependencies unchanged. The overrides
-cover the external SDK dependencies. Pi controls the code bundled in its CLI.
+Installing locus-pi alone leaves Pi's dependencies unchanged. The override
+covers the external SDK dependency. Pi controls the code bundled in its CLI.
 
 The release check installs the packed tarball with the four Pi peers in
 isolated projects, first with Pi's defaults and then with the root overrides.
