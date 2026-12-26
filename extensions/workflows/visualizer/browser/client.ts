@@ -1,5 +1,9 @@
+import { viewerCanvasScript } from "./canvas.js";
+import { viewerInspectorScript } from "./inspector.js";
+
 /** Fixed, dependency-free browser program. No source strings are interpolated here. */
-export const viewerClient = String.raw`
+export const viewerClient =
+  String.raw`
 "use strict";
 const byId = (id) => document.getElementById(id);
 const canvas = byId("canvas"),
@@ -13,11 +17,18 @@ let state,
   previous,
   zoom = 1,
   stream,
-  dialogue;
+  dialogue,
+  dialogueFilter = "all",
+  dialogueQuery = "",
+  techOpen = false,
+  didInitialDeepLink = false;
 const offline = byId("state");
 const nodes = new Map(),
   cards = new Map(),
+  bars = new Map(),
+  frames = new Map(),
   edges = new Map();
+
 function element(parent, tag, text, cls) {
   const el = document.createElement(tag);
   if (text != null) el.textContent = String(text);
@@ -38,75 +49,53 @@ function shape(parent, tag, attributes, text) {
   parent.append(el);
   return el;
 }
-function scale(value) {
-  if (!state) return;
-  zoom = Math.min(2, Math.max(0.12, value));
-  map.style.width = state.scene.width * zoom + "px";
-  map.style.height = state.scene.height * zoom + "px";
-  byId("fit").textContent = Math.round(zoom * 100) + "%";
+function statusBadge(status) {
+  if (status === "running") return "● running";
+  if (status === "completed") return "✓ completed";
+  if (status === "failed") return "✕ failed";
+  if (status === "unavailable") return "✕ unavailable";
+  if (status === "replayed") return "↺ replayed";
+  if (status === "queued") return "◌ queued";
+  if (status === "skipped") return "↷ skipped";
+  return status || "";
 }
-byId("in").onclick = () => scale(zoom * 1.2);
-byId("out").onclick = () => scale(zoom / 1.2);
-byId("fit").onclick = () => scale(Math.min(1, canvas.clientWidth / state.scene.width));
-function draw(scene) {
-  map.replaceChildren();
-  cards.clear();
-  edges.clear();
-  map.setAttribute("viewBox", "0 0 " + scene.width + " " + scene.height);
-  for (const box of scene.loops)
-    shape(map, "rect", { class: "loop", rx: 20, x: box.x, y: box.y, width: box.width, height: box.height });
-  for (const edge of scene.edges) {
-    const line = shape(map, "path", { "data-edge-id": edge.id, class: edge.kind, d: edge.path });
-    edges.set(line, edge.target);
-  }
-  for (const card of scene.cards) {
-    const group = shape(map, "g", {
-      "data-node-id": card.id,
-      transform: "translate(" + card.x + " " + card.y + ")",
-      tabindex: 0,
-      role: "button",
-      "aria-label": card.lines.join(" "),
-    });
-    group.dataset.kind = card.kind;
-    shape(group, "rect", { width: scene.cardWidth, height: card.height, rx: 12 });
-    shape(group, "text", { x: 16, y: 21, class: "kind" }, card.kind.toUpperCase());
-    const status = shape(group, "text", { x: 250, y: 21, "text-anchor": "end", class: "kind" });
-    let y = 43;
-    for (const line of card.lines) {
-      shape(group, "text", { x: 16, y }, line);
-      y += 19;
-    }
-    if (card.detail) {
-      shape(group, "text", { x: 16, y, class: "small" }, card.detail);
-      y += 19;
-    }
-    const telemetry = shape(group, "text", { x: 16, y, class: "small" });
-    group.onclick = () => select(card.id);
-    group.onkeydown = (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        select(card.id);
-      }
-    };
-    cards.set(card.id, { group, status, telemetry });
-  }
-  scale(zoom);
+function markerForEdge(kind, status) {
+  if (kind === "feedback") return "url(#arrow-feedback)";
+  if (status === "running") return "url(#arrow-running)";
+  if (status === "completed" || status === "replayed") return "url(#arrow-completed)";
+  if (status === "failed" || status === "unavailable") return "url(#arrow-failed)";
+  return "url(#arrow)";
+}
+function cardTitle(id) {
+  const card = cards.get(id)?.card;
+  if (card) return card.lines.join(" ");
+  return nodes.get(id)?.title || id;
 }
 function select(id) {
+  const changed = id !== selected;
   selected = id;
-  logical = physical = undefined;
+  if (changed) {
+    logical = physical = undefined;
+    dialogueFilter = "all";
+    dialogueQuery = "";
+    panel.scrollTop = 0;
+  }
   panel.hidden = false;
   inspect();
+  if (changed) panel.scrollTop = 0;
   update();
 }
-byId("close").onclick = () => {
+function closePanel() {
   panel.hidden = true;
+  delete panel.dataset.expanded;
   selected = undefined;
+  logical = physical = undefined;
   dialogue = undefined;
   update();
-};
+}
+byId("close").onclick = closePanel;
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") byId("close").click();
+  if (e.key === "Escape") closePanel();
 });
 function timer(attempt) {
   if (attempt.durationMs != null) return (attempt.durationMs / 1000).toFixed(1) + "s";
@@ -124,163 +113,147 @@ function context(t) {
     (p == null ? "" : " · " + p.toFixed(1) + "%")
   );
 }
+function updateActivity() {
+  const label = byId("activityText");
+  const focusBtn = byId("focus-active");
+  if (!label || !state) return;
+  if (!state.runId) {
+    label.textContent = "Preview · workflow has not run yet";
+    if (focusBtn) focusBtn.hidden = true;
+    return;
+  }
+  const latestAttempts = state.calls.map((c) => ({ call: c, attempt: c.attempts.at(-1) }));
+  const activeCalls = latestAttempts.filter((x) => x.attempt && !x.attempt.terminal);
+  const doneCount = latestAttempts.filter(
+    (x) => x.attempt && (x.attempt.status === "completed" || x.attempt.status === "replayed"),
+  ).length;
+  const failedCalls = latestAttempts.filter(
+    (x) => x.attempt && (x.attempt.status === "failed" || x.attempt.status === "unavailable"),
+  );
+  const runningPhases = [...nodes.values()].filter((n) => n.kind === "phase" && n.status === "running");
+  const currentPhase = runningPhases.at(-1)?.title;
+
+  if (state.status === "running" || state.status === "running / initial snapshot" || activeCalls.length > 0) {
+    const names = activeCalls.slice(0, 3).map((x) => cardTitle(x.call.nodeId));
+    const activeSummary = activeCalls.length
+      ? activeCalls.length + " active (" + names.join(", ") + (activeCalls.length > 3 ? ", …" : "") + ")"
+      : "waiting for next agent";
+    const parts = [
+      "Now running" + (currentPhase ? ": " + currentPhase : ""),
+      activeSummary,
+      doneCount ? doneCount + " completed" : "",
+      failedCalls.length ? failedCalls.length + " failed" : "",
+    ].filter(Boolean);
+    label.textContent = parts.join(" · ");
+    if (focusBtn) {
+      const targetId = activeCalls[0]?.call.nodeId || runningPhases[0]?.id;
+      focusBtn.hidden = !targetId;
+      focusBtn.onclick = () => {
+        const entry = targetId ? cards.get(targetId) : undefined;
+        if (!entry) return;
+        const cx = (entry.card.x + entry.card.width / 2) * zoom;
+        const cy = (entry.card.y + entry.card.height / 2) * zoom;
+        canvas.scrollLeft = Math.max(0, Math.round(cx - (canvas.clientWidth || 360) / 2));
+        canvas.scrollTop = Math.max(0, Math.round(cy - (canvas.clientHeight || 560) / 2));
+      };
+    }
+    return;
+  }
+
+  if (focusBtn) focusBtn.hidden = true;
+  const total = latestAttempts.length;
+  if (state.status === "completed") {
+    label.textContent = total ? "Completed · " + doneCount + "/" + total + " agent calls finished" : "Completed";
+  } else if (state.status === "failed") {
+    const failedNames = failedCalls.slice(0, 2).map((x) => cardTitle(x.call.nodeId));
+    label.textContent = [
+      "Failed",
+      failedNames.length ? failedNames.join(", ") + " failed" : "",
+      total ? doneCount + "/" + total + " finished" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  } else {
+    const head = state.status ? state.status[0].toUpperCase() + state.status.slice(1) : "Finished";
+    label.textContent = total ? head + " · " + doneCount + "/" + total + " agent calls finished" : head;
+  }
+}
 function update() {
-  for (const [id, card] of cards) {
+  for (const [id, entry] of cards) {
     const n = nodes.get(id);
-    card.group.dataset.status = n.status || "";
-    card.group.setAttribute("aria-pressed", String(id === selected));
-    card.status.textContent = n.status || "";
-    const a = n.kind === "agent" && state.calls.findLast((c) => c.nodeId === id)?.attempts.at(-1);
-    if (a) {
+    const wrapper = entry.card.wrapperId ? nodes.get(entry.card.wrapperId) : undefined;
+    const rawStatus = n?.status || wrapper?.status || "";
+    entry.group.dataset.status = rawStatus;
+    entry.group.setAttribute(
+      "aria-pressed",
+      String(id === selected || Boolean(entry.card.wrapperId && entry.card.wrapperId === selected)),
+    );
+    entry.status.textContent = statusBadge(rawStatus);
+    for (const item of entry.choiceEls || []) {
+      const chosen = nodes.get(item.choice.id)?.status === "completed";
+      item.pill.setAttribute("class", chosen ? "choice-pill chosen" : "choice-pill");
+      item.textEl.textContent = chosen ? "✓ " + item.choice.label : item.choice.label;
+    }
+    const a = n?.kind === "agent" && state.calls.findLast((c) => c.nodeId === id)?.attempts.at(-1);
+    if (a && entry.telemetry) {
       const t = a.telemetry;
-      card.telemetry.textContent = [
+      entry.telemetry.textContent = [
         timer(a),
-        a.executedModel?.slice(-12),
+        a.executedModel?.slice(-14),
         t.contextPercent != null ? Math.round(t.contextPercent) + "%" : t.contextTokens,
-        t.status==="ready"?"↻ " + t.compactionCount:t.status,
+        t.status === "ready" ? "↻ " + t.compactionCount : t.status,
       ]
         .filter((x) => x != null && x !== "")
         .join(" · ");
+    } else if (entry.telemetry) {
+      entry.telemetry.textContent = "";
     }
   }
-  for (const [line, target] of edges) line.dataset.status = nodes.get(target)?.status || "";
+  for (const [, entry] of bars) {
+    const st = nodes.get(entry.bar.nodeId)?.status || "";
+    entry.el.dataset.status = st;
+    if (entry.bar.role === "fork") entry.el.setAttribute("aria-pressed", String(entry.bar.nodeId === selected));
+  }
+  for (const [id, frameEl] of frames) frameEl.dataset.status = nodes.get(id)?.status || "";
+  for (const [line, edge] of edges) {
+    const st = nodes.get(edge.target)?.status || "";
+    line.dataset.status = st;
+    line.setAttribute("marker-end", markerForEdge(edge.kind, st));
+  }
+  updateActivity();
   const clock = byId("clock");
   if (clock && physical) clock.textContent = timer(physical);
 }
-function row(key, value) {
-  if (value === undefined || value === "") return;
-  element(body, "h3", key);
-  element(body, "pre", typeof value === "object" ? JSON.stringify(value, null, 2) : value);
-}
-function inspect() {
-  const n = nodes.get(selected);
-  if (!n) return;
-  body.replaceChildren();
-  byId("heading").textContent = n.title;
-  element(body, "small", n.kind + (n.line ? " · lines " + n.line + "–" + n.endLine : ""));
-  row("Coverage", n.badge);
-  row("Label", n.label);
-  row("Declared options", n.options);
-  row("Routes", n.routes?.join(" · "));
-  row("Prompt template", n.prompt);
-  if (n.kind === "phase") row("Stage", state.graph.meta.phases.find((p) => p.title === n.title)?.detail);
-  const calls = state.calls.filter((c) => c.nodeId === selected);
-  if (!calls.length) {
-    dialogue = undefined;
-    return;
-  }
-  logical = calls.find((c) => c.id === logical?.id) || calls.at(-1);
-  const tabs = element(body, "div", null, "tabs");
-  for (const c of calls)
-    button(
-      tabs,
-      (c.slotKey !== logical.slotKey ? c.slotKey + " · " : "") + "iter " + c.iteration,
-      () => {
+` +
+  viewerCanvasScript +
+  viewerInspectorScript +
+  String.raw`
+function applyDeepLinkIfRequested() {
+  if (didInitialDeepLink || !state) return;
+  didInitialDeepLink = true;
+  if (typeof location === "undefined" || !location.search) return;
+  try {
+    const raw = new URLSearchParams(location.search).get("call");
+    if (!raw) return;
+    const slash = raw.indexOf("/");
+    if (slash <= 0 || slash === raw.length - 1) return;
+    const runId = raw.slice(0, slash);
+    const callId = raw.slice(slash + 1);
+    for (const c of state.calls) {
+      const att = c.attempts.find((a) => a.evidenceRunId === runId && a.callId === callId);
+      if (att) {
+        selected = c.nodeId;
         logical = c;
-        physical = undefined;
+        physical = att;
+        panel.dataset.expanded = "true";
+        panel.hidden = false;
+        panel.scrollTop = 0;
         inspect();
-      },
-      logical === c,
-    );
-  physical = logical.attempts.find((a) => a.callId === physical?.callId) || logical.attempts.at(-1);
-  const attempts = element(body, "div", null, "tabs");
-  for (const [i, a] of logical.attempts.entries())
-    button(
-      attempts,
-      "attempt " + (a.attempt || i + 1) + "/" + (a.attempts || logical.attempts.length),
-      () => {
-        physical = a;
-        inspect();
-      },
-      a === physical,
-    );
-  const a = physical,
-    t = a.telemetry;
-  element(body, "strong", a.status + "  ");
-  element(body, "span", timer(a)).id = "clock";
-  row("Evidence", a.evidenceRunId + " / " + a.callId + (a.round ? " · journal round " + a.round : ""));
-  row("Requested", [a.requestedModel, a.modelRole, a.requireModelRole ? "required" : ""].filter(Boolean).join(" · "));
-  row("Executed", [a.executedModel, a.thinking, a.modelRoleFallback].filter(Boolean).join(" · "));
-  row("Output acceptance", a.outputAcceptance);
-  row("Decision", a.choiceDecision);
-  row("Failure", a.error || a.failureCause);
-  if (a.replayed) row("Replayed answer", a.replaySourceRunId || "Recorded answer");
-  else {
-    row("Context", context(t));
-    row(
-      "Compactions",
-      t.compactionCount + (t.tokensBefore.length ? " · tokensBefore " + t.tokensBefore.join(", ") : ""),
-    );
-  }
-  element(body, "h3", "Dialogue");
-  const identity = JSON.stringify([a.evidenceRunId, a.callId, a.terminal, t.status]);
-  if (!offline && dialogue?.identity === identity) {
-    body.append(dialogue.list);
-    if (!a.terminal) dialogue.refresh();
-    return;
-  }
-  const list = element(body, "div");
-  function show(items) {
-    for (const item of items) {
-      const block = element(list, "article");
-      element(block, "strong", item.kind);
-      element(block, "pre", item.text);
-    }
-  }
-  if (offline) {
-    const excerpt = state.excerpts?.find((e) => e.evidenceRunId === a.evidenceRunId && e.callId === a.callId);
-    if (excerpt) show(excerpt.items);
-    else element(list, "p", t.status);
-    return;
-  }
-  let cursor = 0,
-    loading = false,
-    more,
-    placeholder;
-  const session = {
-    identity,
-    list,
-    refresh: () => {
-      if (!more) page();
-    },
-  };
-  dialogue = session;
-  async function page() {
-    if (loading) return;
-    loading = true;
-    const path =
-      "./api/runs/" +
-      encodeURIComponent(a.evidenceRunId) +
-      "/calls/" +
-      encodeURIComponent(a.callId) +
-      "/transcript?cursor=" +
-      cursor +
-      "&limit=40";
-    try {
-      const data = await json(path);
-      if (dialogue !== session) return;
-      placeholder?.remove();
-      cursor += data.items.length;
-      show(data.items);
-      if (!cursor) placeholder = element(list, "p", data.status);
-      if (data.nextCursor != null) {
-        more = button(list, "More messages", () => {
-          more.remove();
-          more = null;
-          cursor = data.nextCursor;
-          page();
-        });
+        update();
+        return;
       }
-    } catch {
-      if (dialogue === session) {
-        placeholder?.remove();
-        placeholder = element(list, "p", "Transcript unavailable");
-      }
-    } finally {
-      loading = false;
     }
-  }
-  page();
+  } catch {}
 }
 function apply(next) {
   const first = !state;
@@ -308,14 +281,19 @@ function apply(next) {
     previous = key;
   }
   if (first) {
-    scale(Math.min(1, Math.max(0.78, canvas.clientWidth / state.scene.width)));
-    canvas.scrollLeft = (map.clientWidth - canvas.clientWidth) / 2;
+    fitWorkspaceHeight();
+    scale(Math.min(1, Math.max(0.55, ((canvas.clientWidth || 360) - 24) / state.scene.width)));
+    if (map.clientWidth != null && canvas.clientWidth != null) {
+      canvas.scrollLeft = Math.max(0, (map.clientWidth - canvas.clientWidth) / 2);
+    }
+    applyDeepLinkIfRequested();
   }
+  fitWorkspaceHeight();
   if (selected && nodes.has(selected)) {
     const scroll = panel.scrollTop;
     inspect();
     panel.scrollTop = scroll;
-  } else if (selected) byId("close").click();
+  } else if (selected) closePanel();
   update();
 }
 async function json(url, options) {
@@ -323,7 +301,11 @@ async function json(url, options) {
   if (!response.ok) throw new Error("Viewer unavailable");
   return response.json();
 }
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("resize", fitWorkspaceHeight);
+}
 async function start() {
+  fitWorkspaceHeight();
   if (offline) {
     apply(JSON.parse(offline.textContent));
     return;
@@ -336,7 +318,7 @@ async function start() {
       body: JSON.stringify({ capability }),
     });
     if (!auth.ok) throw new Error("Access denied");
-    history.replaceState(null, "", location.pathname);
+    history.replaceState(null, "", location.pathname + (location.search || ""));
   }
   apply(await json("./api/state"));
   stream = new EventSource("./events");

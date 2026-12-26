@@ -2,8 +2,12 @@ import { embeddedJson, renderWorkflowDocument } from "./document.js";
 import { readViewerEvidence, type AttemptEvidence, type ViewerRun } from "./run/evidence.js";
 import { flattenGraph, type GraphNode, type WorkflowGraph } from "./graph.js";
 import { layoutWorkflowGraph, type Scene } from "./layout.js";
-import { readConversation, type DialogueItem, type ViewerDisplayLookup } from "./sessions.js";
+import { readConversation, readVerifiedAnswer, type DialogueItem, type ViewerDisplayLookup } from "./sessions.js";
 import { replaceWorkflowRunFileAtomically, workflowRunViewerHtmlPath } from "../runtime/workflow-run-layout.js";
+
+const RESULT_TEXT_MAX_BYTES = 12 * 1024;
+const REQUEST_TEXT_MAX_BYTES = 8 * 1024;
+const SNAPSHOT_TEXT_BUDGET_BYTES = 192 * 1024;
 
 export interface ViewerOptions extends ViewerRun {
   lookup?: ViewerDisplayLookup;
@@ -31,9 +35,28 @@ export interface ViewerState {
   truncated?: boolean;
 }
 
+function boundUtf8Text(value: string, maxBytes: number): { text: string; truncated: boolean } {
+  if (Buffer.byteLength(value, "utf8") <= maxBytes) return { text: value, truncated: false };
+  if (maxBytes <= 3) return { text: "", truncated: true };
+  const limit = maxBytes - 3;
+  let lo = 0;
+  let hi = value.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (Buffer.byteLength(value.slice(0, mid), "utf8") <= limit) lo = mid;
+    else hi = mid - 1;
+  }
+  if (lo > 0 && value.charCodeAt(lo - 1) >= 0xd800 && value.charCodeAt(lo - 1) <= 0xdbff) lo -= 1;
+  return { text: value.slice(0, lo) + "…", truncated: true };
+}
+
 function presentAttempt(input: ViewerOptions, attempt: AttemptEvidence, dialogues?: Excerpt[]) {
   const { evidenceRunId, callId, startedAt, record: r, terminal } = attempt;
-  const { items, telemetry } = readConversation(input.projectRoot, attempt, input.lookup);
+  const { items, telemetry, requestText, trailingAssistantText } = readConversation(
+    input.projectRoot,
+    attempt,
+    input.lookup,
+  );
   if (dialogues && items.length) dialogues.push({ evidenceRunId, callId, items });
   const status =
     r.kind === "error"
@@ -47,6 +70,40 @@ function presentAttempt(input: ViewerOptions, attempt: AttemptEvidence, dialogue
           : r.kind === "agent_queued"
             ? "queued"
             : "running";
+
+  const verifiedAnswer = readVerifiedAnswer(input.projectRoot, attempt);
+  let resultFields: {
+    resultText?: string;
+    resultTruncated?: boolean;
+    resultPartial?: boolean;
+    resultUnavailable?: boolean;
+  } = {};
+  if (verifiedAnswer.status === "ready") {
+    const bounded = boundUtf8Text(verifiedAnswer.text, RESULT_TEXT_MAX_BYTES);
+    resultFields = {
+      resultText: bounded.text,
+      ...(bounded.truncated ? { resultTruncated: true } : {}),
+    };
+  } else if (verifiedAnswer.status === "unavailable") {
+    resultFields = { resultUnavailable: true };
+  } else if (status === "failed" && trailingAssistantText) {
+    const bounded = boundUtf8Text(trailingAssistantText, RESULT_TEXT_MAX_BYTES);
+    resultFields = {
+      resultText: bounded.text,
+      resultPartial: true,
+      ...(bounded.truncated ? { resultTruncated: true } : {}),
+    };
+  }
+
+  let requestFields: { requestText?: string; requestTruncated?: boolean } = {};
+  if (requestText !== undefined) {
+    const bounded = boundUtf8Text(requestText, REQUEST_TEXT_MAX_BYTES);
+    requestFields = {
+      requestText: bounded.text,
+      ...(bounded.truncated ? { requestTruncated: true } : {}),
+    };
+  }
+
   return {
     evidenceRunId,
     callId,
@@ -69,6 +126,8 @@ function presentAttempt(input: ViewerOptions, attempt: AttemptEvidence, dialogue
     requireModelRole: r.requireModelRole,
     modelRoleFallback: r.modelRoleFallback,
     replayed: r.replayed,
+    ...resultFields,
+    ...requestFields,
     ...(r.replayed
       ? { replaySourceRunId: telemetry.replaySourceRunId }
       : {
@@ -214,10 +273,39 @@ function fitExcerpt(excerpt: Excerpt, budget: number): Excerpt | undefined {
   }
   return best;
 }
+
+function fitSnapshotAttemptTexts(state: ViewerState): void {
+  const attempts = state.calls.flatMap((call) => call.attempts);
+  const totalBytes = attempts.reduce(
+    (sum, a) =>
+      sum + (a.resultText ? serializedBytes(a.resultText) : 0) + (a.requestText ? serializedBytes(a.requestText) : 0),
+    0,
+  );
+  if (totalBytes <= SNAPSHOT_TEXT_BUDGET_BYTES || !attempts.length) return;
+  const perAttempt = Math.max(512, Math.floor(SNAPSHOT_TEXT_BUDGET_BYTES / attempts.length));
+  const resultBudget = Math.floor(perAttempt * 0.65);
+  const requestBudget = perAttempt - resultBudget;
+  for (const a of attempts) {
+    if (a.resultText && serializedBytes(a.resultText) > resultBudget) {
+      const bounded = boundUtf8Text(a.resultText, Math.max(128, Math.floor(resultBudget * 0.85)));
+      a.resultText = bounded.text;
+      a.resultTruncated = true;
+      state.truncated = true;
+    }
+    if (a.requestText && serializedBytes(a.requestText) > requestBudget) {
+      const bounded = boundUtf8Text(a.requestText, Math.max(128, Math.floor(requestBudget * 0.85)));
+      a.requestText = bounded.text;
+      a.requestTruncated = true;
+      state.truncated = true;
+    }
+  }
+}
+
 export function writeWorkflowRunSnapshotHtml(input: ViewerOptions): string {
   const dialogues: Excerpt[] = [];
   const { runDir, state } = project(input, dialogues);
   if (state.status === "running") state.status = "running / initial snapshot";
+  fitSnapshotAttemptTexts(state);
   const share = Math.floor((excerptLimit - 2) / Math.max(1, dialogues.length)) - 1;
   state.excerpts = [];
   for (const dialogue of dialogues) {

@@ -116,9 +116,12 @@ export interface FeatureInternalEntry {
 export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
   ...[
     "graph",
+    "render/scene",
     "layout",
     "document",
     "browser/client",
+    "browser/canvas",
+    "browser/inspector",
     "sessions",
     "projection",
     "run/evidence",

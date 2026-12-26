@@ -78,6 +78,9 @@ describe("extension layer checker negative rules", () => {
   it.each([
     "visualizer/sessions",
     "visualizer/graph",
+    "visualizer/render/scene",
+    "visualizer/browser/canvas",
+    "visualizer/browser/inspector",
     "visualizer/server",
     "visualizer/run/lifecycle",
     "visualizer/pi/surface",

@@ -383,3 +383,76 @@ it("keeps unstarted invokeWorkflow nodes neutral while marking failed child link
   expect(afterDup.find((n) => n.key === "a")?.status).toBe("running");
   expect(afterDup.find((n) => n.key === "b")).toMatchObject({ status: "unavailable", badge: "unavailable" });
 });
+
+it("extracts verified answerArtifact resultText, rejects tampered answers, exposes partial output on failure, and extracts bounded requestText", () => {
+  const { input, log, end, store, runDir } = runFixture();
+
+  // 1) Fresh completed call with verified answerArtifact + multi-block user requestText.
+  const largeAnswer = "A".repeat(14 * 1024);
+  const largePrompt = "P".repeat(10 * 1024);
+  const freshEvidence = store.recordAgentEvidence({
+    callId: "call-fresh",
+    name: "review",
+    text: largeAnswer,
+    replayed: false,
+  });
+  log("agent_start", { callId: "call-fresh", slotKey: "s1" });
+  const multiBlockUser = jsonl(
+    { type: "session", id: "s", timestamp: new Date().toISOString(), version: 3, cwd: "." },
+    {
+      type: "message",
+      id: "u",
+      parentId: null,
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: "Header line" },
+          { type: "text", text: largePrompt },
+        ],
+        timestamp: 1,
+      },
+    },
+    assistant("a1", "u"),
+  );
+  end("call-fresh", multiBlockUser, { slotKey: "s1", answerArtifact: freshEvidence.answer });
+
+  // 2) Failed attempt without answerArtifact surfaces trailing assistant text as partial output.
+  log("agent_start", { callId: "call-fail", slotKey: "s2" });
+  end("call-fail", conversation("check this") + jsonl(assistant("a2", "u")), {
+    slotKey: "s2",
+    status: "failed",
+    message: "model error",
+  });
+
+  // 3) Tampered answerArtifact is rejected and omitted from resultText.
+  const tamperedEvidence = store.recordAgentEvidence({
+    callId: "call-tamper",
+    name: "review",
+    text: "original verified text",
+    replayed: false,
+  });
+  log("agent_start", { callId: "call-tamper", slotKey: "s3" });
+  end("call-tamper", conversation("prompt"), { slotKey: "s3", answerArtifact: tamperedEvidence.answer });
+  const answerRecord = store.list().find((entry) => entry.artifactId === tamperedEvidence.answer!.artifactId)!;
+  const answerFile = path.join(runDir, "runtime", "artifacts", answerRecord.relativePath);
+  appendFileSync(answerFile, "TAMPERED");
+
+  const state = projectWorkflowRun(input);
+  const fresh = state.calls.find((c) => c.slotKey === "s1")!.attempts[0]!;
+  expect(fresh.resultTruncated).toBe(true);
+  expect(Buffer.byteLength(fresh.resultText!, "utf8")).toBeLessThanOrEqual(12 * 1024);
+  expect(fresh.resultText!.endsWith("…")).toBe(true);
+  expect(fresh.requestTruncated).toBe(true);
+  expect(fresh.requestText!.startsWith("Header line\n")).toBe(true);
+  expect(Buffer.byteLength(fresh.requestText!, "utf8")).toBeLessThanOrEqual(8 * 1024);
+
+  const failed = state.calls.find((c) => c.slotKey === "s2")!.attempts[0]!;
+  expect(failed.status).toBe("failed");
+  expect(failed.resultText).toBe("answer");
+  expect(failed.resultPartial).toBe(true);
+  expect(failed.requestText).toBe("check this");
+
+  const tampered = state.calls.find((c) => c.slotKey === "s3")!.attempts[0]!;
+  expect(tampered.resultText).toBeUndefined();
+  expect(tampered.resultUnavailable).toBe(true);
+});

@@ -39,7 +39,11 @@ export interface SessionTelemetry extends ViewerDisplay {
 export interface Conversation {
   items: DialogueItem[];
   telemetry: SessionTelemetry;
+  requestText?: string;
+  trailingAssistantText?: string;
 }
+export type VerifiedAnswerRead =
+  { status: "ready"; text: string; replaySourceRunId?: string } | { status: "missing" | "unavailable" };
 
 function activeSession(runDir: string, callId: string) {
   const directory = path.join(workflowRunArtifactsDir(runDir), "transcripts", assertWorkflowRunId(callId), ".sessions");
@@ -72,6 +76,68 @@ function messages(branch: SessionEntry[]): DialogueItem[] {
     if (m.role === "assistant" && m.errorMessage) items.push({ kind: "error", text: m.errorMessage });
   }
   return items;
+}
+
+function firstUserPrompt(branch: SessionEntry[]): string | undefined {
+  for (const entry of branch) {
+    if (entry.type !== "message" || entry.message.role !== "user") continue;
+    const content = entry.message.content;
+    if (typeof content === "string") return content;
+    const parts = content.flatMap((block) => (block.type === "text" ? [block.text] : []));
+    return parts.length ? parts.join("\n") : undefined;
+  }
+  return undefined;
+}
+
+function lastAssistantText(branch: SessionEntry[]): string | undefined {
+  for (let i = branch.length - 1; i >= 0; i -= 1) {
+    const entry = branch[i]!;
+    if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+    const content: unknown = entry.message.content;
+    if (typeof content === "string" && content.trim()) return content;
+    if (Array.isArray(content)) {
+      const parts = content.flatMap((block) =>
+        typeof block === "object" &&
+        block !== null &&
+        "type" in block &&
+        block.type === "text" &&
+        typeof block.text === "string" &&
+        block.text.trim()
+          ? [block.text]
+          : [],
+      );
+      if (parts.length) return parts.join("\n");
+    }
+  }
+  return undefined;
+}
+
+/** Digest-verified read of an attempt's persisted `answerArtifact`. Rejects tampered or mismatched records. */
+export function readVerifiedAnswer(projectRoot: string, attempt: AttemptEvidence): VerifiedAnswerRead {
+  const { runDir, evidenceRunId, callId, record } = attempt;
+  const ref = record.answerArtifact;
+  if (!ref) return { status: "missing" };
+  if (ref.runId !== evidenceRunId) return { status: "unavailable" };
+  try {
+    const read = readWorkflowArtifactRecord(projectRoot, evidenceRunId, ref.artifactId, runDir);
+    if (
+      read.status !== "ready" ||
+      !sameWorkflowArtifactRef(read.record, ref) ||
+      read.record.callId !== callId ||
+      read.record.kind !== "answer"
+    ) {
+      return { status: "unavailable" };
+    }
+    const expectedProvenance = record.replayed ? "replay" : "fresh";
+    if (read.record.provenance !== expectedProvenance) return { status: "unavailable" };
+    return {
+      status: "ready",
+      text: read.bytes.toString("utf8"),
+      ...(read.record.replaySourceRunId ? { replaySourceRunId: read.record.replaySourceRunId } : {}),
+    };
+  } catch {
+    return { status: "unavailable" };
+  }
 }
 
 /** Pi projects edits and retained pre-compaction messages into the context. Only
@@ -115,24 +181,29 @@ export function readConversation(
     telemetry: { status: "unavailable", compactionCount: 0, tokensBefore: [], contextTokens: null },
   };
   try {
+    if (record.replayed) {
+      const answer = readVerifiedAnswer(projectRoot, attempt);
+      if (answer.status !== "ready") return unavailable;
+      return {
+        items: [{ kind: "recorded answer", text: answer.text }],
+        telemetry: {
+          ...unavailable.telemetry,
+          status: "replayed",
+          ...(answer.replaySourceRunId ? { replaySourceRunId: answer.replaySourceRunId } : {}),
+        },
+      };
+    }
+
     let content: string | undefined;
     let display: ViewerDisplay | undefined;
-    if (terminal || record.replayed) {
-      const ref = record.replayed ? record.answerArtifact : record.transcriptArtifact;
+    if (terminal) {
+      const ref = record.transcriptArtifact;
       if (!ref || ref.runId !== evidenceRunId) return unavailable;
       const read = readWorkflowArtifactRecord(projectRoot, evidenceRunId, ref.artifactId, runDir);
       if (read.status !== "ready" || !sameWorkflowArtifactRef(read.record, ref) || read.record.callId !== callId)
         return unavailable;
-      content = read.bytes.toString("utf8");
-      if (record.replayed) {
-        if (read.record.kind !== "answer" || read.record.provenance !== "replay") return unavailable;
-        const origin = read.record.replaySourceRunId;
-        return {
-          items: [{ kind: "recorded answer", text: content }],
-          telemetry: { ...unavailable.telemetry, status: "replayed", ...(origin ? { replaySourceRunId: origin } : {}) },
-        };
-      }
       if (read.record.kind !== "transcript" || read.record.provenance !== "fresh") return unavailable;
+      content = read.bytes.toString("utf8");
     } else {
       display = lookup?.(evidenceRunId, callId);
       content = activeSession(runDir, callId);
@@ -153,8 +224,12 @@ export function readConversation(
     const branch = manager.getBranch();
     const tokensBefore = branch.flatMap((e) => (e.type === "compaction" ? [e.tokensBefore] : []));
     const tokens = display?.contextTokens === undefined ? contextTokens(manager, branch) : display.contextTokens;
+    const requestText = firstUserPrompt(branch);
+    const trailingAssistantText = lastAssistantText(branch);
     return {
       items: messages(branch),
+      ...(requestText !== undefined ? { requestText } : {}),
+      ...(trailingAssistantText !== undefined ? { trailingAssistantText } : {}),
       telemetry: {
         ...display,
         status: "ready",
