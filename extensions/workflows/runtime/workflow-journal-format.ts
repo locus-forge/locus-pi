@@ -9,21 +9,8 @@
  * storage half — run claim, append sink, journal reads, listing, queries and summary — and
  * imports the codec from here.
  *
- * It is deliberately the lower half of the split, the same shape as
- * `workflow-artifact-format.ts`: a format a viewer, a diagnostic and the writer can all
- * agree on without any of them owning the file. Nothing here opens, reads or writes bytes.
- *
- * Validation is NOT verification. `workflowJournalLineProblem` reports the first reason one
- * already-parsed JSON value cannot be a journal line for a given run; it never proves the
- * line describes something that happened.
- *
- * ---------------------------------------------------------------------------
- * The per-kind field matrix, as persisted today
- * ---------------------------------------------------------------------------
- * Every line carries `ts`, `runId` and `kind`. Beyond those three, each event kind has an
- * ALLOWED set (`WORKFLOW_JOURNAL_FIELDS_BY_KIND`, any other field is refused as unknown)
- * and a REQUIRED set (`WORKFLOW_JOURNAL_REQUIRED_FIELDS_BY_KIND`). The two tables below
- * are the contract; this summary exists so a reader can see it without unfolding both.
+ * Every line carries `ts`, `runId` and `kind`. The allowed/required field tables below
+ * reject unknown fields and missing requirements; this summary describes their contract.
  *
  *   kind          required beyond ts/runId/kind
  *   ------------- -----------------------------------------------------------
@@ -48,18 +35,11 @@
  *   - `WorkflowRunSummary.hasJournal` is optional for the same reason.
  *   - `failureCause` absent means `unclassified`, never "it succeeded".
  *
- * And these are hard refusals, not tolerances:
- *
- *   - a field outside its kind's allowed set (cross-kind or unknown) refuses the line;
- *   - `attempt`, `attempts` and `logicalCallId` are a trio: present together or not at all,
- *     with `attempt <= attempts`;
- *   - `groupKeys` must name every group member exactly once (`length === groupTotal`, no
- *     duplicates);
- *   - `activeToolNames` cannot appear when `replayed` is true;
- *   - `choiceDecision` and `continuation` are valid only on their canonical runtime log
- *     line, and that canonical log line is refused without them.
+ * New fields are admitted only on their owning event kinds below.
  */
 
+import { isChoiceRejection, type ChoiceRejection } from "./workflow-return.js";
+import { agentStartupMarkProblem, type AgentStartupMark } from "../../_shared/agent-runtime/session/startup-format.js";
 import { AGENT_FAILURE_CAUSES, type AgentFailureCause } from "../../_shared/agent-runtime/agent-failure-cause.js";
 import {
   assertWorkflowRunId,
@@ -166,7 +146,7 @@ export interface WorkflowRunSummary {
 // ---------------------------------------------------------------------------
 
 export interface WorkflowJournalSink {
-  write(line: WorkflowJournalLine): void; // sync append; never throws into the DSL
+  write(line: WorkflowJournalLine, required?: boolean): void; // required appends propagate failure
 }
 
 export interface WorkflowChoiceDecision {
@@ -178,6 +158,7 @@ export interface WorkflowChoiceDecision {
 }
 
 export interface WorkflowJournalLine {
+  startup?: AgentStartupMark; // Child-launch measurements on runtime log lines.
   /** Optional project error-index projection, supplied by the journal sink. */
   errorLogPath?: string;
   errorLogWarning?: string;
@@ -185,6 +166,7 @@ export interface WorkflowJournalLine {
   errorId?: string;
   outputAcceptance?: AgentOutputAcceptance;
   choiceDecision?: WorkflowChoiceDecision;
+  choiceRejection?: ChoiceRejection;
   ts: string;
   runId: string;
   kind: "phase" | "log" | "group_start" | "group_end" | "agent_queued" | "agent_start" | "agent_end" | "error";
@@ -335,6 +317,15 @@ export function workflowJournalLineProblem(value: unknown, expectedRunId: string
     if (value[requiredField] === undefined) {
       return `Field ${requiredField} is required for ${eventKind} events.`;
     }
+  }
+
+  if (
+    value.startup !== undefined &&
+    (value.source !== "runtime" ||
+      typeof value.callId !== "string" ||
+      agentStartupMarkProblem(value.startup) !== undefined)
+  ) {
+    return "Field startup must be a valid runtime call mark.";
   }
 
   const stringProblem = optionalFieldsProblem(
@@ -529,6 +520,21 @@ export function workflowJournalLineProblem(value: unknown, expectedRunId: string
     )
       return "Field outputAcceptance is invalid.";
   }
+  if (
+    value.choiceRejection !== undefined ||
+    (value.source === "runtime" && value.message === "[workflow:choice-rejected]")
+  ) {
+    const rejection = value.choiceRejection;
+    if (
+      eventKind !== "log" ||
+      value.source !== "runtime" ||
+      value.message !== "[workflow:choice-rejected]" ||
+      typeof value.callId !== "string" ||
+      !value.callId.trim() ||
+      !isChoiceRejection(rejection)
+    )
+      return "Invalid choice rejection record.";
+  }
   if (value.choiceDecision !== undefined) {
     const decision = value.choiceDecision;
     if (
@@ -582,6 +588,7 @@ const AGENT_FAILURE_CAUSE_NAMES: readonly WorkflowAgentFailureCause[] = AGENT_FA
 const WORKFLOW_JOURNAL_FIELDS_BY_KIND = {
   phase: ["phase", "groupId", "groupKind", "groupLabel"],
   log: [
+    "startup",
     "source",
     "phase",
     "message",
@@ -589,6 +596,7 @@ const WORKFLOW_JOURNAL_FIELDS_BY_KIND = {
     "resumeSourceRunSummary",
     "continuation",
     "choiceDecision",
+    "choiceRejection",
     "label",
     "callId",
     "groupId",

@@ -21,6 +21,8 @@ import {
   decodeWorkflowProposal,
   validateWorkflowProposal,
   workflowSchemaSupportsStrictPreference,
+  workflowSchemaHasStringMaxLength,
+  prepareWorkflowHostArguments,
   type WorkflowJSONValue,
   type WorkflowStructuredContract,
   type WorkflowSchemaValidator,
@@ -345,6 +347,12 @@ export function createWorkflowStructuredCall(
     },
     ...(workflowSchemaSupportsStrictPreference(contract.schema)
       ? { constrainedSampling: { type: "json_schema" as const, strict: "prefer" as const } }
+      : {}),
+    ...(workflowSchemaHasStringMaxLength(contract.schema)
+      ? {
+          prepareArguments: (args: unknown) =>
+            accepted !== undefined ? prepareWorkflowHostArguments(contract.schema, args) : args,
+        }
       : {}),
     execute(callId, _normalized, signal) {
       const proposal = calls.get(hostCalls.get(callId) ?? "");

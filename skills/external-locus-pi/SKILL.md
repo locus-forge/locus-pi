@@ -55,10 +55,16 @@ as JSON receipts or invent a missing session file.
 ## Give the user control
 
 Return the concrete command `tmux -L <socket> attach-session -t <session>`.
-Offer read-only viewing with `attach-session -r` when useful. Detaching with
-`Ctrl-b`, then `d`, leaves Pi running. Inside Pi, the user can use `/workflows
-status <runId>`, `/workflows result <runId>` and `/ps` where the agents extension
-is loaded. Return the actual run ID and evidence paths alongside the attachment.
+Once the run starts and its `<runDir>` is known, read `<runDir>/runtime/viewer.json`
+directly from disk (never scrape interactive PTY ANSI output as JSON receipts) and
+relay the complete `url` (including `#<capability>`) immediately alongside the tmux
+attachment command. Offer read-only viewing with `attach-session -r` when useful.
+Detaching with `Ctrl-b`, then `d`, leaves Pi running. Inside Pi, the user can use
+`/workflows status <runId>`, `/workflows view [runId]`, `/workflows result <runId>`
+and `/ps` where the agents extension is loaded. Return the actual run ID and
+evidence paths alongside the attachment, and report finalized
+`<runDir>/runtime/index.html` once the run settles. Viewer errors or closure have
+zero bearing on workflow truth.
 
 After workflow completion, leave the interactive session open for inspection.
 Session closure is separate from workflow cancellation; do not kill a pane to

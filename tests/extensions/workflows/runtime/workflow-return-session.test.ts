@@ -1,3 +1,4 @@
+import { choiceHooks, submitChoices } from "../../../fixtures/workflow-return-acceptance.js";
 /**
  * The `workflow_return` choice contract inside ONE child session: correction, idempotence,
  * conflict, refusal of every non-member value, budget accumulation and the hosts that
@@ -62,7 +63,9 @@ async function runSession(scenario: SessionScenario) {
       reportsDir: path.join(root, "reports"),
       createSession: async () => {
         created += 1;
+        const agent = choiceHooks();
         const session: SdkAgentSessionLike = {
+          agent,
           sessionId: "same-child",
           messages,
           subscribe(listener) {
@@ -79,9 +82,16 @@ async function runSession(scenario: SessionScenario) {
             for (const value of scenario.submissions[prompts.length - 1] ?? []) {
               toolCalls += 1;
               emit({ type: "tool_execution_start", toolName: "workflow_return", toolCallId: `t${toolCalls}` });
-              await controller.tool.execute(`t${toolCalls}`, { value }, abort.signal);
+
               emit({ type: "tool_execution_end", toolName: "workflow_return", toolCallId: `t${toolCalls}` });
             }
+            await submitChoices(
+              agent,
+              controller.tool,
+              scenario.submissions[prompts.length - 1] ?? [],
+              "p" + prompts.length,
+              abort.signal,
+            );
             if (scenario.providerFailure)
               messages.push({ role: "assistant", stopReason: "error", errorMessage: "provider failed after proposal" });
             if (scenario.cancelAfterProposal) abort.abort();
@@ -101,7 +111,7 @@ async function runSession(scenario: SessionScenario) {
           exportToJsonl(target) {
             const file = target ?? path.join(root, "session.jsonl");
             mkdirSync(path.dirname(file), { recursive: true });
-            writeFileSync(file, "{}\n");
+            writeFileSync(file, JSON.stringify({ type: "session", id: "same-child" }) + "\n");
             return file;
           },
           async abort() {},
@@ -133,7 +143,7 @@ async function runSession(scenario: SessionScenario) {
 it("the contract carries only declared choices and the package-owned correction budget", () => {
   assert.equal(
     JSON.stringify(normalizeWorkflowReturnContract({ choices: ["accept", "revise"] })),
-    '{"version":3,"choices":["accept","revise"],"maxAttempts":2}',
+    '{"version":3,"policyRevision":2,"choices":["accept","revise"],"maxAttempts":2}',
   );
   for (const removed of [
     { choices: ["a", "b"], schema: { type: "array" } },
@@ -157,7 +167,7 @@ it("a non-member choice is corrected in the same session with only return tools,
   assert.match(got.prompts[1]!, /value must exactly match one of \["orders","other","complete"\]/u);
   assert.match(got.prompts[1]!, /Reuse your existing evidence/u);
   assert.ok(got.restrictions.length >= 2);
-  assert.ok(got.restrictions.every((names) => JSON.stringify(names) === '["workflow_return"]'));
+  assert.ok(got.restrictions.slice(-2).every((names) => JSON.stringify(names) === '["workflow_return"]'));
   assert.deepEqual(got.result.outputAcceptance, { source: "tool", attempts: 2, toolName: "workflow_return" });
 });
 it("missing return tool use receives one bounded same-session clarification", async () => {

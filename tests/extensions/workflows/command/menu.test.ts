@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { initTheme } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import workflows from "../../../../extensions/workflows/index.js";
 import { createHarness, emit } from "../../../test-harness.js";
 
 const roots: string[] = [];
+initTheme(undefined, false);
 const ROOT_WORKFLOW_OPTIONS = [
   "list — browse available workflows",
   "dashboard — inspect persisted runs and evidence",
@@ -15,7 +17,7 @@ const ROOT_WORKFLOW_OPTIONS = [
   "run — fill the editor for a workflow launch",
   "continue — answer a pending handoff",
   "stop — stop an active run",
-  "skills — install workflow skills for external agents",
+  "doctor — check external workflow skill installations",
 ] as const;
 
 afterEach(() => {

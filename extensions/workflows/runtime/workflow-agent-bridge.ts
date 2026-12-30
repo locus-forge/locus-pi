@@ -7,6 +7,12 @@
  * so tests can mock createSession and prove the wiring.
  */
 
+import {
+  AgentStartup,
+  AgentStartupTimeoutError,
+  captureAgentStartupEpoch,
+  workflowStartupTimeoutMs,
+} from "../../_shared/agent-runtime/session/startup.js";
 import { createWorkflowReturnController } from "./workflow-return.js";
 import type { ExtensionAPI, ExtensionContext, ThinkingLevel } from "../../_shared/host/pi-api.js";
 import { getProjectRoot, getWorkingDirectory } from "../../_shared/host/pi-api.js";
@@ -29,7 +35,7 @@ import { discoverAgentDefinitions } from "../../_shared/agent-runtime/agents.js"
 import { loadModelRolesState } from "../../_shared/model/model-settings.js";
 import { resolveLiveModelDisplay } from "../../_shared/model/live-model-display.js";
 import { workflowSlotKey, WORKFLOW_SHAPED_TRANSPORT_REFUSAL } from "./workflow-agent-contract.js";
-import { workflowAgentLiveRowId, workflowAgentLiveChildRowId } from "./workflow-live.js";
+import { trackWorkflowCallExecution, workflowAgentLiveRowId, workflowAgentLiveChildRowId } from "./workflow-live.js";
 import type {
   WorkflowAgentPreflight,
   WorkflowAgentRunner,
@@ -191,7 +197,32 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
   // it never bleeds across distinct slots. First call = 1 (badge hidden), then 2, 3, ….
   const roundByRowId = new Map<string, number>();
 
-  return async function runWorkflowAgent(req: WorkflowAgentRequest): Promise<WorkflowAgentResult> {
+  const run: WorkflowAgentRunner = async (req, onStartup, epoch): Promise<WorkflowAgentResult> => {
+    const startup = new AgentStartup(workflowStartupTimeoutMs(), onStartup, epoch);
+    try {
+      return { ...(await runWorkflowAgent(req, startup)), startup: [...startup.marks] };
+    } catch (error) {
+      if (!(error instanceof AgentStartupTimeoutError) && !startup.cancelled) throw error;
+      const reason = startup.cancelled ? "Agent run was cancelled during startup." : (error as Error).message;
+      return {
+        ok: false,
+        status: startup.cancelled ? "cancelled" : "failed",
+        failureCause: startup.cancelled ? "cancelled" : "startup-timeout",
+        summary: reason,
+        diagnostics: [reason],
+        executionMode: req.executionMode ?? (req.agent === undefined ? "bare" : "named"),
+        ...(req.agent === undefined ? {} : { agent: req.agent }),
+        workspaceMode: resolveWorkspaceMode({ reqMode: req.workspaceMode, sandbox: req.sandbox }),
+        startup: [...startup.marks],
+      };
+    } finally {
+      startup.close();
+    }
+  };
+
+  return Object.assign(run, { captureStartupEpoch: captureAgentStartupEpoch });
+
+  async function runWorkflowAgent(req: WorkflowAgentRequest, startup: AgentStartup): Promise<WorkflowAgentResult> {
     const projectRoot = getProjectRoot(ctx);
     const executionMode = req.executionMode ?? (req.agent === undefined ? "bare" : "named");
 
@@ -273,8 +304,12 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
     //    runs on, and it decides it BEFORE any child is spawned so a refusal costs
     //    nothing. `modelRoleResolution` continues to travel into the request capsule
     //    and the run-result artifact exactly as it did before.
-    const modelRoles = await loadModelRolesState(getProjectRoot(ctx));
-    const tier = await resolveWorkflowTier({ req, agent, modelRoles, resolveModelFn });
+    startup.mark("model_roles_load_start");
+    const modelRoles = await startup.wait(loadModelRolesState(getProjectRoot(ctx)), signal);
+    startup.mark("model_roles_loaded");
+    startup.mark("model_resolve_start");
+    const tier = await startup.wait(resolveWorkflowTier({ req, agent, modelRoles, resolveModelFn }), signal);
+    startup.mark("model_resolved");
     if (tier.kind === "refused") {
       return {
         ok: false,
@@ -316,6 +351,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
       };
     }
 
+    startup.mark("capability_checked");
     const modelRoleResolution = tier.roleResolution;
     const modelRole =
       req.model === undefined &&
@@ -462,18 +498,19 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
             },
           })
         : undefined;
-    // Injected ONLY for a choice call: a plain child never sees `workflow_return`.
+    // Only choice and schema children get a return tool.
     const returnController =
       req.returnContract === undefined
         ? undefined
         : req.returnContract.version === 4
           ? req.structuredCall?.controller()
-          : createWorkflowReturnController(req.returnContract);
+          : createWorkflowReturnController(req.returnContract, req.onChoiceRejection);
     const customTools = [
       ...(askTool === undefined ? [] : [askTool]),
       ...(returnController?.tool === undefined ? [] : [returnController.tool]),
     ];
     const requestInput = {
+      startup,
       ...(maxTurns === undefined ? {} : { maxTurns }),
       approvalTier,
       allowedTools: req.capabilityMode === "tool-free" ? [] : ["*"],
@@ -564,6 +601,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
       noMcp: permissionMode === "restricted",
     };
     let liveExecution: AgentLiveExecutionHandle | undefined;
+    let releaseLiveExecution: (() => void) | undefined;
     // ONE wall clock per child, and the host receives THE SAME NUMBER the author wrote.
     //
     // What used to happen here: the declared fuse was divided by the turn count, a
@@ -592,6 +630,10 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
       live,
       onLiveExecution: (execution) => {
         liveExecution = execution;
+        if (options.workflowRunId !== undefined && req.callId !== undefined) {
+          releaseLiveExecution?.();
+          releaseLiveExecution = trackWorkflowCallExecution(options.workflowRunId, req.callId, execution);
+        }
       },
       ...(req.maxToolCalls !== undefined ? { maxToolCalls: req.maxToolCalls } : {}),
       ...(childTimeoutMs !== undefined ? { childTimeoutMs } : {}),
@@ -616,16 +658,10 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
     };
     if (signal.aborted) abortFromRun();
     else signal.addEventListener("abort", abortFromRun, { once: true });
-    // ONE deadline, and it is WALL CLOCK: a declared `timeoutMs` includes the time a
-    // human spends answering `workflow_ask`.
-    //
-    // The fuse used to pause during that wait while the host backstop could not,
-    // which is why the backstop needed a 24-hour allowance on top and why the
-    // resulting product overflowed Node's timer. Two clocks that disagree about what
-    // time it is cannot both be the authority, and only one of them can be paused
-    // from this process. So the wait counts, the journal records how long it was, and
-    // an author who wants thinking time excluded declares a timeout that allows for
-    // it — or declares none, which is genuinely unbounded.
+    // A call deadline includes operator wait time. Synchronous cleanup can also
+    // overrun it before the event loop lets the timer fire.
+    const choiceDeadline =
+      req.returnContract?.version === 3 && req.timeoutMs !== undefined ? Date.now() + req.timeoutMs : undefined;
     let cancelFuse: (() => void) | undefined;
     let askWaitStartedAt: number | undefined;
     const fireFuse = (): void => {
@@ -665,15 +701,18 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
         // The fuse below is THIS module's, so the host can only report the cancellation
         // it observed — or return a late success after the fuse already fired. Finalize
         // both status and cause before the envelope is written.
-        finalizeResult: (result) => {
-          if (
-            abortOwner !== "timeout" &&
-            abortOwner !== "ask-unavailable" &&
-            abortOwner !== "ask-evidence-persistence"
-          ) {
-            return result;
-          }
-          const { text: _lateText, ...resultWithoutText } = result;
+        finalizeResult: (observed) => {
+          if (choiceDeadline !== undefined && Date.now() >= choiceDeadline) fireFuse();
+          const result = { ...observed, startup: [...startup.marks] };
+          if (abortOwner === undefined || (abortOwner === "run" && req.returnContract?.version !== 3)) return result;
+          const { text: _lateText, outputAcceptance: _receipt, ...resultWithoutText } = result;
+          if (abortOwner === "run")
+            return {
+              ...resultWithoutText,
+              status: "cancelled",
+              reason: "Agent run was cancelled.",
+              failureCause: "cancelled",
+            };
           return {
             ...resultWithoutText,
             status: "failed",
@@ -687,6 +726,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
         ...(evidenceDestinations !== undefined ? { resultArtifactsDir: evidenceDestinations.resultArtifactsDir } : {}),
       });
     } finally {
+      releaseLiveExecution?.();
       cancelFuse?.();
       signal.removeEventListener("abort", abortFromRun);
     }
@@ -762,29 +802,24 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
     // evidence distinguishes "the peer told us" from "the peer had nothing to tell",
     // and neither is ever replaced by the selector this bridge asked for.
     const executedModel = boundary.executedModel;
-    // An unassigned role is an INTENT to degrade; it becomes a DEGRADATION only once a
-    // child actually RAN on the parent's model. The note is phrased in the past tense
-    // ("the child inherited the parent session model"), so emitting it for a call that
-    // never reached `createSession` — or that built a session and was cancelled before
-    // the child was ever prompted — would put a claim about a child that never ran into
-    // `agent_end`, the result envelope and the run-result artifact: invented execution
-    // evidence in the surfaces this task exists to make trustworthy. `executedModel` is
-    // set only after child kickoff (agent-sdk-host), so it is the honest gate; a created
-    // -but-never-prompted session has an id and must not qualify.
+    // Only a dispatched child has evidence of actually using the inherited model.
     const degradationConfirmed =
       tier.kind === "inherit" && tier.fallback !== undefined && boundary.executedModel !== undefined;
     const result: WorkflowAgentResult = {
       ok: boundary.status === "completed",
-      // A workflow journal status is a closed four-way set. `storage-failed` is the
-      // boundary's honest third notion (finished, unstored) and it lands here as a
-      // failure — the whole sentence, including the answer's whereabouts, is in
-      // `summary`, which is what the operator reads.
+      // Failed storage must never leave an exhausted choice eligible for substitution.
       status: (boundary.status === "storage-failed" ? "failed" : boundary.status) as WorkflowAgentResult["status"],
       summary: boundary.reason,
       // Carried, never re-derived: the host declared the cause where it was known.
-      ...(boundary.failureCause !== undefined ? { failureCause: boundary.failureCause } : {}),
+      ...(boundary.status === "storage-failed" && req.returnContract?.version === 3
+        ? { failureCause: "output-protocol-unknown" as const }
+        : boundary.failureCause !== undefined
+          ? { failureCause: boundary.failureCause }
+          : {}),
       ...(boundary.text !== undefined ? { text: boundary.text } : {}),
-      ...(boundary.outputAcceptance === undefined ? {} : { outputAcceptance: boundary.outputAcceptance }),
+      ...(boundary.status === "completed" && boundary.outputAcceptance
+        ? { outputAcceptance: boundary.outputAcceptance }
+        : {}),
       diagnostics: [...(degradationConfirmed ? [tier.fallback!] : []), ...boundary.diagnostics, ...askNotes],
       ...(boundary.evidence !== undefined ? { evidence: boundary.evidence } : {}),
       ...resultIdentity,
@@ -809,7 +844,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
       ...(boundary.activeToolNames === undefined ? {} : { activeToolNames: boundary.activeToolNames }),
     };
     return result;
-  };
+  }
 }
 
 /** Who is asking, in the operator's terms — rendered above the question body so

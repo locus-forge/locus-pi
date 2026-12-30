@@ -2,10 +2,10 @@
 title: Launch and operate a workflow
 type: guide
 status: active
-updated: "2026-10-06T17:57:00Z"
-source_commit: "94268a7fa802"
-update_event: "review_refresh"
-context: "changes=XL task=T-148"
+updated: "2026-11-19T23:00:57Z"
+source_commit: "7dc0e52d82f6"
+update_event: "user_request"
+context: "changes=clean files=0"
 description: "Consolidate workflow contracts at their owning pages and repair outdated guidance."
 ---
 
@@ -58,14 +58,9 @@ added by the writer when needed. A missing readable copy falls back to the envel
 a conflicting copy reports an invalid result. Without a readable envelope, an
 orphan Markdown copy is not accepted. Readback never repairs or rewrites either file.
 
-A run that ends badly and produced **no** prose result — a script returning a
-structured `{ ok: false }` is the common case — gets the same treatment against a
-different command. Its verdict line carries the failure summary and is clipped
-like any other, so the digest and the panel add
-`read the full reason: /workflows status <runId>`, which prints the structured
-result the reason actually lives in. `/workflows result` is deliberately not
-offered there: it refuses a non-prose result, so pointing at it would send the
-operator to a dead end.
+If a failed run has no prose result, use `/workflows status <runId>` to browse
+its stages and evidence in the interactive terminal. Read the full failure in the
+run's `runtime/result.json`. `/workflows result` requires a prose result.
 
 `/workflows result` and `/workflows status` accept the short run suffix every
 surface prints (`run #98cc` → `/workflows result 98cc`), `last` for the newest run,
@@ -99,11 +94,25 @@ See [replay details](replay.md) and [operator handoffs](recovery-and-continuatio
 
 `/workflows` is the canonical visible workflow command. Bare `/workflows`
 opens its command menu with all nine exact verbs — `list`, `dashboard`, `info`,
-`status`, `result`, `run`, `continue`, `stop`, and `skills` — and a description beside
+`status`, `result`, `run`, `continue`, `stop`, and `doctor` — and a description beside
 each verb when interactive select is available in TUI; RPC, headless hosts, and
 TUI without select receive the same help as a typed command fallback. Direct typed forms such as
 `/workflows run <name>` remain available. `/workflow-stop` remains the one
 emergency compatibility alias; every other operation uses `/workflows`.
+
+Use `/workflows status` after a warning to clear the previous panel and inspect run evidence.
+Live progress stays visible. A built-in command such as `/settings` or a third-party
+command outside the workflow lifecycle leaves a stale workflow warning visible.
+Press Escape to dismiss an unpinned warning. Pi still handles Escape normally, and the
+warning's record and run details remain available.
+
+Pi may wait to run a workflow command you enter while another command is still running.
+If an unpinned workflow error panel appears during that wait, it can disappear when your
+command starts. Your command still runs. For a failed run, `/workflows status <runId>` opens
+the run and its stages. The full error stays in that run's `runtime/result.json`:
+`.locus-pi/runs/<runId>/` for a root run, or `attempts/<runId>/` (a `--resume` attempt) and
+`children/<runId>/` (a saved child) inside the original run's folder. The project error log
+`.locus-pi/logs/errors.jsonl` keeps a shortened message.
 
 #### Start from the catalog
 
@@ -151,13 +160,16 @@ strips unknown properties, or converts legacy text into JSON.
 /workflows dashboard              persisted run → stage → evidence viewer
 /workflows info [name]            explain discovery, metadata, trust, DSL, agents, and model routing
 /workflows status [runId]         interactive persisted viewer and stage evidence
+/workflows view source <name|path> build an offline pre-run HTML graph preview without executing JS
+/workflows view [live|snapshot] [runId|last]  open live/historical loopback viewer or write runtime/index.html
 /workflows result [runId|last]    whole text the run finished with, scrollable and untruncated
 /workflows run live-smoke         start one background workflow (returns editor)
 /workflows run live-smoke --workspace-dir tmp/reviews/review-1 <input>  select a fresh project-relative workspace
 /workflows run live-smoke -- --resume literal request  pass option-looking input unchanged
 /workflows continue <runId>       answer and continue an actionable handoff
 /workflows stop [runId|last]      request cancellation; terminal state follows settlement
-/workflows skills status         inspect external-agent skill links
+/workflows doctor                check external skill links and show scoped actions
+/workflows doctor recovery       read the last incomplete Doctor rollback
 /workflows run live-smoke --resume <runId>  replay that run's recorded agent calls (see "Resume and replay")
 /workflows run live-smoke --force          reclaim a leaked lease only when terminal evidence proves the prior run settled
 /workflows run plan --no-operator <input>   unattended launch: any operator-input request fails closed
@@ -279,14 +291,15 @@ them.
 
 The project-local state map is:
 
-| Path                               | Owner and cleanup meaning                                                                                                                             |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.locus-pi/workflows/`             | Saved workflow definitions. Deleting it deletes user-authored workflows.                                                                              |
-| `.locus-pi/workspaces/`            | Default/named working directories. Remove one only after its run has settled and its files are no longer needed.                                      |
-| `.locus-pi/runs/`                  | Run evidence, journals, results, artifacts, children, and attempts. Removing it loses inspection/resume evidence; it does not release a live process. |
-| `.locus-pi/workflow-state/`        | Workspace leases, reclaim guards, and saved-child checkpoints. Empty lease namespaces are rebuildable; checkpoints are durable reuse state.           |
-| `.locus-pi/workflow-output-state/` | Historical output-lease records; no new runs allocate them.                                                                                           |
-| `.locus-pi/logs/errors.jsonl`      | Shared host error journal. Deleting the journal loses diagnostics but does not change ownership.                                                      |
+| Path                               | Owner and cleanup meaning                                                                                                                                                                                                   |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.locus-pi/workflows/`             | Saved workflow definitions. Deleting it deletes user-authored workflows.                                                                                                                                                    |
+| `.locus-pi/workspaces/`            | Default/named working directories. Remove one only after its run has settled and its files are no longer needed.                                                                                                            |
+| `.locus-pi/previews/`              | Offline pre-run workflow source HTML previews (`workflows/<previewId>/index.html`). Disposable; regenerate anytime.                                                                                                         |
+| `.locus-pi/runs/`                  | Run evidence, journals, results, artifacts, `runtime/viewer.json` (live `0o600`), `runtime/index.html` snapshots, children, and attempts. Removing it loses inspection/resume evidence; it does not release a live process. |
+| `.locus-pi/workflow-state/`        | Workspace leases, reclaim guards, and saved-child checkpoints. Empty lease namespaces are rebuildable; checkpoints are durable reuse state.                                                                                 |
+| `.locus-pi/workflow-output-state/` | Historical output-lease records; no new runs allocate them.                                                                                                                                                                 |
+| `.locus-pi/logs/errors.jsonl`      | Shared host error journal. Deleting the journal loses diagnostics but does not change ownership.                                                                                                                            |
 
 Only `workflow-state` allocates active leases. Retained `workflow-output-state`
 records remain historical evidence; the runtime neither migrates them nor uses
@@ -383,11 +396,11 @@ The caller interprets only terminal records whose `message.role` is `custom` and
 whose `message.customType` is `locus-workflow-run`, then branches on
 `message.details.eventKind`:
 
-| Event               | Meaning                                                                                                                |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `workflow_start`    | Accepted run identity plus absolute `runDir`, `journalPath`, and canonical expected `resultPath`.                      |
-| `workflow_rejected` | Typed pre-start refusal with a closed `code`; no run identity was created.                                             |
-| `workflow_end`      | Authoritative `workflowStatus`, run paths, and `resultPersisted` truth after the background run and callbacks settled. |
+| Event               | Meaning                                                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `workflow_start`    | Accepted run identity plus absolute `runDir`, `journalPath`, canonical expected `resultPath`, and optional `viewerUrl`.       |
+| `workflow_rejected` | Typed pre-start refusal with a closed `code`; no run identity was created.                                                    |
+| `workflow_end`      | Authoritative `workflowStatus`, run paths, optional finalized `viewerHtmlPath`, and `resultPersisted` truth after settlement. |
 
 The skill requires either `workflow_start` or `workflow_rejected` within 30
 seconds. That is a caller policy, not a second runtime protocol. After start,
@@ -545,6 +558,8 @@ Open the group README: it links the original launch, workspace, saved children, 
     result.json            terminal result, run metadata, and bounded finalization errors
     replay.ndjson          replay records when the source is eligible
     script-<sha256>.workflow.mjs
+    viewer.json            0o600 live loopback viewer URL while running (removed on settlement)
+    index.html             atomic initial and finalized static HTML run snapshot
     artifacts/             answers, transcripts, result envelopes, inputs, and publications
   children/<runId>/         separate outputs/ and runtime/ for each saved child
   attempts/<runId>/         separate outputs/ and runtime/ for each resume attempt

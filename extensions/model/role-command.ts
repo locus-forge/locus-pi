@@ -22,7 +22,7 @@ import {
   ModelRoleSelectorComponent,
   roleSummaries,
 } from "./model-role-selector.js";
-import { notifyBenignInteractionEnd, publishModelRoleStatus } from "./operator-surface.js";
+import { notifyBenignInteractionEnd } from "./operator-surface.js";
 import { modelRoleFallbackBlock, type ModelRoleSessionFacts } from "./operator-ui.js";
 import { applyModelRole } from "./role-apply.js";
 
@@ -31,7 +31,6 @@ export async function runModelUi(pi: ExtensionAPI, ctx: ExtensionContext): Promi
   if (models.length === 0) {
     const state = await loadModelRolesState(getProjectRoot(ctx));
     const summaries = roleSummaries(state);
-    publishModelRoleStatus(ctx, summaries);
     setOperatorWidget(
       ctx,
       "model-roles",
@@ -58,7 +57,6 @@ async function showModelRoleSelector(pi: ExtensionAPI, ctx: ExtensionContext, mo
   const state = await loadModelRolesState(getProjectRoot(ctx));
   const summaries = roleSummaries(state);
   if (ctx.mode !== "tui" || ctx.hasUI === false || !ctx.ui.custom) {
-    publishModelRoleStatus(ctx, summaries);
     setOperatorWidget(
       ctx,
       "model-roles",
@@ -73,7 +71,6 @@ async function showModelRoleSelector(pi: ExtensionAPI, ctx: ExtensionContext, mo
   const currentSelector = ctx.model ? modelSelector(ctx.model) : undefined;
   const rows = buildModelRows(models, state, currentSelector);
   if (rows.length === 0) return;
-  publishModelRoleStatus(ctx, summaries);
   try {
     await requestInlineOperatorInteraction<void>(
       ctx,

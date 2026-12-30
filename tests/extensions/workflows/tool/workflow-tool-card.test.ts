@@ -56,7 +56,7 @@ function render(
   const component = tool.renderResult!(result, options, renderTheme, context);
   const lines = component.render(width);
   component.dispose?.();
-  return lines;
+  return [...lines];
 }
 
 function plain(lines: readonly string[]): string[] {

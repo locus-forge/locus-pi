@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { formatTokenCount } from "./agent-live-panel.js";
+export const SIDE_CHAT_STATUS = "locus-side-chat";
 const BAR_BACKGROUND = "\u001b[48;2;42;27;61m";
 const BAR_FOREGROUND = "\u001b[38;2;222;201;255m";
 const BAR_RESET = "\u001b[0m";

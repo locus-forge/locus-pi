@@ -46,7 +46,7 @@ it.each([
   [12_000, "12s"],
   [84_000, "1m24s"],
   [3_720_000, "1h2m"],
-  [90_000_000, "25h"],
+  [90_000_000, "1d1h"],
 ])("shows elapsed duration at %i ms", (elapsed, expected) => {
   expect(commandCenterTime(workflow({ startedAt: 1_000 }), 1_000 + elapsed)).toBe(expected);
 });
@@ -119,7 +119,6 @@ it.each([80, 173])("puts time after status at width %i and updates without chang
   expect(plain(center.render(width))).toMatch(/running\s+1m26s/);
   expect(center.selectedKey).toBe(key);
   for (const line of frame) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-  center.dispose();
 });
 it("keeps time in details even when a very compact tree has no time column", () => {
   vi.useFakeTimers();
@@ -130,17 +129,29 @@ it("keeps time in details even when a very compact tree has no time column", () 
   center.render(40);
   center.handleInput("\t");
   expect(plain(center.render(40))).toContain("Result received: 12s ago");
-  center.dispose();
 });
 it("ticks only while the center is visible and stops on select, suspend and dispose", async () => {
   vi.useFakeTimers();
   const repaint = vi.fn();
-  const tui = { requestRender: repaint, setLayoutRoot() {}, setFocus() {} } as unknown as TUI & {
+  let focus!: Component;
+  const tui = {
+    requestRender: repaint,
+    setLayoutRoot() {},
+    setFocus(c: Component) {
+      focus = c;
+    },
+  } as unknown as TUI & {
     setLayoutRoot(c: Component): void;
   };
   agentLiveStore.beginExecution({ id: "a", label: "Count" });
   const screen = new AgentScreen(tui, vi.fn());
-  screen.list();
+  screen.list("", { initialTab: "sessions" });
+  expect(vi.getTimerCount()).toBe(0);
+  focus.handleInput?.("1");
+  expect(vi.getTimerCount()).toBe(1);
+  focus.handleInput?.("2");
+  expect(vi.getTimerCount()).toBe(0);
+  focus.handleInput?.("1");
   screen.list();
   expect(vi.getTimerCount()).toBe(1);
   repaint.mockClear();
@@ -152,6 +163,32 @@ it("ticks only while the center is visible and stops on select, suspend and disp
   screen.suspend();
   expect(vi.getTimerCount()).toBe(0);
   screen.list();
+  screen.dispose();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("pauses the clock in read-only history and resumes it once on return", () => {
+  vi.useFakeTimers();
+  let focus!: Component;
+  const tui = {
+    requestRender() {},
+    setLayoutRoot() {},
+    setFocus(component: Component) {
+      focus = component;
+    },
+  } as unknown as TUI & { setLayoutRoot(c: Component): void };
+  agentLiveStore.beginExecution({ id: "a", label: "Original" });
+  agentLiveStore.beginExecution({ id: "a", label: "Replacement" });
+  const screen = new AgentScreen(tui, vi.fn());
+  screen.list();
+  const menu = focus;
+  menu.render(120);
+  menu.handleInput?.("\r");
+  expect(focus).not.toBe(menu);
+  expect(vi.getTimerCount()).toBe(0);
+  focus.handleInput?.("\x1b");
+  expect(focus).toBe(menu);
+  expect(vi.getTimerCount()).toBe(1);
   screen.dispose();
   expect(vi.getTimerCount()).toBe(0);
 });

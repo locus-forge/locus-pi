@@ -31,38 +31,6 @@ reason = "Workflow output separation (2026-09-28): host composition wires the in
 trigger = "Further location or lease wiring must move a cohesive operation to admission, finalization or the location-state owner instead of enlarging this exception."
 
 [[exceptions]]
-path = "tests/extensions/workflows/runtime"
-rule = "directory-files"
-ceiling = 53
-owner = "workflows runtime tests"
-reason = "Runtime behavior tests mirror their production owner; T-218 (2026-09-12) added one test file per extracted owner and closed at 53 direct files."
-trigger = "T-218 is closed: a 54th file needs its own owner review (a new production owner, or a sub-directory for a stable test family such as replay or return)."
-
-[[exceptions]]
-path = "tests/shared/agent-runtime"
-rule = "directory-files"
-ceiling = 16
-owner = "shared agent runtime tests"
-reason = "Shared agent runtime tests intentionally mirror the named shared production layer."
-trigger = "Split when the directory exceeds 12 direct files or a stable agent-runtime sub-owner gains four tests."
-
-[[exceptions]]
-path = "extensions/workflows/runtime"
-rule = "directory-files"
-ceiling = 44
-owner = "workflows runtime"
-reason = "T-218 (2026-09-12) extracted single-owner modules (execution state, groups, agent contract/call/attempt/output/model, fusion, journal format, snapshot, workspace, admission, resume, saved child, finalization) out of the runtime/runner/journal/bridge monoliths and closed at 44 direct files."
-trigger = "T-218 is closed: a 45th file is a new owner and needs its own review (ledger entry, negative import test) or a sub-directory."
-
-[[exceptions]]
-path = "scripts"
-rule = "directory-files"
-ceiling = 16
-owner = "repository gates"
-reason = "T-218 W1 (2026-09-12) adds scripts/check-topology.mjs, the size-ratchet entry that check:push runs."
-trigger = "A new gate script beyond 16 files needs review; consolidate gate entry points before adding more."
-
-[[exceptions]]
 path = "extensions/workflows/runtime/workflow-workspace.ts"
 rule = "code-lines"
 ceiling = 652
@@ -133,14 +101,6 @@ ceiling = 630
 owner = "workflow source value-use tests"
 reason = "T-218 W15: provenance/value-use acceptance table moved out of the authoring contract suite."
 trigger = "Above 630 lines, split by rule family."
-
-[[exceptions]]
-path = "tests/extensions/workflows/operator"
-rule = "directory-files"
-ceiling = 12
-owner = "workflow operator surface tests"
-reason = "T-218 W16 (2026-09-12): the 2579-line progress suite is partitioned by owner (render, surfaces, state, install)."
-trigger = "Above 12 files, revisit the operator test layout."
 
 [[exceptions]]
 path = "tests/extensions/workflows/operator/workflow-progress-render.test.ts"

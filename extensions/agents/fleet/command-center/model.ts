@@ -13,10 +13,11 @@ import { formatDuration } from "../../../_shared/agent-runtime/agent-live-panel.
 
 export interface CenterRow {
   key: string;
-  kind: "project" | "workflow" | "agent" | "gap";
+  kind: "main" | "side" | "project" | "workflow" | "agent" | "gap";
   text: string;
   agent?: AgentActivity;
   workflow?: WorkflowActivity;
+  sideStatus?: string;
   projectPath?: string;
   repositoryRoot?: string;
   launchRoots?: string[];
@@ -228,4 +229,33 @@ export function commandCenterRows(
       (hasNext(row.depth) ? "├─" : "└─");
   }
   return rows;
+}
+
+/** The main conversation is a navigation destination, never an execution row. */
+const mainConversationRow: CenterRow = { key: "main", kind: "main", text: "Main conversation" };
+
+/** Navigation projection: main and optional side-chat destinations lead the activity tree. */
+export function commandCenterNavigationRows(
+  store: ActivityStore = activityStore,
+  contexts: ProjectContexts = new Map(),
+  sideStatus?: string,
+): CenterRow[] {
+  const navigation: CenterRow[] = [mainConversationRow];
+  const status =
+    sideStatus === undefined
+      ? undefined
+      : clean(sideStatus)
+          .replace(/\s*\n\s*/g, " ")
+          .trim() || undefined;
+  if (status !== undefined) {
+    navigation.push({
+      key: "side",
+      kind: "side",
+      sideStatus: status,
+      text: `Side chat  [${status}]`,
+    });
+  }
+  const activity = commandCenterRows(store, contexts);
+  if (activity.length === 0) return navigation;
+  return [...navigation, { key: "gap:main", kind: "gap", text: "" }, ...activity];
 }

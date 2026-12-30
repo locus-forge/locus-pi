@@ -15,6 +15,19 @@ afterEach(async () => {
 });
 
 describe("extension layer checker negative rules", () => {
+  it.each(["skills-fs", "skills-destinations"])("keeps %s internal to the workflows feature", async (module) => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, CROSS_FEATURE_READER),
+      `\nimport "../workflows/command/skill-doctor/${module}.js";\n`,
+    );
+    await expectRule(root, "rule 6 (feature-internal facade)");
+  });
+  it("keeps the side chat SDK session internal to agents", async () => {
+    const root = await extensionFixture();
+    await appendFile(path.join(root, "extensions/model/index.ts"), '\nimport "../agents/side-chat/session.js";\n');
+    await expectRule(root, "rule 6 (feature-internal facade)");
+  });
   it("keeps Command Center row and repository projection behind the agents facade", async () => {
     const root = await extensionFixture();
     await appendFile(
@@ -62,14 +75,36 @@ describe("extension layer checker negative rules", () => {
     );
     await expectRule(root, "rule 7 (pure modules)");
   });
-  it.each(["source/profiles/workflow-source-dataflow", "source/profiles/workflow-source-profile"])(
-    "rejects cross-feature imports of %s",
-    async (owner) => {
-      const root = await extensionFixture();
-      await appendFile(path.join(root, CROSS_FEATURE_READER), `\nimport "../workflows/${owner}.js";\n`, "utf8");
-      await expectRule(root, "rule 6 (feature-internal facade)");
-    },
-  );
+  it.each([
+    "visualizer/sessions",
+    "visualizer/graph",
+    "visualizer/render/scene",
+    "visualizer/analysis/annotations",
+    "visualizer/browser/dialogue",
+    "visualizer/browser/inspector-structure",
+    "visualizer/browser/markdown",
+    "visualizer/browser/run-path",
+    "visualizer/pi/export",
+    "visualizer/render/diagram",
+    "visualizer/render/run-scene",
+    "visualizer/render/text",
+    "visualizer/analysis/decisions",
+    "visualizer/analysis/iterations",
+    "visualizer/render/routes",
+    "visualizer/render/geometry",
+    "visualizer/render/control",
+    "visualizer/browser/canvas",
+    "visualizer/browser/inspector",
+    "visualizer/server",
+    "visualizer/run/lifecycle",
+    "visualizer/pi/surface",
+    "source/profiles/workflow-source-dataflow",
+    "source/profiles/workflow-source-profile",
+  ])("rejects cross-feature imports of %s", async (owner) => {
+    const root = await extensionFixture();
+    await appendFile(path.join(root, CROSS_FEATURE_READER), `\nimport "../workflows/${owner}.js";\n`, "utf8");
+    await expectRule(root, "rule 6 (feature-internal facade)");
+  });
   it.each(["agent-output-admission", "agent-output-contract"])(
     "rejects feature imports from nested output owner %s",
     async (name) => {
@@ -88,6 +123,15 @@ describe("extension layer checker negative rules", () => {
     await rm(path.join(root, owner));
     await expectRule(root, "rule 3 (complete ownership)");
   });
+  it.each(["startup", "startup-format"])("keeps %s below feature policy", async (owner) => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, `extensions/_shared/agent-runtime/session/${owner}.ts`),
+      '\nimport "../../../workflows/index.js";\n',
+    );
+    await expectRule(root, "rule 1 (no upward import)");
+  });
+
   it("rejects a shared module importing feature code", async () => {
     const root = await extensionFixture();
     await appendFile(
@@ -128,6 +172,15 @@ describe("extension layer checker negative rules", () => {
     );
 
     await expectRule(root, "rule 2 (layer order)");
+  });
+
+  it("keeps command admission independent of feature policy", async () => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, "extensions/_shared/operator/command-ui/admission.ts"),
+      '\nimport "../../../workflows/index.js";\n',
+    );
+    await expectRule(root, "rule 1 (no upward import)");
   });
 
   it("rejects an unowned shared module", async () => {
@@ -313,6 +366,13 @@ describe("extension layer checker negative rules", () => {
     );
 
     await expectClean(root);
+  });
+
+  it("keeps the sessions pure presentation model free of host filesystem builtins", async () => {
+    const root = await extensionFixture();
+    await appendFile(path.join(root, "extensions/agents/sessions/model.ts"), '\nimport "node:fs";\n', "utf8");
+
+    await expectRule(root, "rule 7 (pure modules)");
   });
 });
 

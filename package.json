@@ -1,6 +1,6 @@
 {
   "name": "@locus-forge/locus-pi",
-  "version": "0.14.1",
+  "version": "0.16.4-next.1",
   "type": "module",
   "description": "Dynamic workflows for Pi: reusable multi-agent workflows with configurable model roles.",
   "license": "MIT",
@@ -44,13 +44,13 @@
     "check:fast": "npm run check:manifests && npm run check:layers && npm run check:workflow-source && npm run typecheck && npm run check:pi-host && npm test",
     "check:generated": "tsx scripts/build-public-catalogs.ts --check",
     "check:layers": "tsx scripts/check-extension-layers.ts",
-    "check:links": "tsx scripts/check-markdown-links.ts",
+    "check:links": "tsx scripts/checks/markdown-links.ts",
     "check:manifests": "tsx scripts/check-extension-manifests.ts",
-    "check:pull-request": "tsx scripts/check-pull-request-policy.ts",
+    "check:pull-request": "tsx scripts/checks/pull-request-policy.ts",
     "check:push": "npm run check && npm run check:topology && npm run pack:json > /dev/null",
-    "check:topology": "node scripts/check-topology.mjs",
-    "check:release": "tsx scripts/check-release-metadata.ts",
-    "check:repository": "tsx scripts/check-repository.ts",
+    "check:topology": "node scripts/checks/topology.mjs",
+    "check:release": "tsx scripts/checks/release-metadata.ts",
+    "check:repository": "tsx scripts/checks/repository.ts",
     "check:workflow-source": "tsx scripts/check-workflow-source-shape.ts",
     "format": "prettier --write --ignore-unknown .",
     "format:check": "prettier --check --ignore-unknown .",
@@ -59,14 +59,16 @@
     "pack:json": "npm pack --dry-run --json --ignore-scripts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:live": "tsx tests/manual/choice-live/run.ts",
     "pack:dry": "npm pack --dry-run --ignore-scripts",
-    "check:pi-host": "node scripts/check-pi-host-version.mjs",
+    "check:pi-host": "node scripts/pi-host/check.mjs",
     "test:host-loading": "vitest run tests/contracts/host/selective-package-loading.test.ts",
-    "sync:pi-host": "node scripts/sync-pi-host-version.mjs"
+    "sync:pi-host": "node scripts/pi-host/sync.mjs"
   },
   "dependencies": {
     "@ast-grep/lang-python": "^0.0.6",
-    "@ast-grep/napi": "^0.43.0"
+    "@ast-grep/napi": "^0.43.0",
+    "smol-toml": "^1.9.1"
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": ">=1.3.0",
@@ -77,17 +79,18 @@
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.4.0",
-    "@earendil-works/pi-ai": "1.4.0",
-    "@earendil-works/pi-coding-agent": "1.4.0",
-    "@earendil-works/pi-tui": "1.4.0",
+    "@earendil-works/pi-agent-core": "1.11.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.11.0",
+    "@earendil-works/pi-tui": "1.11.0",
     "@sinclair/typebox": "^0.34.41",
     "@types/node": "^24.0.0",
     "lint-staged": "^16.4.0",
     "prettier": "^3.9.5",
     "tsx": "^4.20.0",
     "typescript": "^5.8.0",
-    "vitest": "4.1.12"
+    "vitest": "4.1.12",
+    "yaml": "2.9.0"
   },
   "files": [
     "dist/public-catalogs.json",
@@ -112,7 +115,8 @@
     "*.{js,mjs,cjs,ts,tsx,json,md,yml,yaml}": "prettier --write --ignore-unknown"
   },
   "overrides": {
-    "undici@8.10.2": "8.12.2",
-    "minimatch@10.2.6": "11.0.1"
+    "@earendil-works/pi-coding-agent@1.11.0": {
+      "semver@7.8.5": "7.8.6"
+    }
   }
 }

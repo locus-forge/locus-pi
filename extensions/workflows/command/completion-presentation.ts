@@ -6,6 +6,7 @@ import { WORKFLOW_RESULT_CUSTOM_TYPE, WORKFLOW_RUN_CUSTOM_TYPE } from "./receipt
 import type { RunWorkflowScriptResult } from "../runtime/workflow-runner.js";
 import { WORKFLOW_SAVED_SOURCE_RELATIVE_ROOT } from "../runtime/workflow-run-layout.js";
 import type { WorkflowDispositionProjection, WorkflowResultPersistence } from "../runtime/workflow-result.js";
+import { formatTerminalViewerLines } from "../visualizer/index.js";
 
 /** Link to persisted evidence without interpreting the workflow's own result object. */
 export function workflowResultNavigation(
@@ -56,9 +57,16 @@ export function registerWorkflowTranscriptRenderers(pi: ExtensionAPI): void {
     if (typeof message.content !== "string") return undefined;
     if (message.details?.eventKind === "workflow_start" && typeof message.details.displayLabel === "string") {
       const label = compactTranscriptText(message.details.displayLabel).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+      const viewerUrl = detailText(message.details.viewerUrl);
       return {
         invalidate() {},
-        render: (width: number) => [truncateToWidth(`● workflow ${label} started`, Math.max(1, width))],
+        render: (width: number) => {
+          const safeWidth = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 80;
+          return [
+            truncateToWidth(`● workflow ${label} started`, safeWidth),
+            ...(viewerUrl === undefined ? [] : formatTerminalViewerLines("Live view", viewerUrl, safeWidth)),
+          ];
+        },
       };
     }
     const title = workflowRunTitle(message.details?.eventKind);
@@ -154,7 +162,7 @@ class WorkflowTranscriptCard implements CustomUiComponent {
     private readonly decorateDigest: boolean,
   ) {}
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     const safeWidth = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1;
     const contentWidth = Math.max(1, safeWidth - Math.max(0, this.outputPad) * 2);
     const content = this.decorateDigest

@@ -490,18 +490,22 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
   });
   const currentPhase = (): string | undefined => groups.currentPhase();
 
-  function emit(line: WorkflowJournalLine): void {
+  function emit(line: WorkflowJournalLine, required = false): void {
+    // Saved choices require an acknowledged append. Other telemetry stays best effort.
+    const deciding = line.choiceDecision !== undefined;
+    if (deciding) options.signal?.throwIfAborted();
+    try {
+      journal?.write(line, required);
+    } catch (error) {
+      if (required) throw error;
+    }
     journalMirror.push(line);
     try {
-      journal?.write(line);
+      onEvent?.(required ? structuredClone(line) : line);
     } catch {
-      // never throw into the DSL
+      // A progress observer cannot replace the execution outcome.
     }
-    try {
-      onEvent?.(line);
-    } catch {
-      // never throw into the DSL
-    }
+    if (deciding) options.signal?.throwIfAborted();
   }
 
   /**

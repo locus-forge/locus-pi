@@ -1,3 +1,4 @@
+import { choiceHooks } from "../../../fixtures/workflow-return-acceptance.js";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -96,9 +97,12 @@ function fakeSession(
 ): SdkAgentSessionLike {
   const exportDir = mkdtempSync(path.join(tmpdir(), "locus-shaped-transport-export-"));
   let listener: ((event: SdkAgentSessionEventLike) => void) | undefined;
+  const agent = choiceHooks();
   let activeTools = (options?.customTools ?? []).map((tool) => tool.name);
   return {
     sessionId: "shaped-transport-child",
+    agent,
+    async abort() {},
     subscribe(fn) {
       listener = fn;
       return () => {
@@ -112,6 +116,10 @@ function fakeSession(
       activeTools = [...names];
     },
     async prompt() {
+      await agent.prepareRequest?.({
+        context: { tools: options?.customTools, messages: [{ role: "system", toolsAdded: options?.customTools }] },
+      });
+      await agent.finishTurn?.({ message: { stopReason: "stop", content: [] }, toolResults: [] });
       listener?.({ type: "agent_end", willRetry: false });
     },
     getSessionStats() {
@@ -122,7 +130,7 @@ function fakeSession(
     },
     exportToJsonl(outputPath) {
       const target = outputPath ?? path.join(exportDir, "session.jsonl");
-      writeFileSync(target, "{}\n", "utf8");
+      writeFileSync(target, JSON.stringify({ type: "session", id: "shaped-transport-child" }) + "\n", "utf8");
       return target;
     },
     dispose() {},
@@ -202,7 +210,7 @@ describe("choice call on a transport that cannot host session tools", () => {
 
     // It is NOT refused by the bridge — this fake child never submits a receipt, so the
     // host's own acceptance path owns whatever happens next; a child was started.
-    expect(result.failureCause).not.toBe("output-contract-unavailable");
+    expect(result.failureCause).toBe("output-contract-exhausted");
     expect(probe.captured).toHaveLength(1);
   });
 });
