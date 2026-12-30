@@ -234,18 +234,15 @@ export class WorkflowProgressComponent implements CustomUiComponent {
 
   /** Pull-based projection. Never serves a cached frame — the cache is only a comparison baseline. */
   #project(width: number): string[] {
-    if (this.done?.status === "failed" && this.options.separateFailureNotice) {
-      setViewerExternalRows(WORKFLOW_VIEWER_RESERVATION_OWNER, 0);
-      return [];
-    }
     const liveViewerLines =
       this.done === undefined && this.options.viewerUrl !== undefined
         ? formatTerminalViewerLines("Live view", this.options.viewerUrl, width, {
             plain: this.theme.fg === undefined && this.theme.bg === undefined,
           })
         : [];
-    if (this.options.compactActivity) {
-      const actionable = this.done !== undefined && this.done.status !== "completed";
+    const hideFailure = this.done?.status === "failed" && this.options.separateFailureNotice;
+    if (this.options.compactActivity || hideFailure) {
+      const actionable = !hideFailure && this.done !== undefined && this.done.status !== "completed";
       const lines = actionable
         ? [
             truncate(`${workflowProgressDonePresentation(this.done!.status).marker} ${this.done!.summary}`, width),
@@ -368,13 +365,13 @@ export class WorkflowProgressComponent implements CustomUiComponent {
   private renderHeader(width: number, rows: AgentLiveRow[]): string {
     const headerStatus: WorkflowProjectedStatus | "running" = this.done?.status ?? "running";
     const headerLabel = workflowProgressStatusLabel(headerStatus);
+    const replayedCount = this.journal.filter((line) => line.kind === "agent_end" && line.replayed === true).length;
     if (this.options.scope !== "workflow") {
       const counts = countAgentLiveStatuses(rows);
       const phase = currentWorkflowPhase(this.journal);
       const terminalCount = counts.done + counts.cancelled + counts.error;
       const cancelledText = counts.cancelled > 0 ? ` cancelled=${counts.cancelled}` : "";
       const failedText = counts.error > 0 ? ` failed=${counts.error}` : "";
-      const replayedCount = this.journal.filter((line) => line.kind === "agent_end" && line.replayed === true).length;
       const replayedText = replayedCount > 0 ? ` replayed=${replayedCount}` : "";
       // Same identity budget as the workflow rail below. This line has no
       // right-hand block to lose, but it is truncated from the right, so a long
@@ -382,7 +379,6 @@ export class WorkflowProgressComponent implements CustomUiComponent {
       const text = `workflow ${workflowRailRef(this.scriptRef)} (${this.runId}) - ${headerLabel} phase=${phase ?? "not-set"} active=${counts.working} done=${terminalCount}/${rows.length}${cancelledText}${failedText}${replayedText}`;
       return this.#bold(truncate(text, width));
     }
-    const statusMark = workflowProgressStatusMark(headerStatus);
     const frontier = workflowStageFrontier(this.options.declaredStages ?? [], this.journal);
     const current =
       frontier.find((stage) => stage.state === "current") ??
@@ -390,7 +386,6 @@ export class WorkflowProgressComponent implements CustomUiComponent {
     const stageIndex = current === undefined ? 0 : frontier.indexOf(current) + 1;
     const stage =
       frontier.length === 0 ? "stage —" : `stage ${stageIndex}/${frontier.length} · ${current?.title ?? "waiting"}`;
-    const replayedCount = this.journal.filter((line) => line.kind === "agent_end" && line.replayed === true).length;
     const replayedText = replayedCount > 0 ? ` · replayed ${replayedCount}` : "";
     const currentRows =
       this.options.continuationSourceRunId === undefined
@@ -404,15 +399,12 @@ export class WorkflowProgressComponent implements CustomUiComponent {
       0,
     );
     const tokenText = tokenTotal > 0 ? `tok ${formatCompactTokenCount(tokenTotal)}` : "tok —";
-    const state = `${statusMark} ${headerLabel}`;
+    const state = `${workflowProgressStatusMark(headerStatus)} ${headerLabel}`;
     const progressText = `${terminalCount}/${leaves.length} done${replayedText}`;
-    const fullCommands =
-      this.done === undefined
-        ? "/ps inspect agents · /workflows status last · /workflows stop last"
-        : "/ps inspect agents · /workflows status last";
-    const mediumCommands =
-      this.done === undefined ? "/ps inspect agents · /workflows stop last" : "/workflows status last";
-    const shortCommands = this.done === undefined ? "/workflows stop last" : "/workflows status last";
+    const statusCommand = "/workflows status last";
+    const shortCommands = this.done ? statusCommand : "/workflows stop last";
+    const mediumCommands = this.done ? statusCommand : `/ps inspect agents · ${shortCommands}`;
+    const fullCommands = `/ps inspect agents · ${statusCommand}${this.done ? "" : ` · ${shortCommands}`}`;
     const continuationText =
       this.options.continuationSourceRunId === undefined
         ? ""
