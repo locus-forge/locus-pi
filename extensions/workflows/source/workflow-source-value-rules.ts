@@ -19,6 +19,7 @@ import {
   validateStructuredValueUses,
 } from "./workflow-source-structured-rules.js";
 import {
+  parentOutsideParentheses,
   staticObjectKey,
   /** Named for the standard grammar this checker validates; the unwrapping itself is lexical. */
   unwrapParentheses as unwrapStandardParentheses,
@@ -44,7 +45,6 @@ import {
   containsNonAuthorKnownValue,
   containsOpaqueIndexValue,
   containsOpaqueValue,
-  isInsideLiteralShadow,
   standardDslCallProvenance,
   standardExpressionProvenance,
   type StandardBindingModel,
@@ -251,7 +251,11 @@ export function validateStandardValueUses(
 ): void {
   if (runEntry === undefined) return;
   const { literalShadows, provenance } = bindingModel;
+  const valueOf = (node: SgNode | undefined) =>
+    standardExpressionProvenance(node, provenance, dslBindings, literalShadows);
   validateStructuredValueUses(root, dslBindings, bindingModel, errors);
+  // A field or a defaulted reason can be consumed without ever binding it to an identifier.
+  const choiceUses: SgNode[] = [];
 
   for (const call of root.findAll({ rule: { kind: "call_expression" } })) {
     const callee = unwrapStandardParentheses(callCallee(call));
@@ -259,6 +263,7 @@ export function validateStandardValueUses(
     const method = directStandardDslCall(callee, dslBindings);
     if (method === undefined) continue;
     const value = standardDslCallProvenance(method, call, provenance.structuredCalls);
+    if (value.kind === "choice-result" && !isDiscardedStandardCall(call)) choiceUses.push(call);
     if (value.kind === "unclassified-dsl-value") {
       errors.add("standard profile rejects DSL calls without an explicit return classification", call);
     } else if (value.kind === "void-value" && !isDiscardedStandardCall(call)) {
@@ -276,12 +281,7 @@ export function validateStandardValueUses(
     ) {
       errors.add("standard profile does not select a subscript with opaque semantic or model-produced values", access);
     }
-    const owner = standardExpressionProvenance(
-      access.field("object") ?? undefined,
-      provenance,
-      dslBindings,
-      literalShadows,
-    );
+    const owner = valueOf(access.field("object") ?? undefined);
     if (owner === undefined || owner.kind === "known-value" || isStructuredProvenance(owner)) continue;
     if (
       owner.kind === "opaque-value" ||
@@ -301,6 +301,12 @@ export function validateStandardValueUses(
     if (owner.kind === "runtime-status") {
       if (access.kind() === "member_expression" && access.field("property")?.text() === "status") continue;
       errors.add("standard profile reads only the exact status identity from a runtime-owned result", access);
+      continue;
+    }
+    if (owner.kind === "choice-result") {
+      const field = valueOf(access);
+      if (owner.pending || !field) errors.add("await the choice result and read only .decision or .reason", access);
+      else if (field.choiceReason) choiceUses.push(access);
       continue;
     }
     if (owner.kind === "runtime-control") {
@@ -323,11 +329,9 @@ export function validateStandardValueUses(
     ...root.findAll({ rule: { kind: "ternary_expression" } }),
   ]) {
     if (isInsideBoundaryInputDefault(expression)) continue;
-    if (
-      expression.kind() === "ternary_expression" &&
-      standardExpressionProvenance(expression, provenance, dslBindings, literalShadows)?.contextSelection
-    )
-      continue;
+    const projection = valueOf(expression);
+    if (projection?.choiceReason) choiceUses.push(expression);
+    if (projection?.choiceReason || projection?.contextSelection) continue;
     if (
       expression.kind() === "binary_expression" &&
       expression.field("operator")?.text() === "+" &&
@@ -367,49 +371,58 @@ export function validateStandardValueUses(
     }
   }
 
-  for (const identifier of [
+  for (const use of [
     ...root.findAll({ rule: { kind: "identifier" } }),
     ...root.findAll({ rule: { kind: "shorthand_property_identifier" } }),
+    ...choiceUses,
   ]) {
-    if (isInsideLiteralShadow(identifier, literalShadows)) continue;
-    const value = provenance.get(identifier.text());
+    const value = valueOf(use);
     if (
       value === undefined ||
       isStructuredProvenance(value) ||
       ["known-collection", "known-value", "runtime-control"].includes(value.kind)
     )
       continue;
-    if (isStandardBindingOccurrence(identifier) || isDirectProvenanceAlias(identifier)) continue;
-    const carry = identifier.ancestors().find((ancestor) => bindingModel.carryAssignments.has(ancestor.id()));
+    if (isStandardBindingOccurrence(use) || isDirectProvenanceAlias(use)) continue;
+    const carry = use.ancestors().find((ancestor) => bindingModel.carryAssignments.has(ancestor.id()));
     if (
       carry !== undefined &&
-      (carry.field("left")?.id() === identifier.id() ||
-        unwrapStandardValue(carry.field("right") ?? undefined)?.id() === identifier.id())
+      (carry.field("left")?.id() === use.id() ||
+        unwrapStandardValue(carry.field("right") ?? undefined)?.id() === use.id())
     )
       continue;
     if (value.kind === "void-value") {
-      errors.add("standard profile does not use void DSL calls as values", identifier);
+      errors.add("standard profile does not use void DSL calls as values", use);
       continue;
     }
     if (value.kind === "unclassified-dsl-value") {
-      errors.add("standard profile rejects DSL calls without an explicit return classification", identifier);
+      errors.add("standard profile rejects DSL calls without an explicit return classification", use);
       continue;
     }
-    if (isInsideBoundaryInputDefault(identifier) || isInsideApprovedOpaqueSink(identifier, dslBindings)) continue;
-    if (value.kind === "opaque-list" && isOpaqueListStructuralUse(identifier)) continue;
-    if (value.kind === "runtime-status" && isRuntimeStatusIdentityUse(identifier)) continue;
-    if (isWholeValueReturnUse(identifier)) continue;
-    if (isPublishedArtifactContinuationUse(identifier, value, dslBindings)) continue;
-    if (isPublishedArtifactHandoffDetailUse(identifier, value, dslBindings)) continue;
-    if (isUnchangedScheduledValueUse(identifier, dslBindings)) continue;
+    let parent = parentOutsideParentheses(use);
+    if (value.kind === "choice-result") {
+      while (parent?.kind() === "await_expression") parent = parentOutsideParentheses(parent);
+      if (parent?.kind() === "member_expression" || parent?.kind() === "arrow_function" || isWholeValueReturnUse(use))
+        continue;
+      errors.add("forward a choice record whole in a return or use .decision or .reason for text", use);
+      continue;
+    }
+    if (isInsideBoundaryInputDefault(use) || isInsideApprovedOpaqueSink(use, dslBindings, true)) continue;
+    if (value.kind === "opaque-list" && isOpaqueListStructuralUse(use)) continue;
+    if (value.choiceReason && parent?.kind() === "binary_expression" && valueOf(parent)?.choiceReason) continue;
+    if (value.kind === "runtime-status" && parent?.kind() === "member_expression") continue;
+    if (isWholeValueReturnUse(use)) continue;
+    if (isPublishedArtifactContinuationUse(use, value, dslBindings)) continue;
+    if (isPublishedArtifactHandoffDetailUse(use, value, dslBindings)) continue;
+    if (isUnchangedScheduledValueUse(use, dslBindings)) continue;
     errors.add(
       "standard profile forwards opaque semantic, model, file, host, and runtime values only as whole values",
-      identifier,
+      use,
     );
   }
 }
 
-function isInsideApprovedOpaqueSink(node: SgNode, dslBindings: ReadonlySet<string>): boolean {
+function isInsideApprovedOpaqueSink(node: SgNode, dslBindings: ReadonlySet<string>, whole = false): boolean {
   for (const call of node.ancestors().filter((ancestor) => ancestor.kind() === "call_expression")) {
     const callee = unwrapStandardParentheses(callCallee(call));
     if (callee === undefined) continue;
@@ -421,8 +434,7 @@ function isInsideApprovedOpaqueSink(node: SgNode, dslBindings: ReadonlySet<strin
       ((method === "agent" || method === "log") && argumentIndex === 0) ||
       ((method === "publishArtifact" || method === "publishPrimaryArtifact") && argumentIndex === 1);
     if (!approved) continue;
-    if (node.kind() !== "identifier" && node.kind() !== "shorthand_property_identifier") return true;
-    return isWholeValueOpaqueSinkPath(node, argumentsList[argumentIndex]);
+    return !whole || isWholeValueOpaqueSinkPath(node, argumentsList[argumentIndex]);
   }
   return false;
 }
@@ -467,15 +479,6 @@ function isOpaqueListStructuralUse(identifier: SgNode): boolean {
     return true;
   }
   return isWholeValueCallArgument(identifier, new Set(["parallel", "pipeline"]), 0);
-}
-
-function isRuntimeStatusIdentityUse(identifier: SgNode): boolean {
-  const parent = identifier.parent();
-  return (
-    parent?.kind() === "member_expression" &&
-    parent.field("object")?.id() === identifier.id() &&
-    parent.field("property")?.text() === "status"
-  );
 }
 
 function isWholeValueReturnUse(identifier: SgNode): boolean {

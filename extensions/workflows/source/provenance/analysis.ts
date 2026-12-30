@@ -46,6 +46,7 @@ type StandardValueKind =
   | "map-item"
   | "opaque-list"
   | "opaque-value"
+  | "choice-result"
   | "runtime-control"
   | "runtime-status"
   | "runtime-value"
@@ -56,6 +57,8 @@ type StandardValueKind =
 
 export interface StandardValueProvenance {
   kind: StandardValueKind;
+  /** An optional public explanation may be forwarded with a literal default. */
+  choiceReason?: true;
   operatorContext?: true;
   /** A ternary selects by proven context presence, never answer content. */
   contextSelection?: true;

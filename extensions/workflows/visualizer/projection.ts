@@ -56,6 +56,7 @@ interface AttemptText {
   resultText?: string;
   requestDeferred?: boolean;
   resultDeferred?: boolean;
+  choiceReasonDeferred?: boolean;
   resultPartial?: boolean;
   resultUnavailable?: boolean;
 }
@@ -259,6 +260,12 @@ export function projectWorkflowRunForServer(input: ViewerOptions): {
       if (attempt.requestText && Buffer.byteLength(attempt.requestText) > INLINE_REQUEST_BYTES) {
         delete attempt.requestText;
         attempt.requestDeferred = true;
+      }
+      const choice = attempt.choiceDecision;
+      if (choice?.agentReason && Buffer.byteLength(choice.agentReason) > INLINE_RESULT_BYTES) {
+        // The first transcript page already carries the verified answer for this exact attempt.
+        attempt.choiceReasonDeferred = true;
+        delete choice.agentReason;
       }
       if (attempt.resultText && Buffer.byteLength(attempt.resultText) > INLINE_RESULT_BYTES) {
         delete attempt.resultText;

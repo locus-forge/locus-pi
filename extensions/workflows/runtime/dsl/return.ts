@@ -60,14 +60,23 @@ function describeValueType(value: unknown): string {
   return typeof value === "object" ? "an object" : `a ${typeof value}`;
 }
 
-export function workflowReturnInstructions(contract: WorkflowChoiceReturnContract): string {
+/** V3 includes the original value-only instructions in its replay key. Only the agent sees the current wording. */
+export function workflowReturnInstructions(
+  contract: WorkflowChoiceReturnContract,
+  purpose: "agent" | "v3-replay" = "agent",
+): string {
   const clarifications = workflowReturnClarificationTurns(contract);
+  const examples = contract.choices.map((choice) => JSON.stringify({ value: choice })).join(" or ");
+  const legacy = purpose === "v3-replay";
   return (
     "Return your choice using workflow_return({ value: ... }), not by formatting a final message. " +
     `value must be exactly one of these declared strings: ${contract.choices.map((choice) => JSON.stringify(choice)).join(", ")}. ` +
-    `Valid tool arguments are ${contract.choices.map((choice) => JSON.stringify({ value: choice })).join(" or ")}; ` +
+    (legacy ? `Valid tool arguments are ${examples}; ` : `Examples without a reason are ${examples}; `) +
     "these argument shapes do not recommend a branch, so select the member supported by your evidence. " +
-    "Do not wrap the choice in an object, list, explanation, prefix or Markdown. " +
+    (legacy
+      ? "Do not wrap the choice in an object, list, explanation, prefix or Markdown. "
+      : "For any choice you may include reason alongside value. Use workflow_return({ value, reason }) " +
+        "with a brief, nonblank public explanation of the outcome. Keep value itself an exact member. ") +
     `After the first submission you get ${String(clarifications)} same-session correction turn(s) to fix the form of the choice. ` +
     "Finish all work first. Submit workflow_return alone. It ends the turn. If asked to correct the choice, " +
     "use only workflow_return and do not repeat work."
@@ -97,13 +106,19 @@ export function isChoiceRejection(input: unknown): input is ChoiceRejection {
 type Inspection = ReturnType<AgentResponseAcceptance["inspect"]>;
 const end = { action: "end" } as const;
 
-function hasValue(input: unknown): input is { value: unknown } {
+export function isChoiceReason(input: unknown): input is string {
+  return typeof input === "string" && input.trim() !== "";
+}
+
+/** The tool takes a member and, optionally, a public explanation alongside it. */
+export function isChoiceSubmission(input: unknown): input is { value: unknown; reason?: string } {
   return (
     input !== null &&
     typeof input === "object" &&
     !Array.isArray(input) &&
-    Object.keys(input).length === 1 &&
-    Object.hasOwn(input, "value")
+    Object.hasOwn(input, "value") &&
+    Object.keys(input).every((key) => key === "value" || key === "reason") &&
+    (!("reason" in input) || (Object.hasOwn(input, "reason") && isChoiceReason(input.reason)))
   );
 }
 
@@ -123,7 +138,9 @@ export function createWorkflowReturnController(
   let pending = false;
   let decision: Inspection | undefined;
   let narrowTools: (() => void) | undefined;
-  const correction = "Submit one exact declared string as value, without an object, list or explanatory text.";
+  const correction =
+    "Submit one exact declared string as value, without an object, list or explanatory text in value. " +
+    "Omit reason or give a brief, nonblank public explanation in that separate field.";
   // Capture normalized choice inputs before inherited hooks can rewrite them in place.
   const executions = new Map<string, string>();
   let admission: string | undefined;
@@ -158,9 +175,17 @@ export function createWorkflowReturnController(
     name: "workflow_return",
     label: "Return workflow choice",
     description: workflowReturnInstructions(contract),
-    parameters: { type: "object", properties: { value: {} }, required: ["value"], additionalProperties: false },
+    parameters: {
+      type: "object",
+      properties: {
+        value: {},
+        reason: { type: "string", description: "Optional brief public explanation of the decision." },
+      },
+      required: ["value"],
+      additionalProperties: false,
+    },
     execute(id, input, signal) {
-      if (signal.aborted || !pending || executions.has(id) || !hasValue(input)) {
+      if (signal.aborted || !pending || executions.has(id) || !isChoiceSubmission(input)) {
         fail("Unexpected workflow_return execution", signal.aborted ? "cancelled" : "output-protocol-unknown");
         return { content: [{ type: "text", text: "No choice accepted." }], isError: true, terminate: true };
       }
@@ -216,16 +241,22 @@ export function createWorkflowReturnController(
     const first = returns[0]!.arguments;
     if (
       returns.length > 1 &&
-      returns.some((c) => !hasValue(c.arguments) || !hasValue(first) || c.arguments.value !== first.value)
+      returns.some(
+        (c) =>
+          !isChoiceSubmission(c.arguments) ||
+          !isChoiceSubmission(first) ||
+          c.arguments.value !== first.value ||
+          c.arguments.reason !== first.reason,
+      )
     )
       return fail("Conflicting workflow_return proposals", "output-contract-conflict");
     if (returns.length !== calls.length) {
       if (executions.size || toolResults.some((r) => !r.isError)) return fail("Mixed choice batch was not blocked");
       return reject("mixed-tools", "Submit workflow_return without work tools");
     }
-    if (!hasValue(first)) {
+    if (!isChoiceSubmission(first)) {
       if (executions.size || toolResults.some((r) => r.isError !== true)) return fail("Malformed return was executed");
-      return reject("invalid-arguments", "Provide exactly { value: ... }");
+      return reject("invalid-arguments", "Provide only value and an optional nonblank string reason");
     }
     if (executions.size !== returns.length || returns.some((c) => !executions.has(c.id)))
       return fail("Return tool was refused or did not execute as requested", "output-refused");
@@ -251,7 +282,9 @@ export function createWorkflowReturnController(
       return reject("nonmember", error);
     }
 
-    decision = { status: "accepted", text: JSON.stringify(first.value), attempts, toolName: tool.name };
+    // Keep value-only answers byte-compatible with existing v3 artifacts and replay entries.
+    const answer = first.reason === undefined ? first.value : { value: first.value, reason: first.reason };
+    decision = { status: "accepted", text: JSON.stringify(answer), attempts, toolName: tool.name };
     phase = "closed";
     return end;
   }
@@ -304,6 +337,9 @@ export function createWorkflowReturnController(
           fail("Return call missing from its batch");
           return { block: true, reason: "Invalid return batch", terminate: true };
         }
+        // Pi may coerce optional fields (including null) before execution. Check the submitted arguments too.
+        if (toolCall.name === tool.name && !isChoiceSubmission(toolCall.arguments))
+          return { block: true, reason: correction, terminate: true };
         return undefined;
       },
       finishTurn(context) {

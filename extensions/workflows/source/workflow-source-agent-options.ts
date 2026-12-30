@@ -26,9 +26,13 @@ export function validateStandardAgentOptions(
     if (callee === undefined || directStandardDslCall(callee, dslBindings) !== "agent") continue;
     const options = unwrapParentheses(standardCallArguments(call)[1]);
     const pairs = options?.children().filter((child) => child.kind() === "pair") ?? [];
-    const report = pairs.find((pair) => staticObjectKey(pair.field("key")) === "result");
-    const reportValue = report && staticStringValue(unwrapParentheses(report.field("value") ?? undefined));
-    if (report && reportValue !== "report") errors.add('agent result must be the static literal "report"', report);
+    const results = pairs.filter((pair) => staticObjectKey(pair.field("key")) === "result");
+    const result = results[0];
+    const projection = staticStringValue(unwrapParentheses(result?.field("value") ?? undefined));
+    if (result && (results.length > 1 || (projection !== "report" && projection !== "decision")))
+      errors.add('agent result must be one static literal "report" or "decision"', result);
+    if (projection === "decision" && !pairs.some((pair) => staticObjectKey(pair.field("key")) === "choice"))
+      errors.add("agent result: decision requires an explicit choice", result);
     for (const pair of pairs) {
       const key = staticObjectKey(pair.field("key")) ?? "";
       if (key !== "schema" && REMOVED_AGENT_OPTION_NAMES.includes(key))
@@ -36,7 +40,7 @@ export function validateStandardAgentOptions(
           `agent ${key} was removed: use exact text, choice or a supported schema declaration; the runtime owns correction`,
           pair,
         );
-      else if (report && (key === "choice" || key === "choiceFallback"))
+      else if (projection === "report" && (key === "choice" || key === "choiceFallback"))
         errors.add(`agent result: report cannot be combined with ${key}`, pair);
     }
     if (
@@ -112,8 +116,13 @@ export function validateDataflowAgentOptions(
         throw new Error("agent schema cannot combine with choice, choiceFallback or result");
       normalizeWorkflowStructuredContract(value("schema"));
     }
-    if (has("result") && (value("result") !== "report" || has("choice") || has("choiceFallback")))
-      throw new Error('agent result must be "report" and cannot combine with choice');
+    if (has("result")) {
+      const result = value("result");
+      if (result === "decision") {
+        if (!has("choice")) throw new Error("agent result: decision requires choice");
+      } else if (result !== "report" || has("choice") || has("choiceFallback"))
+        throw new Error('agent result must be "report" for text or "decision" for a choice');
+    }
     if (has("choice")) {
       const choices = normalizeAgentChoices(value("choice"));
       if (has("choiceFallback")) normalizeAgentChoiceFallback(value("choiceFallback"), choices);

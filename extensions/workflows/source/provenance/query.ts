@@ -3,7 +3,11 @@ import type { SgNode } from "@ast-grep/napi";
 import type { WorkflowJSONSchema } from "../../runtime/structured-results/schema.js";
 import type { StandardProvenanceMap, StandardValueProvenance, StandardLiteralShadow } from "./analysis.js";
 import { structuredRequiredField, workflowOperatorContextPresence } from "../workflow-source-structured.js";
-import { staticObjectKey, unwrapParentheses as unwrapStandardParentheses } from "../workflow-source-literals.js";
+import {
+  staticObjectKey,
+  staticStringValue,
+  unwrapParentheses as unwrapStandardParentheses,
+} from "../workflow-source-literals.js";
 import {
   callCallee,
   containsStandardEdgeCall,
@@ -77,11 +81,16 @@ export function standardExpressionProvenance(
         ? [value.field("left"), value.field("right")]
         : undefined;
   if (alternatives !== undefined) {
-    const facts = standardProjectionFacts(
-      alternatives.map((node) =>
-        standardExpressionProvenance(node ?? undefined, provenance, dslBindings, literalShadows),
-      ),
+    const inputs = alternatives.map((node) =>
+      standardExpressionProvenance(node ?? undefined, provenance, dslBindings, literalShadows),
     );
+    if (
+      inputs[0]?.choiceReason &&
+      value.field("operator")?.text() === "??" &&
+      staticStringValue(unwrapStandardParentheses(value.field("right") ?? undefined)) !== undefined
+    )
+      return { kind: "opaque-value", choiceReason: true };
+    const facts = standardProjectionFacts(inputs);
     const contextSelection =
       value.kind() === "ternary_expression" &&
       workflowOperatorContextPresence(
@@ -130,6 +139,11 @@ export function standardExpressionProvenance(
       return { kind: "runtime-control" };
     const projected = standardProjectionFacts([owner], true);
     if (Object.keys(projected).length > 0) return { kind: "opaque-value", ...projected };
+    if (owner?.kind === "choice-result" && value.kind() === "member_expression") {
+      const field = value.field("property")?.text();
+      if (field === "decision") return { kind: "runtime-control" };
+      if (field === "reason") return { kind: "opaque-value", choiceReason: true };
+    }
     if (
       owner?.kind === "runtime-status" &&
       value.kind() === "member_expression" &&
@@ -270,12 +284,13 @@ export function standardDslCallProvenance(
   if (category === undefined) return { kind: "unclassified-dsl-value", sourceMethod: method };
   if (category !== "agent-dependent") return { kind: category, sourceMethod: method, ...pending };
   const optionKeys = new Set(
-    standardCallArguments(call)[1]
+    unwrapStandardParentheses(standardCallArguments(call)[1])
       ?.children()
       .filter((child) => child.kind() === "pair")
       .map((pair) => staticObjectKey(pair.field("key"))) ?? [],
   );
-  if (optionKeys.has("choice")) return { kind: "runtime-control", sourceMethod: method, ...pending };
+  if (optionKeys.has("choice"))
+    return { kind: optionKeys.has("result") ? "choice-result" : "runtime-control", sourceMethod: method, ...pending };
   return { kind: "opaque-value", sourceMethod: method, ...pending };
 }
 

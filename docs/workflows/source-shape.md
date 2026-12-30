@@ -2,11 +2,11 @@
 title: Workflow source contract
 type: guide
 status: active
-updated: "2026-12-15T19:40:12Z"
-source_commit: "f885c4c869b9"
+updated: "2026-12-30T21:45:48Z"
+source_commit: "a3368629e591"
 update_event: "user_request"
-context: "changes=S files=3"
-description: "Describe checked workflow source and a trusted example with separate agent modules"
+context: "changes=XL files=31"
+description: "Checked workflow source, decision fields and opaque agent explanations."
 ---
 
 # Workflow source contract
@@ -41,10 +41,16 @@ const route = await agent("Choose the next step.", {
 });
 ```
 
-The child submits one exact declared string through `workflow_return`; workflow
-source receives the accepted value. The [agent result contract](agent-results.md#standard-exact-choice--agent-choice)
+The child submits one exact declared string through `workflow_return`. By default,
+source receives that string. The [agent result contract](agent-results.md#standard-exact-choice--agent-choice)
 owns same-session correction, optional `choiceFallback`, journal evidence and
 failure behavior. Workflow code neither parses an answer nor implements format repair.
+
+Both standard modes also accept a direct `choice` with literal `result: "decision"`.
+Await the call and use `review.decision` for routing. Forward `review.reason` as opaque
+text, optionally using a literal default such as `review.reason ?? "Check the draft."`.
+Return the whole record to keep a missing reason absent. The [DSL example](dsl.md#agent)
+also works under the explicit `dataflow-v1` profile with its own data rules.
 
 Both checker modes validate a literal `choiceFallback` against a statically
 visible literal `choice` array before execution. The fallback must satisfy the
@@ -198,7 +204,7 @@ These are all rules enforced for `meta.profile: "standard"`:
 
   | Classification     | DSL calls                                                                                   |
   | ------------------ | ------------------------------------------------------------------------------------------- |
-  | Runtime control    | `agent({ choice })` exact identity only                                                     |
+  | Runtime control    | `agent({ choice })` exact identity or the awaited decision record's `.decision` field       |
   | Structured JSON    | awaited `agent({ schema })`; only schema-proven operations below                            |
   | Opaque list        | `continuationArtifacts`, `items`, `parallel`, `pipeline`                                    |
   | Saved-child status | `invokeWorkflow`; only its exact `status` identity is control                               |
@@ -350,7 +356,7 @@ spreads, shorthand, computed keys, duplicate keys or aliased option objects. `sc
 is either literal data or one unshadowed top-level literal `const` bound to one identifier,
 never a destructuring pattern, alias chain, imported value, callback, helper call or computed expression. Schema objects
 and arrays also contain only explicit literal data. The checker never executes source
-to discover a schema. `choice`, `choiceFallback` and `result: "report"` cannot combine
+to discover a schema. `choice`, `choiceFallback` and any `result` option cannot combine
 with `schema`; `validate`, `repair` and `outputTransport` remain forbidden in both modes.
 Decoded schema property names such as `outputDir` are data; same-named workflow options
 remain refused.

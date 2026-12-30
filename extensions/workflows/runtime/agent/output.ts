@@ -25,6 +25,7 @@ import { createWorkflowStructuredCall, type WorkflowStructuredSourceIdentity } f
 
 import {
   DEFAULT_WORKFLOW_RETURN_CLARIFICATIONS,
+  isChoiceSubmission,
   normalizeWorkflowReturnContract,
   workflowReturnClarificationTurns,
   workflowReturnInstructions,
@@ -39,6 +40,8 @@ import {
   type ChoiceSettlement,
   type WorkflowAgentAnyOptions,
   type WorkflowAgentChoiceOptions,
+  type WorkflowAgentDecision,
+  type WorkflowAgentDecisionOptions,
   type WorkflowInternalAgentOptions,
 } from "./contract.js";
 import type { WorkflowGroupBranchView } from "../dsl/groups.js";
@@ -160,7 +163,10 @@ export interface WorkflowAgentOutput {
   /** Which result mode one `agent()` declaration takes, and every refusal that fires first. */
   dispatchWorkflowAgentShape(opts: WorkflowAgentAnyOptions | undefined): "plain" | "choice" | "structured";
   /** THE choice path: one child session, one acceptance, one exact declared string. */
-  runChoiceAgent(prompt: string, opts: WorkflowAgentChoiceOptions): Promise<string>;
+  runChoiceAgent(
+    prompt: string,
+    opts: WorkflowAgentChoiceOptions | WorkflowAgentDecisionOptions,
+  ): Promise<string | WorkflowAgentDecision>;
   runStructuredAgent(prompt: string, opts: WorkflowAgentStructuredOptions): Promise<WorkflowJSONValue>;
 }
 
@@ -181,8 +187,12 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
         if (Object.hasOwn(opts, key)) throw new Error(`agent schema cannot be combined with ${key}`);
       return "structured";
     }
+    if (opts?.result === "decision") {
+      if (opts.choice === undefined) throw new Error("agent result: decision requires choice");
+      return "choice";
+    }
     if (opts?.result !== undefined) {
-      if (opts.result !== "report") throw new Error("agent result must be report when supplied");
+      if (opts.result !== "report") throw new Error("agent result must be report or decision when supplied");
       for (const key of ["choice", "choiceFallback"] as const) {
         if (opts[key] !== undefined) throw new Error(`agent result: report cannot be combined with ${key}`);
       }
@@ -201,14 +211,17 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
    * `choiceFallback` is spent only when that bounded correction is exhausted — never on a
    * cancellation, provider failure or budget stop.
    */
-  async function runChoiceAgent(prompt: string, opts: WorkflowAgentChoiceOptions): Promise<string> {
+  async function runChoiceAgent(
+    prompt: string,
+    opts: WorkflowAgentChoiceOptions | WorkflowAgentDecisionOptions,
+  ): Promise<string | WorkflowAgentDecision> {
     const choices = normalizeAgentChoices(opts.choice);
     const fallback = normalizeAgentChoiceFallback(
       Object.hasOwn(opts, "choiceFallback") ? opts.choiceFallback : undefined,
       choices,
     );
     const contract = normalizeWorkflowReturnContract({ choices });
-    const { label, phase = currentPhase() } = opts;
+    const { label, phase = currentPhase(), result } = opts;
     const context = deps.branchContext();
     const fields = {
       ...(phase === undefined ? {} : { phase }),
@@ -248,6 +261,7 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
       `${prompt}\n\n${workflowReturnInstructions(contract)}`,
       { ...opts, [WORKFLOW_RETURN_CONTRACT]: contract },
       {
+        replayPrompt: `${prompt}\n\n${workflowReturnInstructions(contract, "v3-replay")}`,
         check(text) {
           let value: unknown;
           try {
@@ -257,9 +271,16 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
               validation: { status: "mismatch", attempts: 1, errors: ["accepted output is not canonical JSON"] },
             };
           }
+          // A value-only receipt is always a JSON string. Never unwrap arbitrary objects on replay.
+          const explained = isChoiceSubmission(value) && value.reason !== undefined ? value : undefined;
+          if (explained) value = explained.value;
           const error = workflowReturnValueError(value, contract);
           if (error !== undefined) return { validation: { status: "mismatch", attempts: 1, errors: [error] } };
-          return { value, validation: { status: "valid", attempts: 1, errors: [] } };
+          return {
+            value,
+            ...(explained?.reason === undefined ? {} : { agentReason: explained.reason }),
+            validation: { status: "valid", attempts: 1, errors: [] },
+          };
         },
         commit({ schemaCheck, outputAcceptance, callId }) {
           if (schemaCheck?.validation.status !== "valid" || typeof schemaCheck.value !== "string")
@@ -270,6 +291,7 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
               value,
               source: "validated",
               returnVia: "tool",
+              ...(schemaCheck.agentReason === undefined ? {} : { agentReason: schemaCheck.agentReason }),
               ...(outputAcceptance === undefined ? {} : { attempts: outputAcceptance.attempts }),
             },
             callId,
@@ -292,7 +314,9 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
         },
       },
     );
-    return outcome.text;
+    if (result !== "decision") return outcome.text;
+    const reason = outcome.schemaCheck?.agentReason;
+    return Object.freeze({ decision: outcome.text, ...(reason === undefined ? {} : { reason }) });
   }
 
   async function runStructuredAgent(prompt: string, opts: WorkflowAgentStructuredOptions): Promise<WorkflowJSONValue> {

@@ -2,11 +2,11 @@
 title: Replay recorded workflow calls
 type: guide
 status: active
-updated: "2026-10-06T14:26:20Z"
-source_commit: "35b4a1294375"
-update_event: "review_refresh"
-context: "changes=XL files=34 task=T-147"
-description: "Explain complete source binding and bounded callable coverage for dataflow replay"
+updated: "2026-12-30T21:45:49Z"
+source_commit: "a3368629e591"
+update_event: "user_request"
+context: "changes=XL files=31"
+description: "Replay eligible workflow calls and verify source, request and result compatibility."
 ---
 
 # Replay recorded workflow calls
@@ -47,10 +47,13 @@ are not execution identity; see [model routing](models.md#model-selection-execut
 for the distinction between declared selectors and the model that actually ran.
 
 A choice call includes its versioned `returnContract` in the canonical request.
-It does not encode that contract by appending it to the prompt or parsing model
-text. Same-session clarification stays within the same logical call and does not
-create another replay ordinal. Transport retries also share that logical ordinal;
-see [the two retry loops](outcomes.md#the-two-retries-and-which-failure-each-one-owns).
+Choice v3 keeps the original value-only instruction wording in the key. An unchanged
+author prompt and matching request can reuse an earlier string answer. Switching
+to `result: "decision"` only changes what the script receives. The runtime rechecks
+the [recorded choice](agent-results.md#choice-v3-canonical-value-and-evidence)
+and restores a reason only when the accepted answer included one.
+Same-session clarification and transport retries share the logical ordinal.
+See [the two retry loops](outcomes.md#the-two-retries-and-which-failure-each-one-owns).
 
 Structured calls also revalidate their committed receipt, full source and caller
 input; native v5 evidence cannot be reused. Replay-log v4 is separate from tool

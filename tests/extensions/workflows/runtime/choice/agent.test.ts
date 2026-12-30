@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   SchemaValidationError,
   createWorkflowRuntime,
@@ -57,6 +57,23 @@ function exhaustedRuntime(runId: string) {
 }
 
 describe("agent({ choice }) exact routing output", () => {
+  it("narrows the decision member and keeps reason optional for tuple and dynamic declarations", async () => {
+    const { dsl } = scriptedRuntime("choice-types", ['"accept"']);
+    const review = await dsl.agent("Decide", { choice: ["accept", "revise"], result: "decision" });
+    expectTypeOf(review).toEqualTypeOf<Readonly<{ decision: "accept" | "revise"; reason?: string }>>();
+    const choices: string[] = ["accept", "other"];
+    const dynamic = await dsl.agent("Decide", { choice: choices, result: "decision" });
+    expectTypeOf(dynamic.decision).toEqualTypeOf<string>();
+    expectTypeOf(dynamic.reason).toEqualTypeOf<string | undefined>();
+    // @ts-expect-error a decision requires declared choices
+    await expect(dsl.agent("Decide", { result: "decision" })).rejects.toThrow("requires choice");
+    // @ts-expect-error a decision cannot be combined with a schema
+    await expect(dsl.agent("Decide", { result: "decision", schema: { type: "string" } })).rejects.toThrow("schema");
+    await expect(
+      // @ts-expect-error a fallback must be a member of the declared tuple
+      dsl.agent("Decide", { choice: ["accept", "revise"], result: "decision", choiceFallback: "other" }),
+    ).rejects.toThrow("choiceFallback");
+  });
   it("returns one declared literal through the same-session acceptance path", async () => {
     const { dsl, getJournal, requests } = scriptedRuntime("agent-choice-happy", ['"revise"']);
 

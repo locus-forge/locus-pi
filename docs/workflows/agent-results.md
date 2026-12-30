@@ -2,11 +2,11 @@
 title: Agent results and output acceptance
 type: guide
 status: active
-updated: "2026-12-15T23:47:09Z"
-source_commit: "7fe82e2cacc2"
+updated: "2026-12-30T21:45:48Z"
+source_commit: "a3368629e591"
 update_event: "user_request"
-context: "changes=L files=22"
-description: "Exact text, exact choices, and immutable structured results with bounded checked-source consumption."
+context: "changes=XL files=31"
+description: "Exact text, choices with optional public explanations, and immutable structured results."
 ---
 
 # Agent results and output acceptance
@@ -19,9 +19,8 @@ An `agent()` call supports these result contracts:
 
 - **Plain text.** `agent(prompt)` resolves to the child's exact, full, non-empty final text.
   `result: "report"` is the same call observed as a whole execution report.
-- **One exact choice.** `agent(prompt, { choice: [...] })` resolves to one declared string,
-  submitted through the same-session `workflow_return` tool.
-
+- **One exact choice.** `agent(prompt, { choice: [...] })` resolves to one declared string.
+  Add `result: "decision"` to receive `{ decision, reason? }` from that same call.
 - **Structured JSON v4.** `agent(prompt, { label: "literal", schema: ... })` resolves to an
   immutable JSON value after raw-protocol validation, whole child completion and storage.
   Both source-check profiles admit literal schemas with bounded, schema-proven consumption.
@@ -76,9 +75,19 @@ const route = await agent(
 if (route === "blocked") return { ok: false, status: "blocked", summary: "Review unresolved" };
 ```
 
-A choice child receives `workflow_return({ value })`. A plain child receives no return tool.
-The caller declares the allowed members. Only the resolved value from `await agent(...)`
-can select a branch. A tool result alone is provisional.
+A choice child submits `workflow_return({ value })` or `workflow_return({ value, reason })`.
+For any declared member, including `accept` and `revise`, the agent can supply a short
+public explanation of the outcome. For example, it can submit
+`workflow_return({ value: "accept", reason: "All required checks passed." })`.
+Ask for an observable result or finding. Private reasoning is outside this contract.
+Omit `reason` when there is nothing to add. If supplied, it must be a nonblank string.
+The runtime preserves its exact text.
+
+The caller declares the allowed members. With the default string result, existing
+checks such as `route === "revise"` still work even if the agent gave a reason.
+With `result: "decision"`, await the call and branch on `review.decision`. The frozen
+record omits `reason` when absent. The [DSL example](dsl.md#agent) passes optional
+feedback to the editor. A plain text child receives no return tool.
 
 The choice v3 contract carries one package-owned same-session clarification: two submissions in
 total, the first proposal plus one correction turn. Every choice call journals
@@ -110,12 +119,13 @@ source and runtime; the package owns correction and the standard validated tool 
 1. Pi must expose the active return tool, tool restriction and readback, cancellation,
    request preparation, pre-tool checks and turn completion. Missing capabilities fail
    with `output-contract-unavailable` before the first prompt.
-2. The child can work before submitting. Submit the exact member alone. The runtime
+2. The child can work before submitting. Submit `workflow_return` on its own. The runtime
    blocks a mixed batch of work and return calls before either tool executes, in either
    order. Earlier work is preserved. These checks cover calls in Pi's assistant message.
 3. One valid submission ends the turn without a closing model reply. Identical valid
-   duplicates with distinct call IDs count once. Conflicting returns, including a valid
-   member beside a malformed return, fail with `output-contract-conflict`.
+   duplicates with distinct call IDs count once. The member and optional reason must
+   agree. Conflicting returns, including a valid member beside a malformed return,
+   fail with `output-contract-conflict`.
 4. A missing return, malformed arguments, nonmember or mixed batch spends one attempt.
    The host allows one correction in that session with only the return tool active.
    Even a request for work consumes this last response. Queued input cannot extend it.
@@ -132,15 +142,16 @@ is right. A required verifier stays required, and content review is a separate a
 with the original goal and exact feedback, never a hidden continuation of choice
 clarification.
 
-The value must be one exact declared string. An array, an object such as
-`{ choice, reason }`, or a string that contains JSON is refused with a named correction
-and never parsed into a member.
+Only `value` and optional `reason` are allowed. The runtime compares `value` directly
+with the declared strings. It never extracts a member from an array, nested object,
+Markdown or JSON text. A correction replaces the entire proposal, including its reason.
 
 ## Choice v3 canonical value and evidence
 
-The accepted member is recorded as its canonical JSON string; runtime checks that
-boundary and returns the exact string to workflow code. The run-owned artifact store
-records those bytes independently of the model's final narrative.
+The answer artifact and replay entry store a JSON string for a member alone and
+a JSON object `{ "value": "revise", "reason": "The date is missing." }` when explained.
+The runtime rechecks the member and explanation before delivering either result shape.
+A rejected proposal, a final message or a tool result alone cannot supply a reason.
 
 `agent_end.outputAcceptance` contains `{ source: "tool", toolName: "workflow_return", attempts }`
 only on success. `callId`, child session evidence and group `itemPath` bind it to the
@@ -149,14 +160,16 @@ recorded answers and existing replay provenance; they do not invent a new sessio
 
 Choice decisions emit a runtime journal log with `message: "[workflow:choice]"` and
 `choiceDecision`: `value`, `source: "validated" | "fallback"`, `returnVia` (always
-`"tool"` on a fresh run; `"text"` appears only in journals written before the text
-transport was deleted), optional attempts and fallback reason. Fallback is not ordinary
-model judgment.
+`"tool"` on a fresh run, `"text"` in historical journals) and optional attempts.
+`choiceDecision.agentReason` belongs only to a validated tool decision for that
+`callId`. **Final result** shows the full explanation as plain text beside the
+selected choice in the live viewer and standalone HTML.
 
 After two recoverable rejections the child fails with `output-contract-exhausted`.
 The caller gets a `WorkflowAgentExecutionError` unless an explicit `choiceFallback`
 selects a declared branch. In that case the child stays failed. The caller receives
-the fallback string. Neither case hides technical failures.
+the fallback string or `{ decision: fallback }`. Only the journal carries the technical
+`choiceDecision.reason` of `"output-contract-exhausted"`. Technical failures still throw.
 
 In the run's `runtime/journal.ndjson`, match `runId` and `callId` across
 `[workflow:choice-rejected]` (attempt and reason in `choiceRejection`), the terminal
@@ -416,17 +429,10 @@ rounds without reaching final verification. Let a reviewer report findings, and 
 member by the condition that selects it (for example, `fix` when at least one
 actionable finding remains).
 
-An exact-choice answer is now read strictly, because there is nothing left to read
-loosely: the child submits the value as the tool argument, so the member IS the
-argument. The old text dialects — a bare word, a backticked word, a fenced block,
-a `{"type":"string","value":"accept"}` schema echo — were readings a final MESSAGE
-forced on the runtime, and they disappeared with that transport. A submission that
-is not a declared member is a mismatch and is corrected in the same session.
-The child sees each valid `{ value: ... }` tool argument for its declared choices.
-It submits one exact string without a `{ choice, reason }` object, explanation, or
-Markdown. The kickoff prompt for a choice call directs the child to the return
-tool; its final message is not the accepted result. Plain-text calls still use
-their final message. An [older choice record](recovery-and-continuation.md#replay-across-this-release-boundary)
+The kickoff prompt lists exact values and explains the optional `reason` field.
+Only the [accepted tool submission](#choice-v3-same-session-lifecycle) supplies
+the choice. Plain-text calls still use their final message.
+An [older choice record](recovery-and-continuation.md#replay-across-this-release-boundary)
 can make an ordinary resume run the call again.
 
 ## Cheap one-shot decisions without a second primitive
@@ -476,6 +482,6 @@ The initial capture set is deliberately narrow: terminal `failed`/`blocked` outc
 
 Cancellation, unclassified/raw thrown errors, uncertain timeout/shutdown, global invocation/deadline limits, workspace/permission/operator failures, unavailable SDK, output protocol failures and persistence errors propagate. Failures classified on replayed answers also propagate: tightening the current answer bound cannot silently turn a previously successful review into a failure report and rerun the suffix.
 
-`result` accepts only `"report"` or omission. It cannot combine with `choice`, `choiceFallback`, `schema`, `validate` or `repair`; the remaining removed aliases are refused by name. Invalid declarations fail before child execution. Report mode does not impose an output schema or any answer limit. Author the option as the literal `result: "report"`. The source checker validates directly declared option pairs and keeps returned text opaque; it does not resolve option objects reached through variables or spreads. Runtime validation applies to every call.
+`result: "report"` is exclusive to plain text. It cannot combine with `choice`, `choiceFallback`, `schema`, `validate` or `repair`. Use `result: "decision"` only with `choice`. Invalid declarations fail before child execution. Report mode imposes no output schema or answer limit. The source checker validates directly declared option pairs and keeps report text opaque. Runtime validation applies to every call.
 
 The real child status and raw answer remain in journal/artifact/replay records. Captured failures remain replay `ok:false`, so resume reruns that call and the following suffix. Successful reports omit volatile run/call ids and live-only metadata, keeping their rendered bytes stable when the raw answer is replayed. A runtime log records when a failed child was captured as an observation. Reports do not change result/partial semantics or `consumeTextArtifact` admission: the latter still requires a successful source run and verified artifact provenance, not completed independent review.

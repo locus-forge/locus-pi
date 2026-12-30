@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { rawTurn } from "../../../../fixtures/agent-runtime/structured-sdk.js";
+import { plainTurn, rawTurn } from "../../../../fixtures/agent-runtime/structured-sdk.js";
 import { withStructuredSourceSdk } from "../../../../fixtures/agent-runtime/structured-source-sdk.js";
 import { readWorkflowArtifactIndex } from "../../../../../extensions/workflows/runtime/records/artifacts.js";
 import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
@@ -15,22 +15,6 @@ const plan = {
   ],
 };
 const tool = (value: unknown) => rawTurn([JSON.stringify({ value })]);
-const plain = (text: string) => {
-  const item = {
-    type: "message",
-    id: "verifier-answer",
-    role: "assistant",
-    status: "completed",
-    content: [{ type: "output_text", text, annotations: [] }],
-  };
-  return [
-    { type: "response.created", response: { id: "verifier-response", status: "in_progress" } },
-    { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
-    { type: "response.output_text.delta", output_index: 0, item_id: item.id, content_index: 0, delta: text },
-    { type: "response.output_item.done", output_index: 0, item },
-    { type: "response.completed", response: { id: "verifier-response", status: "completed", output: [item] } },
-  ];
-};
 type SourceFixture = Parameters<Parameters<typeof withStructuredSourceSdk>[2]>[0];
 type SourceRun = Awaited<ReturnType<SourceFixture["run"]>>;
 const run = (
@@ -94,7 +78,7 @@ describe("verbatim documented dataflow graphs through actual Pi SDK and offline 
     const result = await run(1, [
       tool({ id: "C", summary: "Unowned id" }),
       tool({ id: "B", summary: "B claim" }),
-      plain("Evidence verifies B."),
+      plainTurn("Evidence verifies B."),
     ]);
     const [first, next] = result.workflowRuns!;
     expect(first?.ok, first?.error).toBe(true);

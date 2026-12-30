@@ -138,6 +138,8 @@ import {
   type WorkflowAgentStructuredOptions,
   type WorkflowJSONSchema,
   type WorkflowAgentChoiceOptions,
+  type WorkflowAgentDecisionOptions,
+  type WorkflowAgentDecision,
   type WorkflowAgentOptions,
   type WorkflowAgentPreflight,
   type WorkflowAgentReportOptions,
@@ -157,6 +159,8 @@ export type {
   WorkflowJSONSchema,
   WorkflowJSONValue,
   WorkflowAgentChoiceOptions,
+  WorkflowAgentDecisionOptions,
+  WorkflowAgentDecision,
   WorkflowAgentOptions,
   WorkflowAgentPreflight,
   WorkflowAgentPreflightRequest,
@@ -230,6 +234,11 @@ export interface WorkflowDsl {
   ): Promise<WorkflowSchemaResult<Schema>>;
   /** Observe an exact answer or an eligible terminal failure as opaque host-rendered text. */
   agent(prompt: string, opts: WorkflowAgentReportOptions): Promise<string>;
+  /** The same exact decision, with a public explanation only if the agent supplied one. */
+  agent<const Choices extends readonly string[]>(
+    prompt: string,
+    opts: WorkflowAgentDecisionOptions<Choices>,
+  ): Promise<WorkflowAgentDecision<Choices[number]>>;
   /** Run one child agent under a small runtime-owned exact-choice contract. */
   agent<const Choices extends readonly [string, string, ...string[]]>(
     prompt: string,
@@ -633,6 +642,10 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
     prompt: string,
     opts: WorkflowAgentStructuredOptions & { schema: Schema },
   ): Promise<WorkflowSchemaResult<Schema>>;
+  function agentDsl<const Choices extends readonly string[]>(
+    prompt: string,
+    opts: WorkflowAgentDecisionOptions<Choices>,
+  ): Promise<WorkflowAgentDecision<Choices[number]>>;
   function agentDsl<const Choices extends readonly [string, string, ...string[]]>(
     prompt: string,
     opts: WorkflowAgentChoiceOptions<Choices>,
@@ -646,7 +659,8 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
     // plain call keeps returning the child's exact full text through the logical call.
     const mode = resultMode.dispatchWorkflowAgentShape(opts);
     if (mode === "structured") return resultMode.runStructuredAgent(prompt, opts as WorkflowAgentStructuredOptions);
-    if (mode === "choice") return resultMode.runChoiceAgent(prompt, opts as WorkflowAgentChoiceOptions);
+    if (mode === "choice")
+      return resultMode.runChoiceAgent(prompt, opts as WorkflowAgentChoiceOptions | WorkflowAgentDecisionOptions);
     return (await runAgentAttempt(prompt, opts)).text;
   }
 

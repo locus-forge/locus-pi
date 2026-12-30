@@ -107,7 +107,7 @@ describe("workflow agent output — declaration dispatch", () => {
   );
 
   it.each<[WorkflowAgentAnyOptions, string]>([
-    [{ result: "summary" } as WorkflowAgentAnyOptions, "agent result must be report when supplied"],
+    [{ result: "summary" } as WorkflowAgentAnyOptions, "agent result must be report or decision when supplied"],
     [
       { result: "report", choice: ["a", "b"] } as WorkflowAgentAnyOptions,
       "agent result: report cannot be combined with choice",

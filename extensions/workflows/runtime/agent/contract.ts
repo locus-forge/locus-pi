@@ -219,7 +219,7 @@ export interface WorkflowAgentResult {
 }
 
 export interface WorkflowAgentOptions {
-  /** Report mode has its own plain-text overload. */
+  /** Report and decision projections have their own overloads. */
   result?: never;
   agent?: string; // project/user catalog name; omit for a clean child session
   /** @deprecated ignored; workflow children always receive all tools and can write. */
@@ -320,6 +320,16 @@ export interface WorkflowAgentChoiceOptions<Choices extends readonly string[] = 
   choiceFallback?: Choices[number];
 }
 
+/** Project the same choice as a record, even when the agent gives no explanation. */
+export interface WorkflowAgentDecisionOptions<Choices extends readonly string[] = readonly string[]> extends Omit<
+  WorkflowAgentChoiceOptions<Choices>,
+  "result"
+> {
+  result: "decision";
+}
+
+export type WorkflowAgentDecision<Member extends string = string> = Readonly<{ decision: Member; reason?: string }>;
+
 /** Host observation, not review or task acceptance. A choice is deliberately excluded. */
 export interface WorkflowAgentReportOptions extends Omit<WorkflowAgentOptions, "result"> {
   result: "report";
@@ -329,7 +339,11 @@ export interface WorkflowAgentStructuredOptions extends Omit<WorkflowAgentOption
   schema: WorkflowJSONSchema;
 }
 export type WorkflowAgentAnyOptions =
-  WorkflowAgentOptions | WorkflowAgentReportOptions | WorkflowAgentChoiceOptions | WorkflowAgentStructuredOptions;
+  | WorkflowAgentOptions
+  | WorkflowAgentReportOptions
+  | WorkflowAgentChoiceOptions
+  | WorkflowAgentDecisionOptions
+  | WorkflowAgentStructuredOptions;
 export type { WorkflowJSONValue, WorkflowJSONSchema };
 export const WORKFLOW_STRUCTURED_CALL = Symbol("workflow-structured-call");
 
@@ -469,6 +483,8 @@ export class SchemaValidationError extends Error {
 
 /** Validate before adopting evidence, then journal the decision before committing replay. */
 export interface ChoiceSettlement {
+  /** Preserve v3 request identity for the same author prompt and declared choices. */
+  replayPrompt: string;
   check(text: string): AgentSchemaCheck;
   commit(outcome: AgentAttemptOutcome): string;
   onExhausted(callId: string): string | undefined;
@@ -479,6 +495,7 @@ export interface AgentSchemaCheck {
   validation: WorkflowSchemaValidation;
   /** Present only when `validation.status === "valid"`. */
   value?: unknown;
+  agentReason?: string;
 }
 
 /** Result of ONE child execution: the exact child text plus, for a choice call, its verdict. */
