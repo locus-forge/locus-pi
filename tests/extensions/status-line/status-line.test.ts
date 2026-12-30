@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import statusLine from "../../../extensions/status-line/index.js";
 import {
   defaultControlHints,
-  LocusFooterComponent,
   renderStatusLines,
   type StatusLineSnapshot,
 } from "../../../extensions/status-line/footer.js";

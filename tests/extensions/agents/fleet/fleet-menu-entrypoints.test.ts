@@ -37,8 +37,8 @@ import { describe, expect, it } from "vitest";
  */
 describe("fleet menu state across Pi entrypoints", () => {
   it("shares one state object and one change emitter across real moduleCache:false entrypoints", () => {
-    const producerPath = path.resolve("tests/fixtures/extensions/fleet-menu-producer.ts");
-    const consumerPath = path.resolve("tests/fixtures/extensions/fleet-menu-consumer.ts");
+    const producerPath = path.resolve("tests/fixtures/extensions/agents/fleet-menu-producer.ts");
+    const consumerPath = path.resolve("tests/fixtures/extensions/agents/fleet-menu-consumer.ts");
     const harnessUrl = pathToFileURL(path.resolve("tests/test-harness.ts")).href;
     const script = `
 const runtimeGlobal = globalThis;

@@ -64,6 +64,27 @@ afterEach(() => {
   fsHooks.openedFiles.clear();
 });
 
+function deadLease(relativePath: string) {
+  const root = project();
+  const output = resolveWorkflowWorkspaceDirectory(root, relativePath, "unused", root);
+  const stateDir = workflowWorkspaceStateDir(root, output.identity);
+  mkdirSync(stateDir, { recursive: true });
+  const lockFile = path.join(stateDir, WORKFLOW_WORKSPACE_LEASE_FILE);
+  const guardFile = path.join(stateDir, WORKFLOW_LEASE_RECLAIM_GUARD_FILE);
+  const record = {
+    schema: "locus-pi.workflow-location-lease.v2",
+    kind: "workspace",
+    rootRunId: "dead-owner",
+    relativePath: output.relativePath,
+    identity: output.identity,
+    pid: 2_147_483_647,
+    fencingToken: "dead-token",
+    acquiredAt: "2026-01-01T00:00:00.000Z",
+  };
+  writeFileSync(lockFile, `${JSON.stringify(record)}\n`, "utf8");
+  return { root, output, record, stateDir, lockFile, guardFile };
+}
+
 describe("workflow lease reclaim interleavings", () => {
   it("never removes a foreign lease when exclusive open fails before path lookup", () => {
     const root = project();
@@ -84,23 +105,7 @@ describe("workflow lease reclaim interleavings", () => {
   });
 
   it("never removes a foreign reclaim guard when exclusive open fails before path lookup", () => {
-    const root = project();
-    const output = resolveWorkflowWorkspaceDirectory(root, "outputs/guard-open-failure", "unused", root);
-    const stateDir = workflowWorkspaceStateDir(root, output.identity);
-    mkdirSync(stateDir, { recursive: true });
-    const lockFile = path.join(stateDir, WORKFLOW_WORKSPACE_LEASE_FILE);
-    const guardFile = path.join(stateDir, WORKFLOW_LEASE_RECLAIM_GUARD_FILE);
-    const record = {
-      schema: "locus-pi.workflow-location-lease.v2",
-      kind: "workspace",
-      rootRunId: "dead-owner",
-      relativePath: output.relativePath,
-      identity: output.identity,
-      pid: 2_147_483_647,
-      fencingToken: "dead-token",
-      acquiredAt: "2026-01-01T00:00:00.000Z",
-    };
-    writeFileSync(lockFile, `${JSON.stringify(record)}\n`, "utf8");
+    const { root, output, lockFile, guardFile, record } = deadLease("outputs/guard-open-failure");
     writeFileSync(guardFile, `${JSON.stringify({ ...record, fencingToken: "foreign-guard" })}\n`, "utf8");
     const originalGuard = readFileSync(guardFile, "utf8");
     fsHooks.beforeOpen = (file) => {
@@ -115,26 +120,7 @@ describe("workflow lease reclaim interleavings", () => {
   });
 
   it("serializes a second reclaimer while the first owns the guard", () => {
-    const root = project();
-    const output = resolveWorkflowWorkspaceDirectory(root, "outputs/two-reclaimers", "unused", root);
-    const stateDir = workflowWorkspaceStateDir(root, output.identity);
-    mkdirSync(stateDir, { recursive: true });
-    const lockFile = path.join(stateDir, WORKFLOW_WORKSPACE_LEASE_FILE);
-    const guardFile = path.join(stateDir, WORKFLOW_LEASE_RECLAIM_GUARD_FILE);
-    writeFileSync(
-      lockFile,
-      `${JSON.stringify({
-        schema: "locus-pi.workflow-location-lease.v2",
-        kind: "workspace",
-        rootRunId: "dead-owner",
-        relativePath: output.relativePath,
-        identity: output.identity,
-        pid: 2_147_483_647,
-        fencingToken: "dead-token",
-        acquiredAt: "2026-01-01T00:00:00.000Z",
-      })}\n`,
-      "utf8",
-    );
+    const { root, output, guardFile } = deadLease("outputs/two-reclaimers");
     let secondError = "";
     fsHooks.afterFileFsync = (file) => {
       if (file !== guardFile) return;
@@ -154,26 +140,7 @@ describe("workflow lease reclaim interleavings", () => {
   });
 
   it("re-judges a new owner installed after guard creation", () => {
-    const root = project();
-    const output = resolveWorkflowWorkspaceDirectory(root, "outputs/guarded-reread", "unused", root);
-    const stateDir = workflowWorkspaceStateDir(root, output.identity);
-    mkdirSync(stateDir, { recursive: true });
-    const lockFile = path.join(stateDir, WORKFLOW_WORKSPACE_LEASE_FILE);
-    const guardFile = path.join(stateDir, WORKFLOW_LEASE_RECLAIM_GUARD_FILE);
-    writeFileSync(
-      lockFile,
-      `${JSON.stringify({
-        schema: "locus-pi.workflow-location-lease.v2",
-        kind: "workspace",
-        rootRunId: "dead-owner",
-        relativePath: output.relativePath,
-        identity: output.identity,
-        pid: 2_147_483_647,
-        fencingToken: "dead-token",
-        acquiredAt: "2026-01-01T00:00:00.000Z",
-      })}\n`,
-      "utf8",
-    );
+    const { root, output, lockFile, guardFile } = deadLease("outputs/guarded-reread");
     let winner: WorkflowRootLease | undefined;
     fsHooks.afterFileFsync = (file) => {
       if (file !== guardFile) return;
@@ -191,26 +158,7 @@ describe("workflow lease reclaim interleavings", () => {
   });
 
   it("removes only its own guard when guarded rename fails", () => {
-    const root = project();
-    const output = resolveWorkflowWorkspaceDirectory(root, "outputs/rename-failure", "unused", root);
-    const stateDir = workflowWorkspaceStateDir(root, output.identity);
-    mkdirSync(stateDir, { recursive: true });
-    const lockFile = path.join(stateDir, WORKFLOW_WORKSPACE_LEASE_FILE);
-    const guardFile = path.join(stateDir, WORKFLOW_LEASE_RECLAIM_GUARD_FILE);
-    writeFileSync(
-      lockFile,
-      `${JSON.stringify({
-        schema: "locus-pi.workflow-location-lease.v2",
-        kind: "workspace",
-        rootRunId: "dead-owner",
-        relativePath: output.relativePath,
-        identity: output.identity,
-        pid: 2_147_483_647,
-        fencingToken: "dead-token",
-        acquiredAt: "2026-01-01T00:00:00.000Z",
-      })}\n`,
-      "utf8",
-    );
+    const { root, output, lockFile, guardFile } = deadLease("outputs/rename-failure");
     fsHooks.beforeRename = (source, destination) => {
       if (source === lockFile && destination.includes(".stale-")) {
         throw Object.assign(new Error("rename failed"), { code: "EIO" });
@@ -225,26 +173,7 @@ describe("workflow lease reclaim interleavings", () => {
   });
 
   it("removes its partially written guard and preserves the judged lease after a guard write failure", () => {
-    const root = project();
-    const output = resolveWorkflowWorkspaceDirectory(root, "outputs/guard-write-failure", "unused", root);
-    const stateDir = workflowWorkspaceStateDir(root, output.identity);
-    mkdirSync(stateDir, { recursive: true });
-    const lockFile = path.join(stateDir, WORKFLOW_WORKSPACE_LEASE_FILE);
-    const guardFile = path.join(stateDir, WORKFLOW_LEASE_RECLAIM_GUARD_FILE);
-    writeFileSync(
-      lockFile,
-      `${JSON.stringify({
-        schema: "locus-pi.workflow-location-lease.v2",
-        kind: "workspace",
-        rootRunId: "dead-owner",
-        relativePath: output.relativePath,
-        identity: output.identity,
-        pid: 2_147_483_647,
-        fencingToken: "dead-token",
-        acquiredAt: "2026-01-01T00:00:00.000Z",
-      })}\n`,
-      "utf8",
-    );
+    const { root, output, lockFile, guardFile } = deadLease("outputs/guard-write-failure");
     fsHooks.afterFileFsync = (file) => {
       if (file === guardFile) throw Object.assign(new Error("guard fsync failed"), { code: "EIO" });
     };
@@ -257,26 +186,7 @@ describe("workflow lease reclaim interleavings", () => {
   });
 
   it("removes its guard when replacement lease creation fails after the stale rename", () => {
-    const root = project();
-    const output = resolveWorkflowWorkspaceDirectory(root, "outputs/replacement-open-failure", "unused", root);
-    const stateDir = workflowWorkspaceStateDir(root, output.identity);
-    mkdirSync(stateDir, { recursive: true });
-    const lockFile = path.join(stateDir, WORKFLOW_WORKSPACE_LEASE_FILE);
-    const guardFile = path.join(stateDir, WORKFLOW_LEASE_RECLAIM_GUARD_FILE);
-    writeFileSync(
-      lockFile,
-      `${JSON.stringify({
-        schema: "locus-pi.workflow-location-lease.v2",
-        kind: "workspace",
-        rootRunId: "dead-owner",
-        relativePath: output.relativePath,
-        identity: output.identity,
-        pid: 2_147_483_647,
-        fencingToken: "dead-token",
-        acquiredAt: "2026-01-01T00:00:00.000Z",
-      })}\n`,
-      "utf8",
-    );
+    const { root, output, stateDir, lockFile, guardFile } = deadLease("outputs/replacement-open-failure");
     let leaseOpenCount = 0;
     fsHooks.beforeOpen = (file, flags) => {
       if (file !== lockFile || flags !== "wx") return;
@@ -293,26 +203,7 @@ describe("workflow lease reclaim interleavings", () => {
   });
 
   it("does not displace a normal acquirer that wins the dead-owner rename-to-create gap", () => {
-    const root = project();
-    const output = resolveWorkflowWorkspaceDirectory(root, "outputs/dead-gap", "unused", root);
-    const stateDir = workflowWorkspaceStateDir(root, output.identity);
-    mkdirSync(stateDir, { recursive: true });
-    const lockFile = path.join(stateDir, WORKFLOW_WORKSPACE_LEASE_FILE);
-    writeFileSync(
-      lockFile,
-      `${JSON.stringify({
-        schema: "locus-pi.workflow-location-lease.v2",
-        kind: "workspace",
-        rootRunId: "dead-owner",
-        relativePath: output.relativePath,
-        identity: output.identity,
-        pid: 2_147_483_647,
-        fencingToken: "dead-token",
-        acquiredAt: "2026-01-01T00:00:00.000Z",
-      })}\n`,
-      "utf8",
-    );
-
+    const { root, output, lockFile, guardFile } = deadLease("outputs/dead-gap");
     let winner: WorkflowRootLease | undefined;
     fsHooks.afterLeaseRename = () => {
       winner = acquireWorkflowRootLease({ projectRoot: root, workspace: output, rootRunId: "normal-winner" });
@@ -322,7 +213,7 @@ describe("workflow lease reclaim interleavings", () => {
       acquireWorkflowRootLease({ projectRoot: root, workspace: output, rootRunId: "stale-reclaimer" }),
     ).toThrow("owned by live run normal-winner");
     expect(JSON.parse(readFileSync(lockFile, "utf8"))).toMatchObject({ rootRunId: "normal-winner" });
-    expect(existsSync(path.join(stateDir, WORKFLOW_LEASE_RECLAIM_GUARD_FILE))).toBe(false);
+    expect(existsSync(guardFile)).toBe(false);
     if (winner === undefined) throw new Error("normal acquirer did not run");
     releaseWorkflowRootLease(winner);
   });

@@ -126,8 +126,6 @@ describe("T-119 explicit parent-context", () => {
     expect(Object.hasOwn(capsule, "parentContext")).toBe(false);
 
     const kickoffString = formatAgentKickoffPrompt(capsule);
-    const reference = formatAgentKickoffPrompt(capsule);
-    expect(kickoffString).toBe(reference);
     expect(kickoffString).not.toContain("Parent-provided context (explicit, read-only):");
     expect(kickoffString).toContain("Your exact final non-empty message is the result.");
   });

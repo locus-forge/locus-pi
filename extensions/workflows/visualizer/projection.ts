@@ -10,16 +10,16 @@ import { flattenGraph, type GraphNode, type WorkflowGraph } from "./graph.js";
 import { layoutRunScene } from "./render/run-scene.js";
 import { layoutWorkflowGraph, type Scene } from "./layout.js";
 import {
-  boundUtf8Text,
   readConversation,
   readVerifiedAnswer,
   type DialogueItem,
+  type SessionTelemetry,
   type ViewerDisplayLookup,
 } from "./sessions.js";
 import { replaceWorkflowRunFileAtomically, workflowRunViewerHtmlPath } from "../runtime/workflow-run-layout.js";
 
-const RESULT_TEXT_MAX_BYTES = 12 * 1024;
-const REQUEST_TEXT_MAX_BYTES = 8 * 1024;
+const INLINE_RESULT_BYTES = 12 * 1024;
+const INLINE_REQUEST_BYTES = 8 * 1024;
 const DIALOGUE_BUDGET_BYTES = 256 * 1024;
 
 export interface ViewerOptions extends ViewerRun {
@@ -51,6 +51,25 @@ export interface ViewerState {
   truncated?: boolean;
 }
 
+interface AttemptText {
+  requestText?: string;
+  resultText?: string;
+  requestDeferred?: boolean;
+  resultDeferred?: boolean;
+  resultPartial?: boolean;
+  resultUnavailable?: boolean;
+}
+
+function resultFields(projectRoot: string, attempt: AttemptEvidence, trailingAssistantText?: string): AttemptText {
+  const answer = readVerifiedAnswer(projectRoot, attempt);
+  if (answer.status === "ready") return { resultText: answer.text };
+  if (answer.status === "unavailable") return { resultUnavailable: true };
+  if ((attempt.record.kind === "error" || attempt.record.status === "failed") && trailingAssistantText) {
+    return { resultText: trailingAssistantText, resultPartial: true };
+  }
+  return {};
+}
+
 function presentAttempt(input: ViewerOptions, attempt: AttemptEvidence, dialogues?: Excerpt[]) {
   const { evidenceRunId, callId, startedAt, record: r, terminal } = attempt;
   const { items, telemetry, requestText, trailingAssistantText } = readConversation(
@@ -72,38 +91,10 @@ function presentAttempt(input: ViewerOptions, attempt: AttemptEvidence, dialogue
             ? "queued"
             : "running";
 
-  const verifiedAnswer = readVerifiedAnswer(input.projectRoot, attempt);
-  let resultFields: {
-    resultText?: string;
-    resultTruncated?: boolean;
-    resultPartial?: boolean;
-    resultUnavailable?: boolean;
-  } = {};
-  if (verifiedAnswer.status === "ready") {
-    const bounded = boundUtf8Text(verifiedAnswer.text, RESULT_TEXT_MAX_BYTES);
-    resultFields = {
-      resultText: bounded.text,
-      ...(bounded.truncated ? { resultTruncated: true } : {}),
-    };
-  } else if (verifiedAnswer.status === "unavailable") {
-    resultFields = { resultUnavailable: true };
-  } else if (status === "failed" && trailingAssistantText) {
-    const bounded = boundUtf8Text(trailingAssistantText, RESULT_TEXT_MAX_BYTES);
-    resultFields = {
-      resultText: bounded.text,
-      resultPartial: true,
-      ...(bounded.truncated ? { resultTruncated: true } : {}),
-    };
-  }
-
-  let requestFields: { requestText?: string; requestTruncated?: boolean } = {};
-  if (requestText !== undefined) {
-    const bounded = boundUtf8Text(requestText, REQUEST_TEXT_MAX_BYTES);
-    requestFields = {
-      requestText: bounded.text,
-      ...(bounded.truncated ? { requestTruncated: true } : {}),
-    };
-  }
+  const text: AttemptText = {
+    ...resultFields(input.projectRoot, attempt, trailingAssistantText),
+    ...(requestText !== undefined ? { requestText } : {}),
+  };
 
   return {
     evidenceRunId,
@@ -133,8 +124,7 @@ function presentAttempt(input: ViewerOptions, attempt: AttemptEvidence, dialogue
     requireModelRole: r.requireModelRole,
     modelRoleFallback: r.modelRoleFallback,
     replayed: r.replayed,
-    ...resultFields,
-    ...requestFields,
+    ...text,
     ...(r.replayed
       ? { replaySourceRunId: telemetry.replaySourceRunId }
       : {
@@ -262,6 +252,20 @@ export function projectWorkflowRunForServer(input: ViewerOptions): {
   authorizedRunIds: ReadonlySet<string>;
 } {
   const { state, watchDirs, authorizedRunIds } = project(input);
+  // Avoid repeating long text on every live update. Opening a call reads its
+  // first user message and its verified answer through the transcript route.
+  for (const call of state.calls) {
+    for (const attempt of call.attempts) {
+      if (attempt.requestText && Buffer.byteLength(attempt.requestText) > INLINE_REQUEST_BYTES) {
+        delete attempt.requestText;
+        attempt.requestDeferred = true;
+      }
+      if (attempt.resultText && Buffer.byteLength(attempt.resultText) > INLINE_RESULT_BYTES) {
+        delete attempt.resultText;
+        attempt.resultDeferred = true;
+      }
+    }
+  }
   return { state, watchDirs, authorizedRunIds };
 }
 
@@ -270,6 +274,15 @@ export function readAuthorizedWorkflowAttempt(input: ViewerOptions & { evidenceR
   if (!evidence.authorizedRunIds.has(input.evidenceRunId)) return { authorized: false as const };
   const attempt = evidence.attempts.find((a) => a.evidenceRunId === input.evidenceRunId && a.callId === input.callId);
   return { authorized: true as const, attempt };
+}
+
+interface TranscriptPage {
+  status: SessionTelemetry["status"];
+  telemetry?: SessionTelemetry;
+  requestText?: string;
+  resultText?: string;
+  items: DialogueItem[];
+  nextCursor: number | null;
 }
 
 export function readAuthorizedWorkflowTranscript(
@@ -286,12 +299,28 @@ export function readAuthorizedWorkflowTranscript(
       authorized: true as const,
       page: { status: "unavailable" as const, items: [] as DialogueItem[], nextCursor: null as number | null },
     };
-  const { items, telemetry } = readConversation(input.projectRoot, attempt, input.lookup);
+  const { items, telemetry, requestText, trailingAssistantText } = readConversation(
+    input.projectRoot,
+    attempt,
+    input.lookup,
+  );
+  // A literal skill block is split for the dialogue. Only then does the
+  // transcript's first user text differ from the deferred request.
+  const splitRequest =
+    cursor === 0 &&
+    requestText &&
+    Buffer.byteLength(requestText) > INLINE_REQUEST_BYTES &&
+    items.find((item) => item.kind === "user")?.text !== requestText;
+  const answer = cursor === 0 ? resultFields(input.projectRoot, attempt, trailingAssistantText) : undefined;
   return {
     authorized: true as const,
     page: {
       status: telemetry.status,
       telemetry,
+      ...(splitRequest ? { requestText } : {}),
+      ...(answer?.resultText && Buffer.byteLength(answer.resultText) > INLINE_RESULT_BYTES
+        ? { resultText: answer.resultText }
+        : {}),
       items: items.slice(cursor, cursor + limit),
       nextCursor: cursor + limit < items.length ? cursor + limit : null,
     },
@@ -300,31 +329,16 @@ export function readAuthorizedWorkflowTranscript(
 
 export function readWorkflowTranscript(
   input: ViewerOptions & { evidenceRunId: string; callId: string; cursor?: number; limit?: number },
-) {
+): TranscriptPage {
   const read = readAuthorizedWorkflowTranscript(input);
   return read.authorized ? read.page : { status: "unavailable" as const, items: [], nextCursor: null };
 }
 
-const ELLIPSIS_SERIALIZED_BYTES = Buffer.byteLength(embeddedJson("…"));
 function serializedBytes(value: unknown): number {
   return Buffer.byteLength(embeddedJson(value));
 }
 function trimSurrogateTail(value: string, cut: number): number {
   return cut > 0 && value.charCodeAt(cut - 1) >= 0xd800 && value.charCodeAt(cut - 1) <= 0xdbff ? cut - 1 : cut;
-}
-function boundEmbeddedString(value: string, maxBytes: number): { text: string; truncated: boolean } {
-  if (serializedBytes(value) <= maxBytes) return { text: value, truncated: false };
-  if (maxBytes < ELLIPSIS_SERIALIZED_BYTES) return { text: "", truncated: true };
-  let lo = 0;
-  let hi = value.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    const cut = trimSurrogateTail(value, mid);
-    if (serializedBytes(value.slice(0, cut) + "…") <= maxBytes) lo = mid;
-    else hi = mid - 1;
-  }
-  const cut = trimSurrogateTail(value, lo);
-  return { text: value.slice(0, cut) + "…", truncated: true };
 }
 function serializedDialogueBytes(state: ViewerState): number {
   const answersAndPrompts = state.calls.flatMap((call) =>
@@ -391,62 +405,23 @@ function fitExcerpt(excerpt: Excerpt, budget: number): Excerpt | undefined {
   }
   return undefined;
 }
-function fitAttemptField(
-  attempts: LogicalCall["attempts"],
-  field: "resultText" | "requestText",
-  flag: "resultTruncated" | "requestTruncated",
-  budget: number,
-  state: ViewerState,
-): number {
-  const overhead = field.length + 4;
-  const entries = attempts
-    .filter((attempt) => attempt[field] !== undefined)
-    .map((attempt) => ({ attempt, cost: serializedBytes(attempt[field]!) + overhead }))
-    .sort((a, b) => a.cost - b.cost);
-  let remaining = Math.max(0, budget);
-  for (let i = 0; i < entries.length; i += 1) {
-    const { attempt, cost } = entries[i]!;
-    const share = Math.floor(remaining / (entries.length - i));
-    if (cost <= share) {
-      remaining -= cost;
-      continue;
-    }
-    const valueBudget = share - overhead;
-    if (valueBudget < ELLIPSIS_SERIALIZED_BYTES) {
-      delete attempt[field];
-      attempt[flag] = true;
-      state.truncated = true;
-      continue;
-    }
-    const bounded = boundEmbeddedString(attempt[field]!, valueBudget);
-    attempt[field] = bounded.text;
-    attempt[flag] = true;
-    state.truncated = true;
-    remaining = Math.max(0, remaining - (serializedBytes(bounded.text) + overhead));
-  }
-  return remaining;
-}
+// Never trade away an agent's task or outcome for transcript history. If
+// those alone exceed the target, keep them intact and omit the extra activity.
 function fitDialogueBudget(state: ViewerState, dialogues: Excerpt[]): void {
-  state.excerpts = dialogues;
-  if (serializedDialogueBytes(state) <= DIALOGUE_BUDGET_BYTES) return;
-  const attempts = state.calls.flatMap((call) => call.attempts);
   state.excerpts = [];
-  const wrapperOverhead = serializedBytes({ excerpts: [], answersAndPrompts: attempts.map(() => ({})) });
-  const netBudget = Math.max(0, DIALOGUE_BUDGET_BYTES - wrapperOverhead);
-  const currentTextUsed = Math.max(0, serializedDialogueBytes(state) - wrapperOverhead);
-  const targetTextBudget = dialogues.length === 0 ? netBudget : Math.min(currentTextUsed, Math.floor(netBudget * 0.45));
-  if (currentTextUsed > targetTextBudget && attempts.length > 0) {
-    const hasResult = attempts.some((a) => a.resultText !== undefined);
-    const hasRequest = attempts.some((a) => a.requestText !== undefined);
-    const resultShare = hasResult ? (hasRequest ? Math.floor(targetTextBudget * 0.65) : targetTextBudget) : 0;
-    const requestShare = targetTextBudget - resultShare;
-    const resultSurplus = fitAttemptField(attempts, "resultText", "resultTruncated", resultShare, state);
-    fitAttemptField(attempts, "requestText", "requestTruncated", requestShare + resultSurplus, state);
+  if (!dialogues.length) return;
+  const excerptBudget = DIALOGUE_BUDGET_BYTES - serializedDialogueBytes(state);
+  if (excerptBudget <= 0) {
+    state.truncated = true;
+    return;
   }
-  const excerptBudget = Math.max(0, DIALOGUE_BUDGET_BYTES - serializedDialogueBytes(state));
   const indexed = dialogues
     .map((dialogue, index) => ({ dialogue, index, cost: serializedBytes(dialogue) }))
     .sort((a, b) => a.cost - b.cost);
+  if (indexed.reduce((total, entry) => total + entry.cost, indexed.length - 1) <= excerptBudget) {
+    state.excerpts = dialogues;
+    return;
+  }
   const fittedByIndex = new Map<number, Excerpt>();
   let remaining = excerptBudget;
   for (let i = 0; i < indexed.length; i += 1) {
@@ -466,16 +441,6 @@ function fitDialogueBudget(state: ViewerState, dialogues: Excerpt[]): void {
   while (state.excerpts.length > 0 && serializedDialogueBytes(state) > DIALOGUE_BUDGET_BYTES) {
     state.excerpts.pop();
     state.truncated = true;
-  }
-  for (const field of ["requestText", "resultText"] as const) {
-    const flag = field === "requestText" ? "requestTruncated" : "resultTruncated";
-    for (let i = attempts.length - 1; i >= 0 && serializedDialogueBytes(state) > DIALOGUE_BUDGET_BYTES; i -= 1) {
-      const attempt = attempts[i]!;
-      if (attempt[field] === undefined) continue;
-      delete attempt[field];
-      attempt[flag] = true;
-      state.truncated = true;
-    }
   }
 }
 

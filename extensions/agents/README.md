@@ -185,11 +185,11 @@ result instead of triggering a turn for each update.
 The companion adapter test starts a controlled CLI process through the real
 runner. It checks streamed text, tool activity, deduplication, ignored counters,
 final-result replacement, one runner invocation, and no parent `fetch` calls.
-`tests/shared/agent-runtime/agent-progress-runtime.test.ts` uses the installed
+`tests/shared/agent-runtime/ui/progress-runtime.test.ts` uses the installed
 Pi loop with controlled provider output. Several progress
 updates produce one selected-provider invocation and one turn; reported nested
 tools never become Pi tool execution events. The
-`tests/shared/agent-runtime/agent-live-transcript.test.ts`
+`tests/shared/agent-runtime/ui/live-transcript.test.ts`
 first failed on the previous implementation because the latest status was lost.
 
 A live smoke check also ran Claude Code 2.1.257 through the companion provider

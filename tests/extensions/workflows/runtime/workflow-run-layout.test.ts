@@ -13,7 +13,6 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
-import type { AgentExecutor, AgentRunRequest } from "../../../../extensions/_shared/agent-runtime/agent-runner.js";
 import { buildRunDetailBlock } from "../../../../extensions/workflows/run/run-evidence.js";
 import { WorkflowRunViewer } from "../../../../extensions/workflows/run/run-viewer.js";
 import { composeWorkflowChildTask } from "../../../../extensions/workflows/runtime/agent/bridge.js";

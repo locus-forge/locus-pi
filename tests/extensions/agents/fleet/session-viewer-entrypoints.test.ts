@@ -42,8 +42,8 @@ import { describe, expect, it } from "vitest";
  */
 describe("active agent session viewers across Pi entrypoints", () => {
   it("shares one viewer registry and one dispose authority across real moduleCache:false entrypoints", () => {
-    const producerPath = path.resolve("tests/fixtures/extensions/session-viewer-producer.ts");
-    const consumerPath = path.resolve("tests/fixtures/extensions/session-viewer-consumer.ts");
+    const producerPath = path.resolve("tests/fixtures/extensions/agents/session-viewer-producer.ts");
+    const consumerPath = path.resolve("tests/fixtures/extensions/agents/session-viewer-consumer.ts");
     const harnessUrl = pathToFileURL(path.resolve("tests/test-harness.ts")).href;
     const script = `
 const runtimeGlobal = globalThis;
