@@ -63,7 +63,11 @@ function recordedRows(calls: RunCall[]): Row[] | undefined {
 function visitCard(template: SceneCard, call: RunCall, index: number, visit: number, count: number): SceneCard {
   const latest = call.attempts.at(-1)!;
   const statusLabel = displayStatusBadge(latest.status);
-  const visitTag = count > 1 ? " · " + visit + "/" + count : "";
+  const visitTag = call.loop
+    ? " · Round " + call.loop.round + "/" + call.loop.limit
+    : count > 1
+      ? " · Visit " + visit + "/" + count
+      : "";
   const room = Math.floor((template.width - 44 - statusLabel.length * 7) / 8) - visitTag.length;
   const eyebrow = truncateText(template.stage || "Agent", Math.max(4, room)) + visitTag;
   const { exitNote, ...agent } = template;

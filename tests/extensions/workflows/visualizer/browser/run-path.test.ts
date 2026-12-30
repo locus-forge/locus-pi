@@ -1,5 +1,3 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { projectWorkflowRunWithExcerpts } from "../../../../../extensions/workflows/visualizer/projection.js";
 import { projectWorkflowRun } from "../../../../../extensions/workflows/visualizer/index.js";
@@ -68,19 +66,15 @@ function example() {
   record("c3", "retry", "Prioritize.\n" + report, "Important checklist that never enters the next prompt.");
   judge("c4", true);
   record("c5", "plan", "Make a plan.\n" + report + "\n" + hostile, "1. Review changes.\n\n2. Recheck the result.");
-  run.settle("failed");
-  const file = path.join(run.runDir, "runtime", "result.json");
-  const envelope = JSON.parse(readFileSync(file, "utf8"));
-  writeFileSync(
-    file,
-    JSON.stringify({ ...envelope, result: { ok: false, decision: "revise", summary: "unrelated result data" } }),
-  );
+  run.settle("failed", {
+    result: { ok: false, decision: "revise", summary: "Workflow findings", private: "unrelated result data" },
+  });
   return projectWorkflowRunWithExcerpts(run.input).state;
 }
 
 it("opens the correct visit and recipient from each choice without adding gates, artifacts or unvisited calls", async () => {
   const state = example();
-  expect(state.returnedFailure).toEqual({ kind: "ok-false", decision: "revise" });
+  expect(state.outcome).toMatchObject({ failure: "ok-false", decision: "revise", text: "Workflow findings" });
   expect(JSON.stringify(state)).not.toContain("unrelated result data");
   const { get } = await browser(state, "offline");
   const map = () => get("map").children;
@@ -91,7 +85,7 @@ it("opens the correct visit and recipient from each choice without adding gates,
       .join("\n");
   const find = (value: string) => body().find((c) => c.textContent === value)!;
   const judges = () => map().filter((c) => c.attrs["aria-label"] === "Merge verdict");
-  expect(get("activityText").textContent).toContain("Workflow returned ok: false");
+  expect(get("activityText").textContent).toContain("Goal not met (workflow returned ok: false)");
   expect(get("activityText").textContent).toContain("5/5 agent calls completed");
   expect(get("view-run").attrs["aria-pressed"]).toBe("true");
   expect(map().filter((el) => el.dataset.kind === "agent")).toHaveLength(5);
@@ -99,7 +93,7 @@ it("opens the correct visit and recipient from each choice without adding gates,
   expect(map().some((c) => c.dataset.kind === "if")).toBe(false);
   expect(map().some((c) => c.attrs["aria-label"] === "Acceptance summary")).toBe(false);
   judges()[0]!.onclick!();
-  expect(find("iter 1").attrs["aria-pressed"]).toBe("true");
+  expect(find("Round 1").attrs["aria-pressed"]).toBe("true");
   expect(text()).toContain("Agent choice via workflow_return");
   expect(text()).not.toContain("Next →");
   expect(text()).not.toContain("Results in this prompt");
@@ -108,7 +102,7 @@ it("opens the correct visit and recipient from each choice without adding gates,
   expect(text()).toContain("2,100 tokens");
   expect(text()).toContain("1.3s");
   expect(find("Agent · Result")).toBeDefined();
-  find("iter 2").onclick!();
+  find("Round 2").onclick!();
   expect(judges().map((c) => c.attrs["aria-pressed"])).toEqual(["false", "true"]);
   expect(text()).toContain("Workflow fallback");
   expect(
@@ -160,14 +154,19 @@ it("opens the correct visit and recipient from each choice without adding gates,
   expect(judges()).toHaveLength(1);
   judges()[0]!.onclick!();
   expect(text()).toContain("Prompt template");
-  expect(text()).not.toMatch(/iter 1|Final result|Dialogue|tokens|completed/u);
+  expect(text()).not.toMatch(/Round 1|Final result|Dialogue|tokens|completed/u);
   get("view-run").onclick!();
   expect(get("panel").hidden).toBe(true);
   expect(get("focus-decision").hidden).toBe(false);
-  expect(get("status").textContent).toBe("Decision: revise");
+  expect(get("status").textContent).toBe("Workflow failed");
+  expect(get("decision").textContent).toBe("Decision: revise");
+  expect(get("choice-match").textContent).toContain("Last matching fallback");
+  expect(get("choice-match").textContent).toContain("Round 2 of 2");
+  get("view-result").onclick!();
+  expect(text()).toContain("Workflow findings");
   get("focus-decision").onclick!();
   expect(get("heading").textContent).toBe("Merge verdict");
-  expect(find("iter 2").attrs["aria-pressed"]).toBe("true");
+  expect(find("Round 2").attrs["aria-pressed"]).toBe("true");
   expect(get("call-navigation").hidden).toBe(false);
   expect(get("focus-active").textContent).toBe("View last call");
   get("focus-active").onclick!();
@@ -182,7 +181,7 @@ it("restores a clipped kickoff from the same attempt and keeps a single expandab
   const { get } = await browser(state, "offline", { search: "?call=root%2Fc4" });
   const body = () => get("body").all();
   expect(get("heading").textContent).toBe("Merge verdict");
-  expect(body().find((c) => c.textContent === "iter 2")!.attrs["aria-pressed"]).toBe("true");
+  expect(body().find((c) => c.textContent === "Round 2")!.attrs["aria-pressed"]).toBe("true");
   const user = body().find((el) => el.className === "msg-user")!;
   user.all().find((el) => el.tag === "button")!.onclick!();
   expect(user.all().find((el) => el.className === "prompt-text")!.textContent).toBe(
@@ -203,7 +202,7 @@ it("keeps source rules neutral and does not turn an agent error into a returned 
   run.log("error", { callId: "c1", label: "scope", message: "Read failed" });
   run.settle("failed");
   const state = projectWorkflowRun(run.input);
-  expect(state.returnedFailure).toBeUndefined();
+  expect(state.outcome?.failure).toBeUndefined();
   const { get } = await browser(state, "offline");
   expect(get("focus-decision").hidden).toBe(true);
   expect(get("status").textContent).toBe("Workflow failed");

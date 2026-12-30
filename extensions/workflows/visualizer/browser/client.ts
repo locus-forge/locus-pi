@@ -219,35 +219,7 @@ function updateActivity() {
     return;
   }
 
-  if (focusBtn) {
-    const last = state.calls.at(-1);
-    const target = failedCalls[0]?.call ?? last;
-    const finalDecision = state.returnedFailure?.decision;
-    const lastIsDecision = finalDecision && last?.attempts.at(-1)?.choiceDecision?.value === finalDecision;
-    const showTarget = runPath() && target && state.calls.length > 1 &&
-      (failedCalls.length || (state.returnedFailure && !lastIsDecision));
-    focusBtn.hidden = !showTarget;
-    if (showTarget) {
-      focusBtn.textContent = failedCalls.length ? "View agent issue" : "View last call";
-      focusBtn.onclick = () => jumpToCall(target);
-    }
-  }
-  const total = latestAttempts.length;
-  if (state.status === "completed") {
-    label.textContent = total ? "Completed · " + doneCount + "/" + total + " agent calls finished" : "Completed";
-  } else if (state.status === "failed") {
-    const failedNames = failedCalls.slice(0, 2).map((x) => cardTitle(x.call.nodeId));
-    label.textContent = [
-      state.returnedFailure?.kind === "ok-false" ? "Workflow returned ok: false" :
-        state.returnedFailure?.kind === "partial" ? "Workflow returned a partial result" :
-        state.returnedFailure ? "Workflow returned a failure status" : "",
-      failedNames.length ? "Agent issue: " + failedNames.join(", ") : "",
-      total ? doneCount + "/" + total + " agent calls completed" : "No agent calls recorded",
-    ].filter(Boolean).join(" · ");
-  } else {
-    const head = state.status ? state.status[0].toUpperCase() + state.status.slice(1) : "Finished";
-    label.textContent = total ? head + " · " + doneCount + "/" + total + " agent calls finished" : head;
-  }
+  showFinishedActivity(label, failedCalls, doneCount, latestAttempts.length);
 }
 function update() {
   if (!state.runId) {
@@ -379,13 +351,9 @@ function apply(next) {
   visit(state.graph.nodes);
   byId("name").textContent = state.graph.meta.name;
   byId("summary").textContent = state.runId
-    ? (isOfflineMode() ? "Saved run " : "Run ") + state.runId + (state.returnedFailure?.decision ? " · " + state.status : "")
+    ? (isOfflineMode() ? "Saved run " : "Run ") + state.runId
     : [state.graph.meta.profile, state.graph.meta.description].filter(Boolean).join(" · ");
-  byId("status").hidden = !state.runId;
-  const decision = state.returnedFailure?.decision;
-  byId("status").textContent = decision ? "Decision: " + decision :
-    state.status === "failed" ? "Workflow failed" : state.status || "";
-  byId("status").dataset.status = decision ? "returned" : state.status || "";
+  showRunOutcome();
   const hasEmbeddedDialogue = Boolean(state.excerpts?.some((e) => e.items?.length));
   const hasUnavailableDialogue = state.calls.some((c) => c.attempts.some((a) => a.telemetry?.status === "unavailable"));
   byId("notice").textContent = [
@@ -412,8 +380,9 @@ function apply(next) {
   } else {
     syncSceneData(state.scene);
   }
-  if (selected && runPath() && !displayedCard(selected, logical?.id)) closePanel();
-  if (selected && !runPath() && !cards.has(selected)) {
+  if (selected === resultId && byId("view-result").hidden) closePanel();
+  if (selected && selected !== resultId && runPath() && !displayedCard(selected, logical?.id)) closePanel();
+  if (selected && selected !== resultId && !runPath() && !cards.has(selected)) {
     const remapped = state.scene.cards.find((c) => c.aliasIds?.includes(selected) || c.wrapperId === selected);
     if (remapped) {
       selected = remapped.id;
@@ -437,7 +406,7 @@ function apply(next) {
   }
   fitWorkspaceHeight();
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(fitWorkspaceHeight);
-  if ((selectedEdgeId && edges.has(selectedEdgeId)) || (selected && nodes.has(selected))) {
+  if (selected === resultId || (selectedEdgeId && edges.has(selectedEdgeId)) || (selected && nodes.has(selected))) {
     preserveInspectorPosition(inspect);
   } else if (selected || selectedEdgeId) closePanel();
   update();
@@ -480,7 +449,7 @@ async function start() {
     apply(next);
   });
   stream.onerror = () => {
-    if (state?.runId) byId("status").textContent = "Connection interrupted";
+    if (state?.runId) byId("notice").textContent = "Connection interrupted. Reopen /workflows view " + state.runId;
   };
   setInterval(update, 1000);
 }

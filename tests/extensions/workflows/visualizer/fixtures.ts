@@ -92,7 +92,7 @@ export function runFixture(
     log("agent_end", { callId, status: "completed", transcriptArtifact: transcript, ...extra });
     return file;
   }
-  function settle(status = "completed") {
+  function settle(status = "completed", fields: Record<string, unknown> = {}) {
     const disposition =
       status === "awaiting_operator"
         ? { status, detail: "review" }
@@ -109,6 +109,7 @@ export function runFixture(
         disposition,
         scriptIdentity,
         storageRootRunId: location?.storageRootRunId ?? runId,
+        ...fields,
       },
     );
   }

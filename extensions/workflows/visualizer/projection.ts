@@ -36,6 +36,7 @@ interface LogicalCall {
   evidenceRunId: string;
   slotKey: string;
   iteration: number;
+  loop?: { round: number; limit: number };
   attempts: ReturnType<typeof presentAttempt>[];
 }
 export interface ViewerState {
@@ -43,7 +44,8 @@ export interface ViewerState {
   scene: Scene;
   runScene?: Scene;
   runOverview?: Scene;
-  returnedFailure?: RunEvidence["returnedFailure"];
+  outcome?: RunEvidence["outcome"];
+  outcomeDeferred?: true;
   runId?: string;
   status: string;
   calls: LogicalCall[];
@@ -218,9 +220,21 @@ function project(input: ViewerOptions, dialogues?: Excerpt[]) {
   }
   const calls = [...logical.values()];
   for (const node of flattenGraph(graph.nodes)) {
-    const related = calls.filter((call) => call.nodeId === node.id).map((c) => c.attempts.at(-1)!);
+    const visits = calls.filter((call) => call.nodeId === node.id);
+    const related = visits.map((c) => c.attempts.at(-1)!);
     const latest = related.find((a) => !a.terminal) ?? related.at(-1);
     if (!latest) continue;
+    const limit = node.roundLimit;
+    if (
+      limit &&
+      visits.length <= limit &&
+      !evidence.incompleteJournal &&
+      node.evidenceRunId === input.runId &&
+      agents.every((other) => other === node || (other.label && other.label !== node.label)) &&
+      related.every((a, i) => !a.groupId && (a.round === undefined || a.round === i + 1))
+    ) {
+      for (const [i, call] of visits.entries()) call.loop = { round: i + 1, limit };
+    }
     node.status = latest.status;
     const decision = latest.choiceDecision;
     if (!decision) continue;
@@ -238,7 +252,7 @@ function project(input: ViewerOptions, dialogues?: Excerpt[]) {
     if (path) state.runScene = path;
   }
   if (!state.runScene) state.runOverview = layoutWorkflowGraph(graph.nodes, "run");
-  if (evidence.returnedFailure) state.returnedFailure = evidence.returnedFailure;
+  if (evidence.outcome) state.outcome = evidence.outcome;
   return { runDir, state, watchDirs: evidence.watchDirs, authorizedRunIds: evidence.authorizedRunIds };
 }
 
@@ -246,12 +260,21 @@ export function projectWorkflowRun(input: ViewerOptions): ViewerState {
   return project(input).state;
 }
 
-export function projectWorkflowRunForServer(input: ViewerOptions): {
+export function projectWorkflowRunForServer(
+  input: ViewerOptions,
+  terminal = false,
+): {
   state: ViewerState;
   watchDirs: readonly string[];
   authorizedRunIds: ReadonlySet<string>;
 } {
   const { state, watchDirs, authorizedRunIds } = project(input);
+  // Both historical and live viewers receive one terminal event. Send
+  // large workflow results there, once, separately from agent transcripts.
+  if (!terminal && state.outcome && serializedBytes(state.outcome) > INLINE_RESULT_BYTES) {
+    delete state.outcome;
+    state.outcomeDeferred = true;
+  }
   // Avoid repeating long text on every live update. Opening a call reads its
   // first user message and its verified answer through the transcript route.
   for (const call of state.calls) {
@@ -270,7 +293,7 @@ export function projectWorkflowRunForServer(input: ViewerOptions): {
 }
 
 export function readAuthorizedWorkflowAttempt(input: ViewerOptions & { evidenceRunId: string; callId: string }) {
-  const evidence = readViewerEvidence(input);
+  const evidence = readViewerEvidence(input, "call");
   if (!evidence.authorizedRunIds.has(input.evidenceRunId)) return { authorized: false as const };
   const attempt = evidence.attempts.find((a) => a.evidenceRunId === input.evidenceRunId && a.callId === input.callId);
   return { authorized: true as const, attempt };
@@ -347,7 +370,7 @@ function serializedDialogueBytes(state: ViewerState): number {
       ...(attempt.requestText !== undefined ? { requestText: attempt.requestText } : {}),
     })),
   );
-  return serializedBytes({ excerpts: state.excerpts ?? [], answersAndPrompts });
+  return serializedBytes({ excerpts: state.excerpts ?? [], answersAndPrompts, outcome: state.outcome });
 }
 function compactDialogueItem(item: DialogueItem, size: number, includeExtras: boolean): DialogueItem {
   const meta: Partial<DialogueItem> = {

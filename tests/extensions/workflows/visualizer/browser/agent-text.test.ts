@@ -234,7 +234,7 @@ it("selects the deciding attempt even from an earlier retry on that same card", 
   });
   run.settle("failed");
   const state = embedded(writeWorkflowRunSnapshotHtml(run.input));
-  state.returnedFailure = { kind: "ok-false", decision: "revise" };
+  state.outcome = { failure: "ok-false", decision: "revise" };
   const { get } = await browser(state, "offline");
   get("map").children.find((e) => e.dataset.kind === "agent")!.onclick!();
   const body = () => get("body").all();
@@ -248,7 +248,7 @@ it("selects the deciding attempt even from an earlier retry on that same card", 
 it.each(["answer", "request", "scroll"])("honors the last navigation during deferred loading (%s)", async (last) => {
   const run = review(task, "route");
   const { state } = projectWorkflowRunForServer(run.input);
-  state.returnedFailure = { kind: "ok-false", decision: "revise" };
+  state.outcome = { failure: "ok-false", decision: "revise" };
   state.calls[0]!.attempts[0]!.choiceDecision = {
     value: "revise",
     source: "validated",

@@ -2,11 +2,11 @@
 title: Workflow progress and agent inspection
 type: guide
 status: active
-updated: "2026-12-30T20:08:27Z"
-source_commit: "151a066819b1"
+updated: "2026-12-30T21:59:56Z"
+source_commit: "16e1357cabb2"
 update_event: "user_request"
-context: "changes=L files=18"
-description: "Show the full recorded agent request and answer and locate the decision returned by a workflow."
+context: "changes=L files=21"
+description: "Read the workflow result, compare it with agent choices and see when a review loop ended."
 ---
 
 # Workflow progress and agent inspection
@@ -52,13 +52,73 @@ The detached run adapter and transcript callbacks carry the originating Pi sessi
 - **Workflow** shows the script’s possible paths with one copy of each loop body. For an existing run the viewer reads the saved parent script. A child selected at runtime appears in **Run details**. No status, duration, token count or selected answer is displayed. When the script branches directly on an agent’s answer, the labels on the outgoing arrows show which answers take each path. If the script checks the round limit after `revise`, that path splits into `another round` and `limit reached`. Other conditions remain visible as labels.
 - **Run details** replaces **Run path** when the recorded order is ambiguous or the workflow uses child workflows or operator gates. It shows activity by step and keeps recorded conversations accessible. **Workflow** remains available separately.
 - **Agent overview** opens with the selected attempt’s full recorded task and final answer. **Request**, **Answer** and **Dialogue** jump to those sections without losing your place on the map. Choose **Plain text** to read the exact answer behind its Markdown formatting. Use the iteration and attempt buttons to compare repeated calls. **Details** gives the full model name, token breakdown and call identifier.
-- **View decision** opens the last call on **Run path** whose recorded choice matches the decision returned by the workflow. **View last call** can lead to a later step, such as a list of requested fixes. All agent calls can finish successfully while the workflow returns `ok: false`. The count describes the calls. The returned value determines the workflow outcome.
+- **View result** opens the workflow’s [own return and primary report](#read-a-review-result). **View decision** opens the matching recorded choice. **View last call** opens the final agent, which may have written a different answer.
 - **Dialogue** starts with the task from the first **User** message. The viewer removes the Pi kickoff envelope from a recognized task. Select **Dialogue** to open the task and result together. Expand other rows to inspect the recorded steps. Filter by sender and message type, or search across messages. **Thinking** shows the displayable summaries Pi saved. **Result** isolates the recorded answer, including a choice submitted through `workflow_return`. A fallback belongs to the workflow. The server loads transcript pages automatically. Long requests and answers load when you select a call. Replayed calls, partial output and missing records are labeled separately.
 - **Full Pi session** is available for verified Pi transcripts on the live or historical server. Choose **View in Pi** for the embedded viewer or **Open in new tab** for a full page. Both use Pi’s native HTML export at the time of the request. **Refresh** reloads the embedded session while the agent works. **Back to overview** returns to the compact conversation. If the live server has closed, use `/workflows view <runId>` to open the historical viewer. Offline snapshots stay self-contained and do not start Pi.
 - **Automatic live loopback view:** active runs bind an in-process `127.0.0.1:0` read-only HTTP+SSE server, surface the complete untruncated `http://127.0.0.1:<port>/runs/<runId>/#<capability>` URL across start banners, `progress-widget.ts` (including compact mode), `workflow` tool updates, and `0o600` `<runDir>/runtime/viewer.json`. The initial `GET /runs/<runId>/` response is strictly an evidence-free bootstrap shell; the client exchanges the URL fragment capability via `POST /api/auth` (`Host`, `Origin`, and constant-time check) for a run-scoped `HttpOnly; SameSite=Strict` cookie required before any byte returns from `/api/state`, `/events`, the paginated `/api/runs/<evidenceRunId>/calls/<callId>/transcript`, or the sibling `pi.html` export. Both call routes are limited to the root run and verified child associations. The exported document runs in a sandbox without access to the map’s origin or network resources.
 - **Atomic post-run snapshot and historical browsing:** before settlement returns (`completed`, `failed`, `cancelled`, or `awaiting_operator`), `<runDir>/runtime/index.html` is atomically replaced with the finalized snapshot, a terminal SSE event is flushed, `runtime/viewer.json` is removed, and the server closes cleanly. Run `/workflows view [live] [runId|last]` to inspect full cursor-paginated transcripts of a retained run; all historical servers close on idle timeout and `session_shutdown`. Viewer errors degrade cleanly and never affect workflow execution truth.
 
-**Saved runs.** The standalone HTML keeps each recorded request and verified answer in full. Other activity, such as tool output, uses the remaining space in a 256 KiB budget measured after HTML escaping. If requests and answers alone exceed that budget, the file grows to preserve them and omits additional activity. Treat the file as private. It can contain sensitive text from the run.
+**Saved runs.** The standalone HTML keeps each recorded request, verified answer, returned text or summary and verified primary report in full. Other activity, such as tool output, uses the remaining space in a 256 KiB budget measured after HTML escaping. If these texts alone exceed that budget, the file grows to preserve them and omits additional activity. Large workflow results arrive once in the server’s terminal event. Older standalone files keep their original interface. Use `/workflows view <runId>` to inspect retained evidence with the current viewer. Treat the file as private. It can contain sensitive text from the run.
+
+### Read a review result
+
+A completed call means the agent finished its step. Read the workflow status alongside **Decision** to see what the script concluded. For example, the same `revise` can describe two different outcomes.
+
+| What the script reports                                                                                    | What the viewer shows                                                                                   |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| The review finished and found defects. It returned `{ ok: true, decision: "revise", summary: report }`.    | **Workflow completed** and **Decision: revise**                                                         |
+| The goal was to fix the defects. The script returned `{ ok: false, decision: "revise", summary: report }`. | **Workflow failed**, **Goal not met** and **Decision: revise**. The report remains readable.            |
+| Some checks were skipped. The script returned `partial: true`.                                             | **Workflow failed** and **Partial result**, even with a summary                                         |
+| A call threw before the workflow returned.                                                                 | **Workflow failed** and **Execution error**. Use **View agent issue** when available.                   |
+| A run or a single call reached a budget limit.                                                             | **Workflow failed** and the matching limit, such as `runtimeMs` for the run or `timeoutMs` for one call |
+
+The [returned outcome contract](outcomes.md#returned-outcome-contract) also recognizes explicit failure statuses. A summary alone establishes no success or failure. If the runtime failed after the script returned, **View result** can still show the return saved in `result.json` alongside **Execution error**.
+
+- Choose **View result** to read the returned text or `summary` and the verified document from `publishPrimaryArtifact`. Identical texts appear once. Choose **Plain text** for the exact contents. Use `/workflows status <runId>` in Pi to inspect the run. Read its `runtime/result.json` for all structured fields. The HTML does not include arbitrary return fields.
+- **Decision** is the script’s top-level `decision`. **View decision** opens the last matching root call on **Run path**, including its current attempt. A match by value does not establish where the script got its decision. A **fallback** is a workflow choice after an invalid response. Without a unique target, the decision remains visible without a shortcut.
+- **View last call** needs an ordered path with one final call. It opens that call even if the workflow returned something else. In **Run details** inspect individual steps directly. Switch to **Workflow** for possible routes without run outcomes.
+- **Round 2 of 2** means the matching call reached the last allowed pass of a known loop. **Visit** counts recorded visits only. A last allowed pass does not explain why the author stopped. **Workflow reason** shows the script’s own `reason` when supplied. It may explain a decision or a stop.
+
+### Tell the reviewer when to finish
+
+Save this example as `.locus-pi/workflows/two-round-review.workflow.mjs` in the project. It reviews a change and rechecks defects once. The script tells both agents the round and limit. It keeps the report separate from the exact choice and publishes the final report even when checks are incomplete.
+
+```js
+export const meta = { name: "two-round-review", profile: "standard" };
+
+export default async function run({ agent, publishPrimaryArtifact }, input) {
+  let previous = "";
+  for (let round = 1; round <= 2; round += 1) {
+    const timing = round === 2 ? "Final round. Give a final assessment now." : "One recheck is available.";
+    const context = `Round ${round} of 2. ${timing}`;
+    const report = await agent(
+      `${context}
+Review the change without editing it. Recheck any earlier findings.
+Return a self-contained report with evidence, remaining issues and any checks you could not perform.
+Task: ${input}
+Earlier report: ${previous}`,
+      { label: "review", title: "Review the change" },
+    );
+    const decision = await agent(
+      `${context}
+Choose incomplete if required checks are missing, revise for confirmed defects, or accept for a clean review.
+Task: ${input}
+Report: ${report}`,
+      { label: "gate", title: "Review verdict", choice: ["accept", "revise", "incomplete"] },
+    );
+    if (decision === "revise" && round < 2) {
+      previous = report;
+      continue;
+    }
+    publishPrimaryArtifact("review.md", report);
+    if (decision === "incomplete") return { partial: true, decision, reason: "Checks incomplete", summary: report };
+    if (decision === "revise") return { ok: true, decision, reason: "Round limit reached", summary: report };
+    return { ok: true, decision, reason: "Review accepted", summary: report };
+  }
+}
+```
+
+Use `ok: false` on the last `revise` if the task requires an accepted change. Keep `partial: true` for an unfinished check. An exception propagates to the runtime. The viewer never adds instructions to an agent’s prompt.
 
 ### Reading routes and loops
 

@@ -269,12 +269,14 @@ describe("capability-gated loopback workflow viewer HTTP+SSE server", () => {
         sse.events.some((e) => e.event === "state" && JSON.parse(e.data).calls[0].attempts[0].terminal === true),
       ).toBe(true),
     );
-    run.settle("completed");
+    const summary = "Final summary ".repeat(1500);
+    run.settle("completed", { result: { decision: "revise", summary } });
     await server.finalize("completed");
     await sse.closed;
     expect(sse.events.at(-1)?.event).toBe("terminal");
     const terminalPayload = JSON.parse(sse.events.at(-1)!.data);
     expect(terminalPayload.status).toBe("completed");
+    expect(terminalPayload.outcome).toMatchObject({ decision: "revise", text: summary });
     expect(terminalPayload.excerpts).toHaveLength(1);
     expect(terminalPayload.excerpts[0].items[0].text).toBe("final transcript");
   });
@@ -460,7 +462,8 @@ describe("capability-gated loopback workflow viewer HTTP+SSE server", () => {
     const run = runFixture();
     run.log("agent_start", { callId: "call-0001" });
     run.end("call-0001", conversation("historical hello"));
-    run.settle("completed");
+    const reason = "Workflow note ".repeat(2000);
+    run.settle("completed", { result: { decision: "accept", reason } });
 
     const closed = vi.fn();
     const server = await startWorkflowViewerServer({ mode: "historical", idleTimeoutMs: 120, onClose: closed });
@@ -468,10 +471,18 @@ describe("capability-gated loopback workflow viewer HTTP+SSE server", () => {
     const url = server.activate({ projectRoot: run.input.projectRoot, runId: run.input.runId, runDir: run.runDir });
     const { cookie, pathname } = await authenticate(server, url);
 
+    const initial = await rawRequest({
+      port: server.port,
+      path: pathname + "api/state",
+      headers: { Host: `127.0.0.1:${server.port}`, Cookie: cookie },
+    });
+    expect(JSON.parse(initial.body).outcomeDeferred).toBe(true);
+    expect(initial.body).not.toContain("Workflow note");
     const sse = openSse({ port: server.port, path: `${pathname}events`, cookie });
     await sse.closed;
     expect(sse.events).toHaveLength(1);
     expect(sse.events[0]!.event).toBe("terminal");
+    expect(JSON.parse(sse.events[0]!.data).outcome).toMatchObject({ decision: "accept", reason });
 
     await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce(), { timeout: 2000 });
     await expect(

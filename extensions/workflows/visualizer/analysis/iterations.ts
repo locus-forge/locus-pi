@@ -6,6 +6,30 @@ import {
   type StandardLexicalBinding,
 } from "../../source/workflow-source-bindings.js";
 import { unwrapParentheses } from "../../source/workflow-source-literals.js";
+import { named } from "./annotations.js";
+
+/** A visit counts a pass only for a directly awaited call in the entry's
+ * own loop. A branch, callback, enclosing loop or earlier continue can
+ * run that call zero or more times per pass. */
+export function directRoundCalls(loop: SgNode, entry: SgNode | undefined): number[] {
+  const body = loop.field("body");
+  if (loop.parent()?.id() !== entry?.field("body")?.id() || body?.kind() !== "statement_block") return [];
+  const calls: number[] = [];
+  for (const statement of named(body)) {
+    if (statement.find({ rule: { kind: "continue_statement" } })) break;
+    const [first] = named(statement);
+    const expression =
+      statement.kind() === "expression_statement"
+        ? first
+        : statement.kind() === "lexical_declaration"
+          ? first?.field("value")
+          : undefined;
+    if (expression?.kind() !== "await_expression") continue;
+    const call = named(expression)[0];
+    if (call?.kind() === "call_expression") calls.push(call.id());
+  }
+  return calls;
+}
 
 /** Read only fixed bounds. A const binding alone does not freeze an array. */
 export function createIterationReader(root: SgNode, bindings: StandardLexicalBinding[], declarations: SgNode[]) {
