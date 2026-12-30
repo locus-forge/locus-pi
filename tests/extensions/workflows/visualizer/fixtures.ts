@@ -243,7 +243,7 @@ export function osc8LinksOnWrappedLines(lines: readonly string[], label = "Live 
   return found;
 }
 
-/** Build a finalized multi-call run fixture for unified 256 KiB escaped dialogue budget testing. */
+/** A finalized run where primary texts compete with auxiliary activity for snapshot space. */
 export function buildDialogueBudgetSnapshot(callCount: number, fillChar: string) {
   const makeSized = (bytes: number) => fillChar.repeat(Math.max(1, Math.floor(bytes / Buffer.byteLength(fillChar))));
   const answerBody = makeSized(12 * 1024);
@@ -275,7 +275,8 @@ export function buildDialogueBudgetSnapshot(callCount: number, fillChar: string)
     })),
   );
   const combinedBytes = Buffer.byteLength(embeddedJson({ excerpts: state.excerpts, answersAndPrompts }));
-  return { file, state, combinedBytes };
+  const primaryBytes = Buffer.byteLength(embeddedJson({ excerpts: [], answersAndPrompts }));
+  return { file, state, combinedBytes, primaryBytes, promptBody, answerBody };
 }
 
 export function deferred<T>() {

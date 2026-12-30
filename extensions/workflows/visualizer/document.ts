@@ -159,16 +159,19 @@ header{background:white;padding:14px 20px;border-bottom:1px solid var(--rule);ju
 header>div{min-width:0;flex:1 1 320px}
 small,h3,#status,.kind{letter-spacing:.08em;font-size:11px;font-weight:700;text-transform:uppercase;color:var(--green)}
 #status{background:#e5f4ed;padding:5px 12px;border-radius:18px;white-space:nowrap}
+#status[data-status=returned]{background:#fff1d4;color:#734408;white-space:normal;overflow-wrap:anywhere;text-transform:none;letter-spacing:0;font-size:13px}
 #status[data-status=failed]{background:#fbe8e6;color:#9d332a}
 #status[data-status=running]{background:#e3f0ff;color:#1259ab}
 #summary{color:#5e736b;font-size:13px;overflow-wrap:anywhere}
 h1,h2{margin:0;line-height:1.25;overflow-wrap:anywhere;font-size:20px;letter-spacing:-.02em}
 h3{margin:16px 0 6px}
 #activity{background:#eef4f1;border-bottom:1px solid var(--rule);padding:7px 20px;font-size:13px;color:#27443b;justify-content:space-between}
+#activity .chips:not(:has(button:not([hidden]))){display:none}
 #activityText{min-width:0;flex:1 1 220px;overflow-wrap:anywhere}
 #notice:not(:empty){background:#fff1d4;padding:8px 20px;color:#794b00;font-size:13px;overflow-wrap:anywhere}
 main{position:relative;display:flex;height:640px;min-height:320px;min-width:0;overflow:hidden}
 body[data-resizing=true]{cursor:col-resize;user-select:none}
+.map-pane{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-width:0;container-type:inline-size}
 #canvas{flex:1 1 0;min-width:0;min-height:0;overflow:auto;cursor:grab;background:radial-gradient(#d7e1db .9px,transparent 1px) 0 0/18px 18px;padding:12px 12px 68px}
 #canvas[data-dragging=true]{cursor:grabbing;user-select:none}
 svg{display:block;margin:auto}
@@ -295,7 +298,24 @@ button:hover,button[aria-pressed=true]{background:#155648;color:white}
 .panel-resizer:is(:hover,:focus-visible,[data-dragging=true])::after{background:#0e7b65}
 #panel{container-type:inline-size;flex:0 0 clamp(320px,38%,500px);min-width:260px;min-height:0;overflow:auto;padding:0 18px 24px;background:white;border-left:1px solid var(--rule);overflow-wrap:anywhere}
 #panel[data-expanded=true]{flex:0 0 clamp(440px,70%,920px)}
-.toolbar{justify-content:space-between;flex-wrap:nowrap;position:sticky;top:0;z-index:2;background:white;padding:14px 0 10px;border-bottom:1px solid var(--rule);margin-bottom:12px}
+.toolbar{justify-content:space-between;position:sticky;top:0;z-index:2;background:white;padding:14px 0 10px;border-bottom:1px solid var(--rule);margin-bottom:12px}
+#heading{flex:1;min-width:0;text-wrap:balance}
+#call-navigation{display:flex;flex:1 0 100%;gap:6px}
+#call-navigation button{flex:1;padding:5px 2px;font-size:12.5px}
+#panel:has(.pi-frame) #call-navigation{display:none}
+.request-text{font:14px/1.6 system-ui,sans-serif;color:#20332f;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.exchange h3{margin-top:20px}
+.exchange>h3:first-child{margin-top:12px}
+.visit-index{font-size:14px;font-weight:500;white-space:nowrap;color:#506962}
+.answer-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:16px 0 7px}
+.answer-heading h3{margin:0}
+.answer-heading button{padding:3px 8px;font-size:12px}
+.answer-text{font:13px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+:is(.msg-user,article[data-final=true]) .tool-summary[aria-expanded=true] .tool-title{display:none}
+#focus-decision{background:#155648;color:white}
+#focus-decision:hover{background:#104537}
+#call-navigation button:focus-visible,#panel button:focus-visible,#activity button:focus-visible{outline:2px solid #006e55;outline-offset:2px}
+.exchange h3:focus-visible,#section-dialogue:focus-visible{outline:2px solid #0b705f;outline-offset:3px}
 .toolbar-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .info-card{padding:10px 12px;border-radius:9px;background:#f4f8f6;border:1px solid var(--rule);margin:8px 0;font-size:13px;color:#234038}
 .jump-row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
@@ -333,7 +353,7 @@ button.struct-item:hover{background:#eaf3ef;border-color:#b8d4c8;color:#153f37}
 .search-input{flex:1 1 160px;min-width:120px;font:inherit;font-size:13px;padding:5px 9px;border:1px solid var(--rule);border-radius:7px;color:#20332f;background:#fafcfb}
 .muted{color:#5e736b;font-size:12.5px;margin:4px 0}
 pre{font:12.5px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0}
-.result-box{max-height:18rem;overflow:auto;padding:11px 12px;border-radius:9px;background:#f2faf6;border:1px solid #c5e3d7}
+.result-box{padding:11px 12px;border-radius:9px;background:#f2faf6;border:1px solid #c5e3d7}
 .result-box.partial{background:#fff8eb;border-color:#ead29c}
 .failure-box{padding:11px 12px;border-radius:9px;background:#fdf2f0;border:1px solid #ebbcb6;color:#7f2219}
 article{margin:5px 0;overflow:hidden;background:#fff;border-radius:9px;border:1px solid #dbe6e1}
@@ -389,16 +409,25 @@ article:not(.msg-tool) .tool-title{font:500 13px system-ui,sans-serif}
 .md-table th{background:#eaf2ee;font-weight:700}
 details{margin-top:16px;padding:10px 12px;background:#f7faf8;border:1px solid var(--rule);border-radius:9px}
 summary{cursor:pointer;font-weight:700;font-size:12.5px;color:#27473d}
+@container(max-width:310px){
+  nav{position:static;justify-content:center;gap:4px;padding:5px;border:0;border-top:1px solid var(--rule);border-radius:0;box-shadow:none}
+  nav button{padding:5px 6px;font-size:12px;min-width:0}
+  #canvas{padding-bottom:12px}
+}
+@container(max-width:240px){
+  nav{display:grid;grid-template-columns:30px minmax(0,1fr) 30px}
+  #fitAll{grid-column:1/-1;grid-row:2}
+}
 @container(max-width:310px){.tool-summary .tool-meta{display:none}.dialogue-controls{gap:5px}.dialogue-controls button{padding:4px 5px}}
-@media(max-width:560px){header{padding:10px 14px;gap:5px}#activity{padding:6px 14px}.panel-resizer{display:none}#panel{position:absolute;inset:0 0 0 auto;width:min(440px,92%);box-shadow:-6px 0 24px #152b2422;z-index:4}#panel[data-expanded=true]{width:96%}h1,h2{font-size:18px}}
+@media(max-width:560px){header{padding:10px 14px;gap:5px}#activity{padding:6px 14px}.panel-resizer{display:none}#panel{position:absolute;inset:0 0 0 auto;width:100%;padding:0 14px 24px;z-index:4}#panel-expand{display:none}#panel[data-expanded=true]{width:100%}h1,h2{font-size:18px}}
 </style></head>
 <body><header><div><small>Locus Pi / Workflows</small><h1 id="name">Workflow</h1><div id="summary"></div></div><span id="status" ${state && !state.runId ? "hidden" : ""}>${state ? "" : "Connecting"}</span></header>
-<div id="activity" role="status" aria-live="polite"><div id="views" role="group" aria-label="Map view" hidden><button id="view-run">Run path</button><button id="view-workflow">Workflow</button></div><span id="view-caption"></span><span id="activityText">${state?.runId ? "Recorded workflow run" : state ? "Steps and possible paths" : "Connecting…"}</span><button id="focus-active" hidden>Focus active</button></div>
+<div id="activity" role="status" aria-live="polite"><div id="views" role="group" aria-label="Map view" hidden><button id="view-run">Run path</button><button id="view-workflow">Workflow</button></div><span id="view-caption"></span><span id="activityText">${state?.runId ? "Recorded workflow run" : state ? "Steps and possible paths" : "Connecting…"}</span><div class="chips"><button id="focus-decision" title="Show the last recorded choice matching the workflow decision" hidden>View decision</button><button id="focus-active" hidden>Focus active</button></div></div>
 <div role="status" id="notice"></div>
-<main id="workspace"><section id="canvas" aria-label="Workflow map"><svg xmlns="http://www.w3.org/2000/svg" id="map" data-view="${state?.runId ? "run" : "workflow"}" role="group" aria-label="Workflow steps" ${scene ? `width="${scene.width}" height="${scene.height}"` : ""}>${state && scene ? renderSnapshotSvg(scene) : ""}</svg></section>
-<nav aria-label="Zoom"><button id="out" aria-label="Zoom out">−</button><button id="fit" title="Fit width">Fit width</button><button id="fitAll" title="Fit entire map">Fit all</button><button id="in" aria-label="Zoom in">+</button></nav>
+<main id="workspace"><div class="map-pane"><section id="canvas" aria-label="Workflow map"><svg xmlns="http://www.w3.org/2000/svg" id="map" data-view="${state?.runId ? "run" : "workflow"}" role="group" aria-label="Workflow steps" ${scene ? `width="${scene.width}" height="${scene.height}"` : ""}>${state && scene ? renderSnapshotSvg(scene) : ""}</svg></section>
+<nav aria-label="Zoom"><button id="out" aria-label="Zoom out">−</button><button id="fit" title="Fit width">Fit width</button><button id="fitAll" title="Fit entire map">Fit all</button><button id="in" aria-label="Zoom in">+</button></nav></div>
 <div id="panel-resizer" class="panel-resizer" role="separator" aria-orientation="vertical" aria-label="Resize inspector panel" tabindex="0" hidden></div>
-<aside id="panel" hidden><div class="toolbar"><h2 id="heading"></h2><div class="toolbar-actions"><button id="panel-expand" title="Toggle wider inspector" aria-pressed="false">Wide</button><button id="close" aria-label="Close inspector">×</button></div></div><div id="body"></div></aside></main>
+<aside id="panel" hidden><div class="toolbar" id="inspector-bar"><h2 id="heading"></h2><div class="toolbar-actions"><button id="panel-expand" title="Toggle wider inspector" aria-pressed="false">Wide</button><button id="close" aria-label="Close inspector">×</button></div><div id="call-navigation" role="group" aria-label="Jump to section" hidden><button id="jump-request">Request</button><button id="jump-answer">Answer</button><button id="jump-dialogue">Dialogue</button></div></div><div id="body"></div></aside></main>
 ${state ? `<script id="state" type="application/json">${embeddedJson(state)}</script>` : ""}
 <script>${viewerClient}</script></body></html>`;
 }
