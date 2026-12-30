@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 
 describe("agent live store across Pi entrypoints", () => {
   it("shares v6 execution, cancellation, and input authority across moduleCache:false entrypoints without adopting v4", async () => {
-    const producerPath = path.resolve("tests/fixtures/extensions/shared-store-producer.ts");
-    const consumerPath = path.resolve("tests/fixtures/extensions/shared-store-consumer.ts");
+    const producerPath = path.resolve("tests/fixtures/extensions/agents/shared-store-producer.ts");
+    const consumerPath = path.resolve("tests/fixtures/extensions/agents/shared-store-consumer.ts");
     const harnessUrl = pathToFileURL(path.resolve("tests/test-harness.ts")).href;
     const script = `
 const runtimeGlobal = globalThis;

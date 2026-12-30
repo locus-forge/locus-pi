@@ -154,7 +154,7 @@ describe("verbatim documented dataflow graphs through actual Pi SDK and offline 
       1,
     ],
     ["wrong assigned review id", plan, "Review must return its assigned item id", 2],
-  ])("keeps %s a source-owned error on zero-work replay", async (name, records, message, sessions) => {
+  ])("keeps %s a source-owned error on zero-work replay", async (_name, records, message, sessions) => {
     const result = await run(0, [tool(records), tool({ id: "B", summary: "Wrong assignment" })], ({ root }, first) => {
       const read = readWorkflowArtifactIndex(root, first.runId, first.runDir);
       expect(read.status).toBe("ready");

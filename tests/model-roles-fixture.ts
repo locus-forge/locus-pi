@@ -15,3 +15,17 @@ export function restoreGlobalModelRolesHome(): void {
   if (originalModelRolesHome === undefined) delete process.env.PI_MODEL_ROLES_HOME;
   else process.env.PI_MODEL_ROLES_HOME = originalModelRolesHome;
 }
+
+/** Match the complete file label in one frame. A wrap may consume a separating space. */
+export function showsModelRoleFile(lines: readonly string[], path: string): boolean {
+  const rows = lines.map((row) => row.replace(/^│ ?/, "").replace(/ *│$/, ""));
+  const start = rows.findIndex((row) => row.startsWith("File:"));
+  if (start < 0) return false;
+  let remaining = `File: ${path}`;
+  for (const row of rows.slice(start)) {
+    if (!remaining.startsWith(row)) return false;
+    remaining = remaining.slice(row.length).trimStart();
+    if (!remaining) return true;
+  }
+  return false;
+}
