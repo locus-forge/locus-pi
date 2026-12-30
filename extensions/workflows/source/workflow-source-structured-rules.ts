@@ -11,7 +11,7 @@ import {
   standardExpressionProvenance,
   type StandardBindingModel,
   type StandardValueProvenance,
-} from "./workflow-source-provenance.js";
+} from "./provenance/analysis.js";
 import {
   structuredLiteralValue,
   structuredRequiredField,

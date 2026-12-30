@@ -13,7 +13,7 @@ import {
   resolveWorkflowTarget,
   type ResolvedWorkflowTarget,
 } from "../../../../extensions/workflows/runtime/workflow-discovery.js";
-import { sha256WorkflowBytes } from "../../../../extensions/workflows/runtime/workflow-script-identity.js";
+import { sha256WorkflowBytes } from "../../../../extensions/workflows/runtime/scripts/script-identity.js";
 import type { WorkflowCommandLauncher } from "../../../../extensions/workflows/launch/workflow-command-launcher.js";
 import { createHarness, runTool, type Harness } from "../../../test-harness.js";
 

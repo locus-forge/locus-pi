@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AgentTerminalLease } from "../../../../extensions/agents/fleet/terminal-lease.js";
+import { AgentTerminalLease } from "../../../../extensions/agents/fleet/screens/terminal-lease.js";
 import type { TUI } from "@earendil-works/pi-tui";
 
 describe("exclusive terminal handoff", () => {
@@ -47,7 +47,7 @@ describe("exclusive terminal handoff", () => {
 });
 
 it("routes native page keys to mounted center details, then restores ordinary viewport scrolling", async () => {
-  const { AgentTerminalScreen } = await import("../../../../extensions/agents/fleet/terminal-lease.js");
+  const { AgentTerminalScreen } = await import("../../../../extensions/agents/fleet/screens/terminal-lease.js");
   const { TuiAltScreen } = await import("@earendil-works/pi-tui");
   let input: ((data: string) => void) | undefined;
   const terminal = new Proxy(

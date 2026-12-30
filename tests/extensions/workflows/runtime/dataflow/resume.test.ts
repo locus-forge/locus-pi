@@ -2,7 +2,7 @@ import { createWorkflowOperatorHandoffService } from "../../../../../extensions/
 import {
   readWorkflowLaunchBinding,
   workflowLaunchBindingFile,
-} from "../../../../../extensions/workflows/runtime/workflow-launch-binding.js";
+} from "../../../../../extensions/workflows/runtime/scripts/launch-binding.js";
 import { existsSync, readFileSync, writeFileSync, rmSync, readdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { runWorkflowScript } from "../../../../../extensions/workflows/runtime/workflow-runner.js";

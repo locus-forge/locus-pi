@@ -1,15 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import model from "../../../extensions/model/index.js";
-import { roleSummaries } from "../../../extensions/model/model-role-selector.js";
-import { modelRoleStatusContribution } from "../../../extensions/model/operator-surface.js";
-import {
-  buildModelRolesState,
-  getModelRolesConfigPath,
-  loadModelRolesState,
-} from "../../../extensions/_shared/model/model-settings.js";
+import { setOperatorStatus } from "../../../extensions/_shared/operator/operator-status.js";
+import { getModelRolesConfigPath, loadModelRolesState } from "../../../extensions/_shared/model/model-settings.js";
+import { showsModelRoleFile } from "../../model-roles-fixture.js";
 import { createHarness, emit, type Harness } from "../../test-harness.js";
 
 const ENTER = "\r";
@@ -77,7 +73,8 @@ describe("model command surfaces", () => {
     expect(widget).toContain("Current session effort: high");
     expect(widget).toContain("default route: test/fast:high");
     expect(widget).toContain("Other routes: agent=test/strong:low");
-    expect(widget).toContain("model-roles/config.json");
+    const file = await realpath(getModelRolesConfigPath());
+    expect(showsModelRoleFile(widget.split("\n"), file), file).toBe(true);
   });
 
   it("names an unset model, unknown effort and unset routes when the host exposes neither", async () => {
@@ -177,25 +174,62 @@ describe("model command surfaces", () => {
     expect(effort).toContain(`${fill}\x1b[38;2;248;241;255moff\x1b[0m`);
   });
 
-  it("clears the routes status contribution while every role is unassigned", async () => {
+  it("never calls setStatus on session_start or /model-roles in TUI or RPC even when project roles exist", async () => {
+    const projectRoot = harness.ctx.session!.projectRoot;
+    await writeJson(join(projectRoot, ".pi", "model-roles", "config.json"), {
+      version: 1,
+      roles: { "tier-s": "openai/gpt-5.2:high", "tier-a": "openai/gpt-5.2:medium", agent: "test/strong:low" },
+    });
+    const tuiSetStatus = vi.spyOn(harness.ctx.ui, "setStatus");
     await emit(harness, "session_start");
+    harness.customInputQueue.push("q");
+    await harness.commands.get("model-roles")!.handler("", harness.ctx);
 
-    expect(modelRoleStatusContribution(roleSummaries(await loadModelRolesState()))).toBeUndefined();
-    expect(harness.statuses.has("locus")).toBe(false);
-    expect(harness.statuses.has("model-roles")).toBe(false);
+    expect(tuiSetStatus).not.toHaveBeenCalled();
+    expect(harness.statuses.size).toBe(0);
+
+    const rpc = createHarness(projectRoot, { models: REASONING_MODELS, mode: "rpc" });
+    rpc.ctx.model = { provider: "omlx", id: "direct-model" };
+    model(rpc.pi);
+    const rpcSetStatus = vi.spyOn(rpc.ctx.ui, "setStatus");
+    await emit(rpc, "session_start");
+    await rpc.commands.get("model-roles")!.handler("", rpc.ctx);
+
+    expect(rpcSetStatus).not.toHaveBeenCalled();
+    expect(rpc.statuses.size).toBe(0);
+    expect(rpc.widgets.get("model-roles")).toContain("Current session model: omlx/direct-model");
+    expect(rpc.widgets.get("model-roles")).toContain("tier-s=openai/gpt-5.2:high");
   });
 
-  it("abbreviates roles and counts the overflow in the routes contribution", () => {
-    const state = buildModelRolesState("/user/config.json", {
-      roles: { default: "openai/gpt-5.6:high", agent: "deepseek/v4:low", task: "openrouter/long-model-name" },
+  it("preserves active peer locus status across session_start and /model-roles updates", async () => {
+    await writeJson(join(harness.ctx.session!.projectRoot, ".pi", "model-roles", "config.json"), {
+      version: 1,
+      roles: { "tier-s": "test/strong:high", "tier-a": "test/fast:medium" },
     });
+    const clearWorkflowStatus = setOperatorStatus(
+      harness.ctx,
+      {
+        id: "workflow.run",
+        lane: "activity",
+        priority: 70,
+        wide: "WF active",
+        compact: "WF active",
+        narrow: "WF active",
+      },
+      146,
+    );
+    try {
+      await emit(harness, "session_start");
+      expect(harness.statuses.get("locus")).toBe("WF active");
 
-    const contribution = modelRoleStatusContribution(roleSummaries(state));
+      harness.customInputQueue.push(ENTER, DOWN, ENTER, ENTER, "q");
+      await harness.commands.get("model-roles")!.handler("", harness.ctx);
 
-    expect(contribution?.wide).toBe("routes default=gpt-5.6 agent=v4 +1");
-    expect(contribution?.compact).toBe("routes default:gpt-5.6 agent:v4 +1");
-    expect(contribution?.narrow).toBe("routes 3");
-    expect(contribution?.priority).toBe(60);
+      expect(harness.statuses.get("locus")).toBe("WF active");
+      expect(harness.statuses.has("model-roles")).toBe(false);
+    } finally {
+      clearWorkflowStatus();
+    }
   });
 });
 

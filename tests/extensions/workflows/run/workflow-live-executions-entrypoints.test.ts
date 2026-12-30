@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
- * The proof T-135 W3 owes for moving `workflow-journal.ts` out of `extensions/_shared/`.
+ * The proof T-135 W3 owes for moving `records/journal.ts` out of `extensions/_shared/`.
  *
  * `check:layers` rule 4 asserts STATICALLY that exactly one module names
  * `Symbol.for("locus-pi.workflow-live-executions.v1")`. That is a source-level count and

@@ -52,6 +52,15 @@ describe("public documentation topology", () => {
     }
   });
 
+  it("shows the exact Pi dependency overrides tested in clean SDK installs", () => {
+    const guide = readFileSync(path.join(root, "docs/getting-started.md"), "utf8");
+    const example = guide
+      .split("## Development dependency graph and release consumer verification")[1]
+      ?.match(/```json\n([^]*?)\n```/u);
+    const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+    expect(JSON.parse(example?.[1] ?? "null")).toEqual({ overrides: manifest.overrides });
+  });
+
   it("links the public guides from the short root README", () => {
     const readme = readFileSync(path.join(root, "README.md"), "utf8");
     for (const relativePath of [

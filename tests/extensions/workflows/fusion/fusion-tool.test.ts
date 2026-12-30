@@ -7,7 +7,7 @@ import { fusionConfigPath, loadFusionConfig } from "../../../../extensions/workf
 import { runDirectFusion, type DirectFusionRunOptions } from "../../../../extensions/workflows/fusion/runner.js";
 import { registerFusionSurface } from "../../../../extensions/workflows/fusion/surface.js";
 import type { DirectFusionRunResult } from "../../../../extensions/workflows/fusion/runner.js";
-import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/workflow-journal.js";
+import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/records/journal.js";
 import workflows from "../../../../extensions/workflows/index.js";
 import { readExtensionManifest } from "../../../contracts/helpers/package-contract.js";
 import { createHarness, emit, runTool } from "../../../test-harness.js";
@@ -55,7 +55,7 @@ describe("direct Fusion surface", () => {
     expect(runtimeContract).not.toContain("same full-tool Fusion runtime");
     expect(stateContract).toContain("fusion/config.json version 2");
     expect(stateContract).toContain("required homogeneous tool-free or agent mode");
-    expect(manifest.tests).toContain("tests/extensions/workflows/runtime/workflow-run-report.test.ts");
+    expect(manifest.tests).toContain("tests/extensions/workflows/runtime/records/run-report.test.ts");
   });
 
   it("registers a described tool but keeps it inactive by default", async () => {

@@ -2,8 +2,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { rawTurn } from "../../../../fixtures/agent-runtime/structured-sdk.js";
 import { withStructuredSourceSdk } from "../../../../fixtures/agent-runtime/structured-source-sdk.js";
-import { readWorkflowArtifactIndex } from "../../../../../extensions/workflows/runtime/workflow-artifacts.js";
-import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/workflow-replay.js";
+import { readWorkflowArtifactIndex } from "../../../../../extensions/workflows/runtime/records/artifacts.js";
+import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
 
 const docs = readFileSync("docs/workflows/source-shape.md", "utf8").split("## Checked dataflow-v1")[1]!;
 const examples = [...docs.matchAll(/```js\n([\s\S]*?)\n```/gu)].map((match) => match[1]!);
@@ -154,7 +154,7 @@ describe("verbatim documented dataflow graphs through actual Pi SDK and offline 
       1,
     ],
     ["wrong assigned review id", plan, "Review must return its assigned item id", 2],
-  ])("keeps %s a source-owned error on zero-work replay", async (name, records, message, sessions) => {
+  ])("keeps %s a source-owned error on zero-work replay", async (_name, records, message, sessions) => {
     const result = await run(0, [tool(records), tool({ id: "B", summary: "Wrong assignment" })], ({ root }, first) => {
       const read = readWorkflowArtifactIndex(root, first.runId, first.runDir);
       expect(read.status).toBe("ready");

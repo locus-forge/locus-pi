@@ -105,14 +105,14 @@ Use caller-supplied items for `pipeline()`. Check the DSL before saved child reu
 
 ## Source checks and delivery
 
-1. Run `node --check <exact-path>` and `workflow_check_source` with a project-relative path and `mode: "orchestration-only"`.
-   If unavailable, run the same non-executing gate from the package checkout.
-   `npm run check:workflow-source -- --mode orchestration-only <exact-path>`
-2. Check before final formatting. Keep failed versions and diagnostics. Fix the cause and rerun both checks.
-   Never import unchecked source. An unavailable or failed gate means Build failed; never report success after skipping it.
+1. Run `node --check <exact-path>` and `workflow_check_source` (`mode: "orchestration-only"`, project-relative path),
+   or the same non-executing gate: `npm run check:workflow-source -- --mode orchestration-only <exact-path>`.
+2. Check before formatting; fix failures and rerun both. Never import unchecked source.
+   An unavailable or failed gate means Build failed; never report success after skipping it.
 3. Required evidence stays binding. Corrections require fresh review.
    Do not repeat full review of accepted unchanged work and evidence. Expand checks only for a named requirement/risk.
-4. Return exact checked files, check results and `/workflows run <name> -- <execution input>`.
-   Create-only stops here. Authorized create-and-run uses the run skill without repeat approval.
-   Pause after design only when asked. `Build design:` and `Build approved design:` use the supplied design.
-   Repair keeps the confirmed prefix and rechecks the new source. Replay reuses answers; reopen required files.
+4. In interactive Build, after checks pass, run `workflow_view` (`mode: "source"`) or `/workflows view source <target>`
+   and return its preview link beside checked files, checks and `/workflows run <name> -- <execution input>` (skip in
+   design-only/headless CI; `<name>-pipeline.svg` stays opt-in). Create-only stops here; create-and-run uses the run
+   skill without repeat approval. Pause after design only when asked; `Build design:` / `Build approved design:` use
+   the supplied design. Repair keeps the confirmed prefix and rechecks source; replay reuses answers — reopen files.

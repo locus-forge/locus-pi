@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { createHarness, emit } from "../../../test-harness.js";
+import { createHarness } from "../../../test-harness.js";
 import workflows from "../../../../extensions/workflows/index.js";
 import * as runner from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { workflowConfirmationDetails } from "../../../../extensions/workflows/tool/workflow-tool.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import type { ThemeLike } from "../../../../extensions/_shared/host/pi-api.js";
 
 const renderTheme: ThemeLike = {
@@ -30,30 +30,6 @@ function registerCommandHarness(root: string) {
 
 async function waitForBackground(predicate: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 50 && !predicate(); attempt += 1) await Promise.resolve();
-}
-
-async function expectCommandPathEscapeEvidence(): Promise<void> {
-  const root = mkdtempSync(path.join(os.tmpdir(), "wf-launch-"));
-  try {
-    const h = registerCommandHarness(root);
-    const approval = vi.spyOn(h.ctx.ui, "select");
-    const spy = vi.spyOn(runner, "runWorkflowScript");
-    try {
-      await h.commands.get("workflows")!.handler("run ../escape", h.ctx);
-      expect(approval).not.toHaveBeenCalled();
-      expect(spy).toHaveBeenCalledTimes(1);
-      const result = await spy.mock.results[0]?.value;
-      expect(result?.ok).toBe(false);
-      expect(String(result?.error ?? "")).toContain("escapes project root");
-      expect(readFileSync(workflowResultFile(result!.runDir), "utf8")).toContain("escapes project root");
-      expect(h.entries.some((entry) => entry.type === "decision")).toBe(false);
-    } finally {
-      approval.mockRestore();
-      spy.mockRestore();
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 }
 
 describe("/workflows run launch gate", () => {
@@ -160,7 +136,6 @@ describe("/workflows run launch gate", () => {
       if (workspaceKind === "legacy") {
         mkdirSync(path.join(root, ".locus-pi", "plans", runName), { recursive: true });
       }
-      const h = registerCommandHarness(root);
       try {
         const details = workflowConfirmationDetails({ name: "live-smoke", runName }, root);
         expect(details[2]).toBe(
@@ -197,7 +172,6 @@ describe("/workflows run launch gate", () => {
   it("reports an unreadable resume source instead of guessing a named workspace", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "workflow-approval-missing-resume-"));
     ensureWorkflowRunDir(root, "20260901-missing-resume");
-    const h = registerCommandHarness(root);
     try {
       const details = workflowConfirmationDetails(
         { name: "live-smoke", runName: "misleading-name", resumeFromRunId: "20260901-missing-resume" },
@@ -230,7 +204,6 @@ describe("/workflows run launch gate", () => {
       }),
       "utf8",
     );
-    const h = registerCommandHarness(root);
     try {
       const original = readFileSync(workflowResultFile(runDir), "utf8");
       const details = workflowConfirmationDetails({ name: "post-code-review", resumeFromRunId: runId }, root);
@@ -246,7 +219,6 @@ describe("/workflows run launch gate", () => {
 
   it("shows an explicit native workspace in resume confirmation details", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "workflow-approval-output-resume-"));
-    const h = registerCommandHarness(root);
     try {
       const details = workflowConfirmationDetails(
         {
@@ -813,7 +785,27 @@ describe("/workflows run launch gate", () => {
   });
 
   it("invalid path escape runs once, writes failed result evidence, and records no approval decision", async () => {
-    await expectCommandPathEscapeEvidence();
+    const root = mkdtempSync(path.join(os.tmpdir(), "wf-launch-"));
+    try {
+      const h = registerCommandHarness(root);
+      const approval = vi.spyOn(h.ctx.ui, "select");
+      const spy = vi.spyOn(runner, "runWorkflowScript");
+      try {
+        await h.commands.get("workflows")!.handler("run ../escape", h.ctx);
+        expect(approval).not.toHaveBeenCalled();
+        expect(spy).toHaveBeenCalledTimes(1);
+        const result = await spy.mock.results[0]?.value;
+        expect(result?.ok).toBe(false);
+        expect(String(result?.error ?? "")).toContain("escapes project root");
+        expect(readFileSync(workflowResultFile(result!.runDir), "utf8")).toContain("escapes project root");
+        expect(h.entries.some((entry) => entry.type === "decision")).toBe(false);
+      } finally {
+        approval.mockRestore();
+        spy.mockRestore();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("does not implement Locus denial for command runs", async () => {
@@ -885,10 +877,6 @@ describe("/workflows run launch gate", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
-
-  it("writes failed result evidence for path escapes", async () => {
-    await expectCommandPathEscapeEvidence();
   });
 
   it("shows available example names instead of a leaked path for an unknown workflow name", async () => {

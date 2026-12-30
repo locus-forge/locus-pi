@@ -8,14 +8,14 @@ import {
   clearViewerExternalRows,
   setViewerExternalRows,
 } from "../../../../extensions/_shared/operator/viewer-geometry.js";
-import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
-import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/workflow-journal.js";
+import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/records/artifacts.js";
+import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/records/journal.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {
   workflowJournalFile,
   workflowRunArtifactsDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import workflows from "../../../../extensions/workflows/index.js";
 import { WorkflowRunViewer } from "../../../../extensions/workflows/run/run-viewer.js";
 import { createHarness } from "../../../test-harness.js";

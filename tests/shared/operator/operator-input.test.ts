@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { requestOperatorInput } from "../../../extensions/_shared/operator/operator-input.js";
+import { requestOperatorInput } from "../../../extensions/_shared/operator/input/operator-input.js";
 import { createHarness } from "../../test-harness.js";
 
 describe("operator input host adapter", () => {

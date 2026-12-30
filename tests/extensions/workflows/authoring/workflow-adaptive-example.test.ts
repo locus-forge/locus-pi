@@ -6,8 +6,8 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { completed, tempRun, temporary, temporaryValue } from "../../../fixtures/scripted-agent-runtime.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { isWorkflowResultExplicitFailure } from "../../../../extensions/workflows/runtime/workflow-outcome.js";
-import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+import { isWorkflowResultExplicitFailure } from "../../../../extensions/workflows/runtime/outcome/disposition.js";
+import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import {
   createWorkflowRuntime,
   type WorkflowAgentRequest,

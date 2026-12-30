@@ -25,6 +25,10 @@ describe("automatic dev checks", () => {
       "${{ inputs.upload-candidate != true && ((github.event_name == 'pull_request' && github.base_ref == 'dev') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}",
     );
     expect(steps.find((s) => s.run === "npm run check:pull-request")?.if).toBe("github.event_name == 'pull_request'");
+    expect(steps.find((step) => step.run === "npm run check:topology")).toMatchObject({
+      if: "github.event_name == 'pull_request'",
+      env: { LOCUS_TOPOLOGY_BASE: "${{ github.event.pull_request.base.sha }}" },
+    });
     const devCommands = steps.filter((s) => !s.if || s.if === "env.QUICK_DEV == 'true'").flatMap((s) => s.run ?? []);
     expect(devCommands).toEqual(["npm ci --ignore-scripts", "npm run check:manifests && npm run check:release"]);
     expect(validate.permissions).toEqual({ contents: "read" });

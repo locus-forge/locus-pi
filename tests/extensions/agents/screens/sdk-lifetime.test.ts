@@ -140,7 +140,7 @@ describe("SDK assignment and agent lifetimes", () => {
   });
   it("ends workflow return protocol without widening tools or changing its accepted result", async () => {
     const { createWorkflowReturnController, normalizeWorkflowReturnContract } =
-      await import("../../../../extensions/workflows/runtime/workflow-return.js");
+      await import("../../../../extensions/workflows/runtime/dsl/return.js");
     const { tool, acceptance } = createWorkflowReturnController(normalizeWorkflowReturnContract({ choices: ["ok"] }));
     const { executor, session, request, createSession } = fixture();
     let active = ["read", tool.name];

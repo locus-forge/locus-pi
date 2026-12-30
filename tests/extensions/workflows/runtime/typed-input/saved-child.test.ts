@@ -7,7 +7,7 @@ import {
   writeWorkflow,
   runWorkflow,
 } from "../../../../fixtures/workflow-replay-project.js";
-import { workflowResultFile } from "../../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../../extensions/workflows/runtime/records/result.js";
 afterEach(cleanupReplayProjects);
 
 it.each([

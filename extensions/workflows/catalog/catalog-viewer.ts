@@ -1,5 +1,5 @@
 import { highlightCode } from "@earendil-works/pi-coding-agent";
-import { sliceByColumn, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { CustomUiComponent, CustomUiTui } from "../../_shared/host/pi-api.js";
@@ -752,17 +752,6 @@ function catalogDirectories(model: WorkflowCatalogModel, tab: CatalogTabId, proj
 function catalogDirectoryForRow(row: WorkflowCatalogCurrentRow): string {
   const namespaceDirectory = path.dirname(row.originPath);
   return path.basename(namespaceDirectory) === row.rootName ? path.dirname(namespaceDirectory) : namespaceDirectory;
-}
-
-function middleTruncate(value: string, width: number): string {
-  if (width <= 0) return "";
-  const total = visibleWidth(value);
-  if (total <= width) return value;
-  if (width === 1) return "…";
-  const basename = value.split(/[\\/]/u).at(-1) ?? value;
-  const suffixWidth = Math.min(width - 2, Math.max(1, visibleWidth(basename), Math.floor(width * 0.55)));
-  const prefixWidth = Math.max(1, width - suffixWidth - 1);
-  return `${sliceByColumn(value, 0, prefixWidth)}…${sliceByColumn(value, total - suffixWidth, total)}`;
 }
 
 function sourceFrameLine(edge: "top" | "bottom", label: string, width: number, theme: WorkflowCatalogTheme): string {

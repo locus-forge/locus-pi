@@ -25,7 +25,7 @@ import { describe, expect, it } from "vitest";
  *
  *   - The producer opens an `AgentSessionViewer`; the consumer, which opened nothing, must read
  *     `hasActiveAgentSessionViewer() === true`. That predicate is what
- *     `extensions/agents/fleet/interrupt-guard.ts:30` consults to decide whether to swallow an
+ *     `extensions/agents/fleet/screens/interrupt-guard.ts:30` consults to decide whether to swallow an
  *     interrupt, so with two sets a viewer that owns the terminal and Escape is invisible to the
  *     guard living in the other instance.
  *   - The consumer then runs the teardown of `extensions/agents/index.ts:37`
@@ -42,8 +42,8 @@ import { describe, expect, it } from "vitest";
  */
 describe("active agent session viewers across Pi entrypoints", () => {
   it("shares one viewer registry and one dispose authority across real moduleCache:false entrypoints", () => {
-    const producerPath = path.resolve("tests/fixtures/extensions/session-viewer-producer.ts");
-    const consumerPath = path.resolve("tests/fixtures/extensions/session-viewer-consumer.ts");
+    const producerPath = path.resolve("tests/fixtures/extensions/agents/session-viewer-producer.ts");
+    const consumerPath = path.resolve("tests/fixtures/extensions/agents/session-viewer-consumer.ts");
     const harnessUrl = pathToFileURL(path.resolve("tests/test-harness.ts")).href;
     const script = `
 const runtimeGlobal = globalThis;

@@ -1,8 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const packages = [
   "@earendil-works/pi-agent-core",
@@ -10,14 +20,21 @@ const packages = [
   "@earendil-works/pi-coding-agent",
   "@earendil-works/pi-tui",
 ];
-const roots: string[] = [];
-
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
 
 // These subprocess fixtures use POSIX executable scripts; no real Pi or npm is invoked.
 describe.skipIf(process.platform === "win32")("Pi baseline commands", () => {
+  // Keep one executable per tool. Each fixture still resolves a real command
+  // through its own override, local installation or PATH.
+  beforeAll(() => {
+    const executable = (name: string, body: string) =>
+      writeFileSync(path.join(tmpdir(), name), `#!${process.execPath}\n${body}\n`, { mode: 0o755, flag: "wx" });
+    executable("mock-pi", 'process.stdout.write(require("node:fs").readFileSync(process.argv[1] + ".version"));');
+    executable(
+      "mock-npm",
+      'require("node:fs").writeFileSync(process.env.NPM_RECEIPT, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));',
+    );
+  });
+
   it.each(["0.84.3", "0.84.10", "0.85.0", "1.0.0"])("checks stable version %s without writing", (version) => {
     const fixture = createFixture(version);
     const before = readFileSync(path.join(fixture.root, "package.json"), "utf8");
@@ -131,8 +148,7 @@ describe.skipIf(process.platform === "win32")("Pi baseline commands", () => {
 
 function createFixture(version = "1.0.0") {
   const root = mkdtempSync(path.join(tmpdir(), "pi-baseline-"));
-  roots.push(root);
-  cpSync(path.resolve("scripts"), path.join(root, "scripts"), { recursive: true });
+  cpSync(path.resolve("scripts/pi-host"), path.join(root, "scripts/pi-host"), { recursive: true });
   const manifest = {
     devDependencies: Object.fromEntries(packages.map((name) => [name, version])),
     peerDependencies: Object.fromEntries(packages.map((name) => [name, ">=0.84.3"])) as Record<
@@ -146,18 +162,13 @@ function createFixture(version = "1.0.0") {
     mkdirSync(path.dirname(packagePath(name)), { recursive: true });
     writeFileSync(packagePath(name), JSON.stringify({ version: value }));
   };
-  const executable = (file: string, body: string) => {
+  const pi = (file: string, output: string) => {
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, `#!${process.execPath}\n${body}\n`, { mode: 0o755 });
+    if (!existsSync(file)) symlinkSync(path.join(tmpdir(), "mock-pi"), file);
+    writeFileSync(file + ".version", output);
   };
-  const pi = (file: string, output: string) => executable(file, `console.log(${JSON.stringify(output)});`);
   const pathPi = path.join(root, "bin/pi");
   const npmReceipt = path.join(root, "npm-receipt.json");
-  const npm = path.join(root, "mock-npm");
-  executable(
-    npm,
-    `require("node:fs").writeFileSync(${JSON.stringify(npmReceipt)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));`,
-  );
   pi(pathPi, version);
   saveManifest();
   for (const name of packages) installed(name, version);
@@ -171,10 +182,17 @@ function createFixture(version = "1.0.0") {
     pathPi,
     npmReceipt,
     run(command: "check" | "sync", env: NodeJS.ProcessEnv = {}) {
-      return spawnSync(process.execPath, [path.join(root, "scripts", `${command}-pi-host-version.mjs`)], {
+      return spawnSync(process.execPath, [path.join(root, "scripts", "pi-host", `${command}.mjs`)], {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, PATH: path.dirname(pathPi), PI_BIN: "", NPM_BIN: npm, ...env },
+        env: {
+          ...process.env,
+          PATH: path.dirname(pathPi),
+          PI_BIN: "",
+          NPM_BIN: path.join(tmpdir(), "mock-npm"),
+          NPM_RECEIPT: npmReceipt,
+          ...env,
+        },
       });
     },
   };

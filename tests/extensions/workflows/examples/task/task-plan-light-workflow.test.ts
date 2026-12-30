@@ -73,7 +73,6 @@ describe("Package workflow: task/plan-light", () => {
     await expect(fixtureRun.run()).resolves.toBe("workflow-source-final-review.md: complete");
     expect(fixtureRun.calls.every((call) => !call.prompt.includes(generatedSource))).toBe(true);
     expect(fixtureRun.publishPrimaryFile).not.toHaveBeenCalled();
-    expect(fixtureRun.publishPrimaryFile).not.toHaveBeenCalled();
     expect(fixtureRun.phases).toEqual(["design", "build", "verify", "build", "verify", "verify", "publish"]);
 
     const calls = fixtureRun.calls;

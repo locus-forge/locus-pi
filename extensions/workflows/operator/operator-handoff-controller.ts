@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "../../_shared/host/pi-api.js";
 import { getProjectRoot } from "../../_shared/host/pi-api.js";
-import type { WorkflowOperatorHandoffEnvelope } from "../runtime/workflow-handoff.js";
+import type { WorkflowOperatorHandoffEnvelope } from "../runtime/outcome/handoff.js";
 import { errorMessage } from "../../_shared/host/error-text.js";
 import {
   isStaleInlineOperatorInteractionError,
@@ -10,7 +10,7 @@ import {
   requestOperatorQuestion,
   type OperatorQuestionResult,
   type OperatorQuestionSpec,
-} from "../../_shared/operator/operator-question.js";
+} from "../../_shared/operator/input/operator-question.js";
 
 export interface WorkflowHandoffSelectQuestion {
   kind: "select";

@@ -49,7 +49,7 @@ import {
   standardExpressionProvenance,
   type StandardBindingModel,
   type StandardValueProvenance,
-} from "./workflow-source-provenance.js";
+} from "./provenance/analysis.js";
 
 export function validateStandardExpressions(
   root: SgNode,
@@ -401,7 +401,7 @@ export function validateStandardValueUses(
     if (isWholeValueReturnUse(identifier)) continue;
     if (isPublishedArtifactContinuationUse(identifier, value, dslBindings)) continue;
     if (isPublishedArtifactHandoffDetailUse(identifier, value, dslBindings)) continue;
-    if (isUnchangedScheduledValueUse(identifier, value, dslBindings)) continue;
+    if (isUnchangedScheduledValueUse(identifier, dslBindings)) continue;
     errors.add(
       "standard profile forwards opaque semantic, model, file, host, and runtime values only as whole values",
       identifier,
@@ -591,11 +591,7 @@ function isPublishedArtifactHandoffDetailUse(
   return callee !== undefined && directStandardDslCall(callee, dslBindings) === "awaitOperator";
 }
 
-function isUnchangedScheduledValueUse(
-  identifier: SgNode,
-  provenance: StandardValueProvenance,
-  dslBindings: ReadonlySet<string>,
-): boolean {
+function isUnchangedScheduledValueUse(identifier: SgNode, dslBindings: ReadonlySet<string>): boolean {
   const pair = identifier.ancestors().find((ancestor) => ancestor.kind() === "pair");
   const shorthand = identifier.kind() === "shorthand_property_identifier" ? identifier : undefined;
   const propertyName = pair === undefined ? shorthand?.text() : staticObjectKey(pair.field("key"));

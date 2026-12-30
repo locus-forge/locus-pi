@@ -96,11 +96,11 @@ reported tokens and gate-owned peak concurrency. `agent_queued` is demand;
 `agent_start` follows admission. Replayed durations/tokens are excluded. Per-child turns
 and tools have no durable measured totals and print as `not recorded`, never `0`.
 
-**Source owners.** [Budget resolution](../../extensions/workflows/runtime/workflow-budget.ts),
-[root launch](../../extensions/workflows/runtime/workflow-runner.ts), [workflow enforcement policy](../../extensions/workflows/runtime/workflow-execution-state.ts),
-[shared execution owner](../../extensions/_shared/runtime/execution-state.ts),
+**Source owners.** [Budget resolution](../../extensions/workflows/runtime/dsl/budget.ts),
+[root launch](../../extensions/workflows/runtime/workflow-runner.ts), [workflow enforcement policy](../../extensions/workflows/runtime/dsl/execution-state.ts),
+[shared execution owner](../../extensions/_shared/runtime/execution/execution-state.ts),
 [standalone tasks](../../extensions/agents/run/run-launcher.ts), [SDK child execution](../../extensions/_shared/agent-runtime/agent-sdk-host.ts),
-[return clarification](../../extensions/workflows/runtime/workflow-return.ts) and [saved composition](../../extensions/workflows/runtime/workflow-saved-child.ts).
+[return clarification](../../extensions/workflows/runtime/dsl/return.ts) and [saved composition](../../extensions/workflows/runtime/scripts/saved-child.ts).
 
 ---
 

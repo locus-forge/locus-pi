@@ -4,6 +4,39 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-30
+
+### Added
+
+- Inspect possible decision routes, recorded calls and agent conversations
+  with `/workflows view`. Use `/side` and F2 to ask a separate question during a run.
+
+### Changed
+
+- Group workflow execution, saved evidence and agent UI code by responsibility.
+  Existing commands, saved runs and package entrypoints remain supported.
+- Check direct file counts on pull requests and document the updated
+  minimatch and semver overrides for Pi 1.11.0 SDK installations.
+
+### Fixed
+
+- Model roles no longer replace session status with a passive route summary.
+
+## [0.16.4-next.1] - 2026-12-26
+
+### Added
+
+- Ask a follow-up in a separate, temporary chat with `/side`, `/btw` or `/btv`.
+  Use F2 or the Agents menu to switch conversations while replies continue.
+  In the side chat, `/close` discards the chat and returns to main.
+- Inspect a workflow before launch, follow its progress and review agent
+  conversations in the HTML viewer with `/workflows view`.
+
+### Changed
+
+- Development and release checks now use Pi 1.11.0. The minimum supported Pi
+  version remains 1.3.0.
+
 ## [0.16.4-next.0] - 2026-12-19
 
 ### Added

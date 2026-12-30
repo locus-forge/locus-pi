@@ -20,7 +20,7 @@ import {
   packagedWorkflowNames,
 } from "../../extensions/workflows/runtime/workflow-discovery.js";
 import { installedSkillSelectionScript, verifyInstalledWorkflowDocs } from "../docs/helpers/installed-workflow-docs.js";
-import { deadMarkdownLinks } from "../../scripts/markdown-links.js";
+import { deadMarkdownLinks } from "../../scripts/checks/markdown-links.js";
 import { installedStandardSource, RETIRED_DSL_PROBES } from "./fixtures/package-source-probes.js";
 
 interface PackageJson {
@@ -339,24 +339,24 @@ describe("npm public package boundary", () => {
       "schemas/extension-manifest.schema.json",
       "skills/",
     ]);
-    expect(dryRun.files).toHaveLength(315);
+    expect(packedPaths).toHaveLength(344);
     for (const filename of [
       ...["center", "editor", "model"].map((name) => `extensions/agents/fleet/command-center/${name}.ts`),
-      "extensions/_shared/agent-runtime/session/startup.ts",
-      "extensions/_shared/agent-runtime/session/startup-format.ts",
+      ...["chat", "session", "view"].map((name) => `extensions/agents/side-chat/${name}.ts`),
+      ...["startup", "startup-format"].map((name) => `extensions/_shared/agent-runtime/session/${name}.ts`),
       "extensions/_shared/model/model-role-config.ts",
       "extensions/model/selector/options.ts",
       "extensions/workflows/catalog/workflow-action-prompt.ts",
       "extensions/workflows/command/workflow-editor-handoff.ts",
       "extensions/workflows/source/workflow-source-structured.ts",
       "extensions/workflows/source/workflow-source-structured-rules.ts",
-      "extensions/workflows/source/workflow-source-provenance-query.ts",
+      "extensions/workflows/source/provenance/query.ts",
       "extensions/_shared/agent-runtime/output-acceptance/agent-output-contract.ts",
       "extensions/_shared/agent-runtime/output-acceptance/agent-output-admission.ts",
       ...["schema", "return", "receipt", "source-coverage", "types"].map(
         (name) => `extensions/workflows/runtime/structured-results/${name}.ts`,
       ),
-      ...["budget", "scheduler", "state"].map((name) => `extensions/_shared/runtime/execution-${name}.ts`),
+      ...["budget", "scheduler", "state"].map((name) => `extensions/_shared/runtime/execution/execution-${name}.ts`),
     ])
       expect(packedPaths).toContain(filename);
     expect(packedPaths).not.toContain("extensions/workflows/runtime/location-state/workflow-bound-directory.ts");
@@ -506,7 +506,7 @@ describe("npm public package boundary", () => {
     // is repository-only, or drop it. Adding the target to `package.json#files`
     // is an owner decision about public surface, not a way to quiet this test.
     //
-    // The parser is `scripts/markdown-links.ts`. This test reads the npm surface
+    // The parser is `scripts/checks/markdown-links.ts`. This test reads the npm surface
     // off a real pack, so the two disagree exactly when the allowlist lies.
     expect(deadMarkdownLinks(root, { name: "the npm package", files: packedPaths })).toEqual([]);
   });

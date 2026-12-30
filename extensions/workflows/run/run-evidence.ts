@@ -8,7 +8,7 @@
  */
 
 import type { OperatorBlock } from "../../_shared/operator/operator-ui.js";
-import { formatWorkflowFailureDiagnosticLines } from "../runtime/workflow-failure.js";
+import { formatWorkflowFailureDiagnosticLines } from "../runtime/outcome/failure.js";
 import {
   listWorkflowRuns,
   readWorkflowRunJournalState,
@@ -16,14 +16,14 @@ import {
   readWorkflowRunScriptSnapshot,
   readWorkflowRunSummary,
   workflowPersistedResultInvalidity,
-} from "../runtime/workflow-journal.js";
+} from "../runtime/records/journal.js";
 import { resolveWorkflowRunDir } from "../runtime/workflow-run-layout.js";
-import type { WorkflowRunResultEnvelope } from "../runtime/workflow-journal.js";
+import type { WorkflowRunResultEnvelope } from "../runtime/records/journal.js";
 import {
   formatWorkflowResultDetail,
   projectWorkflowDisposition,
   type WorkflowDispositionProjection,
-} from "../runtime/workflow-outcome.js";
+} from "../runtime/outcome/disposition.js";
 import { assertWorkflowRunId } from "../runtime/workflow-run-layout.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
 import {

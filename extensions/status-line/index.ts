@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "../_shared/host/pi-api.js";
+import type { ExtensionAPI } from "../_shared/host/pi-api.js";
 import { LocusFooterComponent, type CompactionDisplayState } from "./footer.js";
 
 export default function statusLine(pi: ExtensionAPI): void {
@@ -7,9 +7,9 @@ export default function statusLine(pi: ExtensionAPI): void {
 
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui" || ctx.ui.setFooter === undefined) return;
-    ctx.ui.setFooter((tui, theme, footerData) => {
+    ctx.ui.setFooter((tui, _theme, footerData) => {
       component?.dispose();
-      component = new LocusFooterComponent(tui, theme, ctx, footerData);
+      component = new LocusFooterComponent(tui, ctx, footerData);
       component.setCompaction(state);
       return component;
     });

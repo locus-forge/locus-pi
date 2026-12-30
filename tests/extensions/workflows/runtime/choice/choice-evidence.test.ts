@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { WorkflowAgentExecutionError } from "../../../../../extensions/workflows/runtime/workflow-agent-contract.js";
+import { WorkflowAgentExecutionError } from "../../../../../extensions/workflows/runtime/agent/contract.js";
 import {
   createWorkflowRuntime,
   type WorkflowAgentRunner,
@@ -10,12 +10,12 @@ import {
 import {
   createWorkflowJournalSink,
   workflowJournalFile,
-} from "../../../../../extensions/workflows/runtime/workflow-journal.js";
-import { workflowJournalLineProblem } from "../../../../../extensions/workflows/runtime/workflow-journal-format.js";
+} from "../../../../../extensions/workflows/runtime/records/journal.js";
+import { workflowJournalLineProblem } from "../../../../../extensions/workflows/runtime/records/journal-format.js";
 import {
   createWorkflowReplayController,
   readWorkflowReplayLog,
-} from "../../../../../extensions/workflows/runtime/workflow-replay.js";
+} from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { rawTurn } from "../../../../fixtures/agent-runtime/structured-sdk.js";
 import { withStructuredSourceSdk } from "../../../../fixtures/agent-runtime/structured-source-sdk.js";
 import { completed, temporary, tempRun } from "../../../../fixtures/scripted-agent-runtime.js";

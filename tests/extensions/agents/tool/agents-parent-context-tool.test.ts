@@ -6,7 +6,7 @@ import agents from "../../../../extensions/agents/index.js";
 import {
   createAgentExecutionPromptCapsule,
   formatAgentKickoffPrompt,
-} from "../../../../extensions/_shared/agent-runtime/agent-execution-prompt.js";
+} from "../../../../extensions/_shared/agent-runtime/prompt/agent-execution-prompt.js";
 import type { AgentRunRequest } from "../../../../extensions/_shared/agent-runtime/agent-runner.js";
 import { createHarness, runTool } from "../../../test-harness.js";
 

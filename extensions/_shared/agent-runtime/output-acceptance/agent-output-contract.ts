@@ -1,4 +1,4 @@
-import type { AgentFailureCause } from "../agent-failure-cause.js";
+import type { AgentFailureCause } from "../outcomes/agent-failure-cause.js";
 
 export function supportsObservedOutputVersion(version: string | undefined): boolean {
   const parts = /^(\d+)\.(\d+)\.(\d+)(?:([-+]).*)?$/u.exec(version ?? "");

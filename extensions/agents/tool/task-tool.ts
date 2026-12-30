@@ -1,6 +1,6 @@
 import { Type } from "@sinclair/typebox";
 import { safeToolText } from "../../_shared/host/safe-output.js";
-import { createExecutionScheduler } from "../../_shared/runtime/execution-scheduler.js";
+import { createExecutionScheduler } from "../../_shared/runtime/execution/execution-scheduler.js";
 import type { ToolResult } from "../../_shared/host/pi-api.js";
 /**
  * extensions/agents/tool/task-tool.ts — the canonical spawn-a-subagent tool.

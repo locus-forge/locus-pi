@@ -1,15 +1,15 @@
-import { snapshotWorkflowInput, type WorkflowInputValue } from "../runtime/workflow-input.js";
+import { snapshotWorkflowInput, type WorkflowInputValue } from "../runtime/dsl/input.js";
 import path from "node:path";
 import type { ExtensionContext } from "../../_shared/host/pi-api.js";
-import { formatDuration } from "../../_shared/agent-runtime/agent-live-panel.js";
+import { formatDuration } from "../../_shared/agent-runtime/ui/live-panel.js";
 import type { RunWorkflowScriptResult } from "../runtime/workflow-runner.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
-import { formatWorkflowFailureDiagnosticLines } from "../runtime/workflow-failure.js";
+import { formatWorkflowFailureDiagnosticLines } from "../runtime/outcome/failure.js";
 import {
   projectWorkflowDisposition,
   workflowResultFile,
   type WorkflowDispositionProjection,
-} from "../runtime/workflow-result.js";
+} from "../runtime/records/result.js";
 import { workflowJournalFile } from "../runtime/workflow-run-layout.js";
 import { notifyOperator } from "../../_shared/operator/operator-notify.js";
 import { type WorkflowTranscriptAnnouncement, type WorkflowTranscriptCompletion } from "../command/receipts.js";
@@ -44,11 +44,11 @@ export interface WorkflowTranscriptOptions {
 
 export interface WorkflowTranscript {
   /** Returns the run-boundary banner for surfaces that can publish one. */
-  start(runId: string, runDir: string): WorkflowTranscriptAnnouncement | undefined;
+  start(runId: string, runDir: string, viewerUrl?: string): WorkflowTranscriptAnnouncement | undefined;
   event(line: WorkflowJournalLine): void;
-  finish(res: RunWorkflowScriptResult): WorkflowTranscriptCompletion;
+  finish(res: RunWorkflowScriptResult, viewerHtmlPath?: string): WorkflowTranscriptCompletion;
   /** Terminal fallback when the runner rejects after publishing a run identity. */
-  fail(error: unknown, runId: string, runDir: string): WorkflowTranscriptCompletion;
+  fail(error: unknown, runId: string, runDir: string, viewerHtmlPath?: string): WorkflowTranscriptCompletion;
 }
 
 interface PendingAgentRow {
@@ -92,7 +92,7 @@ export function createWorkflowTranscript(
     return bodyLines.length - 1;
   };
   return {
-    start(id, runDir) {
+    start(id, runDir, viewerUrl) {
       if (announced) return undefined;
       announced = true;
       startedAt = Date.now();
@@ -103,9 +103,11 @@ export function createWorkflowTranscript(
         runDir,
         journalPath: workflowJournalFile(runDir),
         resultPath: workflowResultFile(runDir),
+        ...(viewerUrl === undefined ? {} : { viewerUrl }),
         text: [
           workflowRunHeader(safeTarget, id, "started", startedAt),
           "● workflow started · ← from empty editor opens Agents Command Center",
+          ...(viewerUrl === undefined ? [] : [`Live view: ${viewerUrl}`]),
           `runDir: ${runDir}`,
         ].join("\n"),
       };
@@ -135,7 +137,7 @@ export function createWorkflowTranscript(
         lastJournalError = compactTranscriptText(line.message ?? "unknown error");
       }
     },
-    finish(res) {
+    finish(res, viewerHtmlPath) {
       if (completion !== undefined) return completion;
       if (!announced) this.start(res.runId, res.runDir);
       const elapsed = startedAt === undefined ? "" : formatDuration(Math.max(0, Date.now() - startedAt));
@@ -232,6 +234,9 @@ export function createWorkflowTranscript(
       if (presentation.generatedRunCommand !== undefined) {
         commandLines.push(`run generated script: ${presentation.generatedRunCommand}`);
       }
+      if (viewerHtmlPath !== undefined && viewerHtmlPath !== "") {
+        fileLines.push(firstTranscriptLine(`viewer: ${viewerHtmlPath}`));
+      }
       if (res.runDir !== undefined && res.runDir !== "") {
         fileLines.push(firstTranscriptLine(`journal: ${workflowJournalFile(res.runDir)}`));
       }
@@ -260,16 +265,18 @@ export function createWorkflowTranscript(
         ...(typeof res.result === "string" && res.result.trim() !== "" ? { resultText: res.result } : {}),
         ...(res.resultTextPath !== undefined ? { resultTextPath: res.resultTextPath } : {}),
         ...(presentation.nextAction === undefined ? {} : { nextAction: presentation.nextAction }),
+        ...(viewerHtmlPath === undefined || viewerHtmlPath === "" ? {} : { viewerHtmlPath }),
       };
       return completion;
     },
-    fail(error, runId, runDir) {
+    fail(error, runId, runDir, viewerHtmlPath) {
       if (completion !== undefined) return completion;
       if (!announced) this.start(runId, runDir);
       const message = compactTranscriptText(error instanceof Error ? error.message : String(error));
       const lines = [
         workflowRunHeader(safeTarget, runId, "failed", Date.now()),
         `✗ workflow ${safeTarget} failed · ${message}`,
+        ...(viewerHtmlPath === undefined || viewerHtmlPath === "" ? [] : [`viewer: ${viewerHtmlPath}`]),
         `journal: ${workflowJournalFile(runDir)}`,
       ];
       completion = {
@@ -282,6 +289,7 @@ export function createWorkflowTranscript(
         resultPersisted: false,
         digest: lines.join("\n"),
         lineCount: lines.length - 1,
+        ...(viewerHtmlPath === undefined || viewerHtmlPath === "" ? {} : { viewerHtmlPath }),
       };
       return completion;
     },
@@ -364,21 +372,7 @@ function clockStamp(at: number): string {
   return `${hours}:${minutes}`;
 }
 
-/**
- * A continuation run is legible on its own: it names the run it continues and
- * the answer that unblocked it. The questions stay in the source run's block,
- * which is directly above this one in the same scrollback.
- */
-
-/**
- * The moment a human is blocking the run gets its own block: blank lines, an
- * indent, and the vocabulary's only upper-case phrase. This surface has no
- * colour, so weight has to come from structure.
- *
- * Attribution is what the envelope actually records. It carries no asking-agent
- * field, so the block names the stage that was current at the gate and the tool
- * that opened it, and never guesses an agent from adjacency.
- */
+/** Operator-wait block: blank lines, indent, and upper-case phrase; cites stage and awaitOperator only. */
 function formatOperatorWaitBlock(res: RunWorkflowScriptResult, currentPhase: string | undefined): string[] {
   const handoff = res.operatorHandoff;
   if (handoff === undefined) return [];

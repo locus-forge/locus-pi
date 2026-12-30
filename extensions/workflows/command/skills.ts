@@ -1,10 +1,10 @@
+import { describeError } from "../../_shared/host/error-text.js";
 /** Manage the package's four canonical skill links in external host directories. */
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
-import { errorMessage } from "../operator/operator-ui.js";
 import {
   claudeOverride,
   resolveSkillDirectories,
@@ -165,7 +165,7 @@ export function operateWorkflowSkillHosts(options: WorkflowSkillHostOptions): Wo
         written: new Map(),
       });
     } catch (error) {
-      group.blocked = errorMessage(error);
+      group.blocked = describeError(error);
     }
   }
 
@@ -193,7 +193,7 @@ export function operateWorkflowSkillHosts(options: WorkflowSkillHostOptions): Wo
       for (const work of started.reverse()) rollback(work);
       const issues = started.flatMap((work) => work.tx.issues);
       throw new WorkflowSkillWriteError(
-        errorMessage(error),
+        describeError(error),
         issues.length ? "incomplete" : changed ? "rolled-back" : "refused",
         groups,
         issues,
@@ -289,7 +289,7 @@ function readMarker(file: string): Marker {
   try {
     entry = readSkillEntry(file);
   } catch (error) {
-    throw new Error(`Cannot read workflow skill marker ${file}: ${errorMessage(error)}`);
+    throw new Error(`Cannot read workflow skill marker ${file}: ${describeError(error)}`);
   }
   if (!entry) return { proofs: new Map(), legacyNames: new Set() };
   if (entry.kind !== "file") throw invalid();

@@ -1,4 +1,4 @@
-import { snapshotWorkflowInput } from "../runtime/workflow-input.js";
+import { snapshotWorkflowInput } from "../runtime/dsl/input.js";
 import type { ExtensionAPI, ExtensionCommandContext } from "../../_shared/host/pi-api.js";
 import { getProjectRoot, getWorkingDirectory } from "../../_shared/host/pi-api.js";
 import { setOperatorWidget } from "../../_shared/operator/widget-render.js";

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AgentScreen } from "../../../../../extensions/agents/fleet/agent-screen.js";
+import { AgentScreen } from "../../../../../extensions/agents/fleet/screens/agent-screen.js";
 import { agentLiveStore } from "../../../../../extensions/_shared/agent-runtime/agent-live-store.js";
 import {
   getKeybindings,
@@ -10,7 +10,7 @@ import {
   type Component,
 } from "@earendil-works/pi-tui";
 import { activityStore, renderActivityStrip } from "../../../../../extensions/_shared/agent-runtime/activity-store.js";
-import { NativeAgentConversation } from "../../../../../extensions/agents/fleet/native-conversation.js";
+import { NativeAgentConversation } from "../../../../../extensions/agents/fleet/screens/native-conversation.js";
 
 const originalKeybindings = getKeybindings();
 beforeEach(() =>
@@ -67,7 +67,7 @@ it.each(["\u0003", "\u001b[99;5u"])("cancels only the selected agent with encodi
 });
 
 it("lists workflow executor once, not its journal slot projection", async () => {
-  const { isAgentScreenRow } = await import("../../../../../extensions/agents/fleet/agent-screen.js");
+  const { isAgentScreenRow } = await import("../../../../../extensions/agents/fleet/screens/agent-screen.js");
   agentLiveStore.beginExecution({ id: "workflow:run:slot", label: "projection" });
   agentLiveStore.beginExecution({ id: "workflow-agent:run:slot", label: "runtime", parentRowId: "workflow:run:slot" });
   agentLiveStore.beginExecution({ id: "a", label: "A" });

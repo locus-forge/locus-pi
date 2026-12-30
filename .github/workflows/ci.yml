@@ -88,6 +88,12 @@ jobs:
           GITHUB_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: npm run check:pull-request
 
+      - name: Check directory growth against the pull request base
+        if: github.event_name == 'pull_request'
+        env:
+          LOCUS_TOPOLOGY_BASE: ${{ github.event.pull_request.base.sha }}
+        run: npm run check:topology
+
       - name: Check dev manifests and release metadata
         if: env.QUICK_DEV == 'true'
         run: npm run check:manifests && npm run check:release

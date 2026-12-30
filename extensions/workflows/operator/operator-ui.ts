@@ -1,3 +1,4 @@
+import { describeError } from "../../_shared/host/error-text.js";
 /**
  * extensions/workflows/operator/operator-ui.ts — Pure operator presentation for the
  * workflows extension.
@@ -10,13 +11,13 @@
 
 import path from "node:path";
 import type { OperatorBlock, OperatorTone } from "../../_shared/operator/operator-ui.js";
-import { formatWorkflowFailureDiagnosticLines } from "../runtime/workflow-failure.js";
-import type { WorkflowRunStatus } from "../runtime/workflow-journal.js";
+import { formatWorkflowFailureDiagnosticLines } from "../runtime/outcome/failure.js";
+import type { WorkflowRunStatus } from "../runtime/records/journal.js";
 import {
   projectWorkflowDisposition,
   type WorkflowDispositionProjection,
   type WorkflowProjectedStatus,
-} from "../runtime/workflow-outcome.js";
+} from "../runtime/outcome/disposition.js";
 import { packagedWorkflowNames } from "../runtime/workflow-discovery.js";
 import type { RunWorkflowScriptResult } from "../runtime/workflow-runner.js";
 import type { WorkflowBackgroundStopResult } from "../run/background-run-registry.js";
@@ -38,6 +39,7 @@ export function workflowHelpBlock(): OperatorBlock {
     body: [
       "Dashboard: /workflows dashboard · Catalog: /workflows list [query]",
       "History: /workflows status [runId]",
+      "View: /workflows view source <name|path> | /workflows view [live|snapshot] [runId|last]",
       "Result: /workflows result [runId|last]",
       `Run: ${workflowRunUsage()}`,
       "Continue: /workflows continue <runId> [--answer <text>]",
@@ -119,7 +121,7 @@ export function workflowBackgroundFailureBlock(error: unknown): OperatorBlock {
   return {
     type: "ERROR",
     subject: "Workflow run",
-    primary: `Workflow background runner rejected: ${errorMessage(error)}.`,
+    primary: `Workflow background runner rejected: ${describeError(error)}.`,
     metadata: ["The rejection was observed by the workflow run registry."],
     controls: ["Inspect durable evidence: /workflows status"],
   };
@@ -296,8 +298,4 @@ export function safeOperatorSourceRef(sourceRef: string | undefined): string {
   if (sourceRef === undefined || sourceRef === "") return "workflow";
   if (!path.isAbsolute(sourceRef)) return sourceRef;
   return path.basename(sourceRef) || "workflow";
-}
-
-export function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message.trim() !== "" ? error.message : String(error);
 }

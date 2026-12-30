@@ -1,6 +1,6 @@
 # agents
 
-`agents` owns the discovered agent catalog, child-session execution, `/agent`, `/ps`, `/sessions`, and the model-callable `spawn_agent` / `agent_status` tools.
+`agents` owns the discovered agent catalog, child-session execution, `/agent`, `/ps`, `/sessions`, `/side`, and the model-callable `spawn_agent` / `agent_status` tools.
 
 ## Surface
 
@@ -14,6 +14,9 @@
 /agent drill <row-id|agent|last>
 /ps [row-id|agent|last]
 /sessions [search-query]
+/side [question]
+/btw [question]
+/btv [question]
 ```
 
 `spawn_agent` accepts one required `task` plus optional `background`, `agent`, `modelRole`, `requireModelRole`, `title`, and explicit parent context. Omitting `agent` starts a clean child without a role profile. An explicit name resolves only from the project or user catalog.
@@ -41,6 +44,28 @@ Rows and tool cards display the literal role with model and effort, such as
 `requested`; confirmed fields come from the child, and parent fallback is explicit.
 A role selects a model; the `agent` catalog supplies instructions. Adding a role
 never creates an agent profile.
+
+## Side chat
+
+In interactive Pi, ask `/side What happens if the request times out?` to open a
+separate conversation. `/btw` and `/btv` are aliases. The chat starts with a
+snapshot of the active branch, including Pi's normal context compaction.
+An empty conversation works too. The question and follow-ups stay in the side chat.
+It uses the selected model and thinking level with tools disabled. It runs in memory
+until closed or the parent session ends or reloads. When the main chat is
+responding, the snapshot stops before its unfinished turn. Choose a concrete
+model first if you use a virtual router. Pi does not expose that router to
+the separate session.
+
+- Press **F2** in either editor to switch without losing a draft or stopping a reply.
+  From main you can also type `/side` with no question.
+- Use **Left** with an empty editor or `/ps` to open **Agents**. Select **Main conversation**
+  or **Side chat** and press **Enter**. **Esc** dismisses the menu to its previous view.
+  It does not switch chats in the side editor.
+- Type follow-ups directly. Nested side chats are unavailable. A second `/side question`
+  from main offers to continue the chat or replace it with a fresh snapshot.
+- Inside the side chat, use `/cancel` or **Ctrl+C** to stop the reply and keep the chat.
+  Use `/close` to discard the chat and return to main. Confirm if a reply is in progress.
 
 ## Contract and limits
 
@@ -141,8 +166,8 @@ The execution boundary has three owners:
    another model turn. This contract is tested with the real Pi loop.
 3. Locus's [child-session host](../_shared/agent-runtime/agent-sdk-host.ts)
    subscribes in `driveChildTurn` and passes events to the live store. The
-   [transcript projection](../_shared/agent-runtime/agent-live-transcript.ts)
-   and [panel](../_shared/agent-runtime/agent-live-panel.ts) transform
+   [transcript projection](../_shared/agent-runtime/ui/live-transcript.ts)
+   and [panel](../_shared/agent-runtime/ui/live-panel.ts) transform
    data synchronously. They have no model client or inference callback.
 
 This proves that **rendering Claude Code progress adds no main-model inference**.
@@ -159,11 +184,11 @@ result instead of triggering a turn for each update.
 The companion adapter test starts a controlled CLI process through the real
 runner. It checks streamed text, tool activity, deduplication, ignored counters,
 final-result replacement, one runner invocation, and no parent `fetch` calls.
-`tests/shared/agent-runtime/agent-progress-runtime.test.ts` uses the installed
+`tests/shared/agent-runtime/ui/progress-runtime.test.ts` uses the installed
 Pi loop with controlled provider output. Several progress
 updates produce one selected-provider invocation and one turn; reported nested
 tools never become Pi tool execution events. The
-`tests/shared/agent-runtime/agent-live-transcript.test.ts`
+`tests/shared/agent-runtime/ui/live-transcript.test.ts`
 first failed on the previous implementation because the latest status was lost.
 
 A live smoke check also ran Claude Code 2.1.257 through the companion provider

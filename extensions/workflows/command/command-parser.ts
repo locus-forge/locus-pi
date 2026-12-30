@@ -1,4 +1,4 @@
-import type { WorkflowInputValue } from "../runtime/workflow-input.js";
+import type { WorkflowInputValue } from "../runtime/dsl/input.js";
 /**
  * extensions/workflows/command/command-parser.ts — `/workflows` argument grammar.
  *
@@ -9,7 +9,7 @@ import type { WorkflowInputValue } from "../runtime/workflow-input.js";
  * surfaces, so parsing and operator syntax cannot drift apart.
  */
 
-import type { WorkflowTargetIdentity } from "../runtime/workflow-saved-name.js";
+import type { WorkflowTargetIdentity } from "../runtime/scripts/saved-name.js";
 
 export interface ParsedRunCommand {
   scriptRef: string;

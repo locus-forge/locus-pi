@@ -1,10 +1,9 @@
 /**
  * Provenance and permitted use: where each value came from, and where a model
  * answer, runtime list or host path may then go. The classification belongs to
- * `source/workflow-source-provenance.ts` and the rules to
+ * `source/provenance/analysis.ts` and the rules to
  * `source/workflow-source-value-rules.ts`.
  */
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { standardWorkflowSourceShapeErrors } from "../../../../extensions/workflows/tool/workflow-source-shape.js";
 

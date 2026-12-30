@@ -18,7 +18,6 @@ const starters = [
   "parallel-reflection",
 ];
 const originalWork = "First complete handoff\n  required evidence: missing\nartifact: changed-source.ts\n";
-const correctedWork = "Corrected complete handoff\n  verified: required check\nartifact: changed-source.ts\n";
 
 function checkSource(source: string, label: string): void {
   const diagnostics =

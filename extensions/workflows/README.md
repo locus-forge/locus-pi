@@ -55,6 +55,8 @@ expose the location of a slow launch; they do not diagnose or repair its cause.
 /workflows dashboard
 /workflows info [name]
 /workflows status [runId]
+/workflows view source <name|path>
+/workflows view [live|snapshot] [runId|last]
 /workflows result [runId|last]
 /workflows run <name|path> [--run-name <name> | --workspace-dir <path>] [--resume <runId>] [--force] [--no-operator|--operator] [--] [input] | --input-json <JSON tail>
 /workflows continue <runId>
@@ -63,7 +65,7 @@ expose the location of a slow launch; they do not diagnose or repair its cause.
 /workflows doctor recovery
 ```
 
-Tools: `workflow`, read-only `workflow_check_source`, and opt-in `fusion`. Compatibility command: `/workflow-stop`.
+Tools: `workflow`, read-only `workflow_check_source`, `workflow_view`, and opt-in `fusion`. Compatibility command: `/workflow-stop`.
 
 An accepted workflow command clears the preceding temporary panel and keeps pinned progress visible.
 Use `/workflows status` to inspect run evidence. A built-in command such as `/settings` or a
@@ -97,6 +99,8 @@ The `workflow` tool is the structured execution surface for agents. It supports 
 
 `workflow_check_source` validates one project-relative `.workflow.mjs` file up to 512 KiB against the standard authoring grammar. It reads the source as text and never imports or executes the workflow. Results include stable error/warning codes, one-based source spans and the checked source digest; Node syntax is checked without import too. Warning-only checks remain successful. The Pi `tool_result` boundary preserves rejected checks and failed native runs as machine errors with their structured diagnostics.
 
+`workflow_view` and `/workflows view` render zero-dependency offline HTML previews (`source`, stored under `.locus-pi/previews/workflows/<previewId>/index.html` without executing workflow JavaScript), static run snapshots (`snapshot`, `.locus-pi/runs/<runId>/runtime/index.html`), and capability-gated `127.0.0.1:0` loopback HTTP+SSE inspection (`live`). Active runs automatically publish untruncated `viewerUrl` links across start cards, progress widgets, `workflow` tool updates, and `0o600` `runtime/viewer.json` metadata; on settlement (`completed`, `failed`, `cancelled`, or `awaiting_operator`), the finalized `runtime/index.html` replaces the initial snapshot atomically, `runtime/viewer.json` is removed, and the server closes cleanly. The [inspection guide](../../docs/workflows/inspection.md#hybrid-html-visualizer) explains how to open full requests and answers, find a returned decision, and handle private run snapshots. Viewer bind or write failures degrade cleanly and never abort a workflow run.
+
 Create-only returns checked source and a command without execution. Authorized create-and-run continues through the run skill. `task/plan` writes the caller-assigned workflow.mjs in one author call, then performs at most three reviews and two revisions. `task/plan-light` grows the same exact file through at most six complete graph-node slices with mechanical and design gates. Every relevant stage receives the whole input with identical source, draft, design, report and log destinations. Source bytes never travel in model answers. Agents save files through ordinary tools; no DSL publication is required. Before launch the consumer reopens the assigned regular nonempty source, confirms successful review covers the current source and repeats current Node/source checks. Source or evidence changes require review of the affected scope against the design and Task; no stored source digest is required for this handoff. Completion never attests file delivery. See [authoring](../../docs/workflows/authoring.md).
 
 ## Evidence and workspaces
@@ -108,6 +112,8 @@ Create-only returns checked source and a command without execution. Authorized c
 - Default native runtime workspace: a unique `.locus-pi/workspaces/<generated-run-name>/` directory.
 - Any workflow supports `--run-name <name>` to select `.locus-pi/workspaces/<name>/`; an existing legacy-only `.locus-pi/plans/<name>/` stays in place so resume and checkpoint identity remain stable.
 - Run evidence, native workspace coordination and exact caller-assigned user files have distinct owners. Runtime leases do not fence arbitrary prompt destinations.
+- `.locus-pi/runs/<runId>/runtime/viewer.json` (`0o600` live loopback viewer metadata while running, removed on settlement) and `.locus-pi/runs/<runId>/runtime/index.html` (atomic initial and finalized static HTML run snapshots).
+- `.locus-pi/previews/workflows/<previewId>/index.html` holds offline pre-run HTML source previews created by `/workflows view source` or `workflow_view`.
 - `.locus-pi/workflow-state/v1/<hash>/` owns the runtime-workspace `lease.json`, short-lived `reclaim.json`, and saved-child checkpoints. A normal run can leave an empty state directory after releasing its temporary workspace lock.
 - `.locus-pi/logs/errors.jsonl` is the shared host error journal. Removing it loses diagnostics but neither releases nor acquires workflow ownership.
 - Loose `.locus-pi/plans/*.md` files are plan documents left by the removed `plan` extension; they are user data, not workflow workspace storage.

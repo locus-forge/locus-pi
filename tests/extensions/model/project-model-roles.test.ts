@@ -16,7 +16,8 @@ import {
   roleSummaries,
   ModelRoleSelectorComponent,
 } from "../../../extensions/model/model-role-selector.js";
-import { resolveWorkflowTier } from "../../../extensions/workflows/runtime/workflow-agent-model.js";
+import { resolveWorkflowTier } from "../../../extensions/workflows/runtime/agent/model.js";
+import { showsModelRoleFile } from "../../model-roles-fixture.js";
 import { createHarness } from "../../test-harness.js";
 
 let root: string;
@@ -101,7 +102,7 @@ describe("selected model-role file", () => {
   it("resolves workflow declarations from the selected project assignment", async () => {
     await write(getModelRolesConfigPath(), { roles: { "tier-s": "test/fast" } });
     await write(projectFile, { roles: { "tier-s": "test/strong:high" } });
-    const resolveModelFn = vi.fn(async (selector: string) => ({
+    const resolveModelFn = vi.fn(async () => ({
       ok: true as const,
       selector: "test/strong",
       provider: "test",
@@ -140,7 +141,10 @@ describe("dynamic model-role selector", () => {
     expect(frames).toContain("Set as MyReviewer");
     expect(frames).not.toContain("MYREVIEWER");
     expect(frames).toContain("File:");
-    expect(frames).toContain("model-roles/config.json");
+    expect(
+      h.customRenderFrames.some((frame) => showsModelRoleFile(frame, projectFile)),
+      projectFile,
+    ).toBe(true);
     expect(JSON.parse(await readFile(projectFile, "utf8")).roles.MyReviewer).toBe("test/fast:off");
     expect(JSON.parse(await readFile(getModelRolesConfigPath(), "utf8")).roles.MyReviewer).toBe("test/strong:low");
     expect(h.selectedModel).toBeUndefined();
@@ -170,7 +174,7 @@ describe("dynamic model-role selector", () => {
     expect(lines.join("\n")).toContain("Set as custom-29");
     expect(lines.filter((x) => x.includes("Set as"))).toHaveLength(8);
     expect(lines.every((x) => visibleWidth(x) <= 48)).toBe(true);
-    expect(lines.map((x) => x.replace(/^│\s?/, "").replace(/\s*│$/, "")).join("")).toContain(path);
+    expect(showsModelRoleFile(lines, path)).toBe(true);
     await component.handleInput("q");
     expect(applySelection).not.toHaveBeenCalled();
   });

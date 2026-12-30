@@ -1,9 +1,9 @@
+import { describeError } from "../../../_shared/host/error-text.js";
 import { homedir } from "node:os";
 import { getSessionId, type ExtensionAPI, type ExtensionCommandContext } from "../../../_shared/host/pi-api.js";
 import { requestInlineOperatorInteraction } from "../../../_shared/operator/operator-interaction.js";
 import { renderOperatorBlockPlain, type OperatorBlock } from "../../../_shared/operator/operator-ui.js";
 import { HOST_STRING_ARRAY_WIDGET_LINES, setOperatorWidget } from "../../../_shared/operator/widget-render.js";
-import { errorMessage } from "../../operator/operator-ui.js";
 import { WorkflowResultViewer } from "../../run/run-viewer.js";
 import { claudeOverride, workflowSkillDestination } from "./skills-destinations.js";
 import {
@@ -275,7 +275,7 @@ export function createWorkflowDoctor(pi: ExtensionAPI) {
         present(warning("Incomplete rollback.", RECOVERY));
       } else {
         const outcome = error.outcome === "refused" ? "Write refused" : "Write failed and changes were rolled back";
-        present(warning(`${outcome}: ${errorMessage(error)}`, `Check: ${check}`, notes));
+        present(warning(`${outcome}: ${describeError(error)}`, `Check: ${check}`, notes));
       }
     }
   };

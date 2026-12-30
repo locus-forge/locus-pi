@@ -14,7 +14,10 @@
         "ps",
         "sessions",
         "exit",
-        "agent settings"
+        "agent settings",
+        "side",
+        "btw",
+        "btv"
       ],
       "hooks": ["session_start", "session_shutdown", "before_agent_start", "input", "agent_settled"],
       "risk": "high"
@@ -43,7 +46,7 @@
     },
     {
       "id": "workflows",
-      "tools": ["workflow", "workflow_check_source", "fusion"],
+      "tools": ["workflow", "workflow_check_source", "workflow_view", "fusion"],
       "commands": ["workflows", "workflow-stop", "fusion"],
       "hooks": ["session_start", "session_shutdown", "input", "turn_end", "agent_settled", "tool_result"],
       "risk": "critical"

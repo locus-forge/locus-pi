@@ -7,7 +7,7 @@
  */
 
 import { finalizeQuestionOutcomes } from "./human-control.js";
-import { requestOperatorInput } from "../../_shared/operator/operator-input.js";
+import { requestOperatorInput } from "../../_shared/operator/input/operator-input.js";
 import type { ExtensionAPI, ExtensionContext, ToolResult } from "../../_shared/host/pi-api.js";
 import { errorResult } from "../../_shared/host/pi-api.js";
 import { redactForSensitivity } from "../../_shared/host/redaction.js";

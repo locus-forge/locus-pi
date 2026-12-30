@@ -13,23 +13,22 @@ Each executable script is bound to an npm script in `package.json`.
 | `build-public-catalogs.ts`       | `build:catalogs` / `check:generated`           | Writes and verifies the two public catalogs |
 | `check-extension-layers.ts`      | `check:layers` (part of `check:fast`)          | `extensions/_shared` layer and import rules |
 | `check-extension-manifests.ts`   | `check:manifests` (part of `check:fast`)       | Manifest schema and declared-path contract  |
-| `check-markdown-links.ts`        | `check:links` (part of `check`)                | Internal links in published Markdown        |
+| `checks/markdown-links.ts`       | `check:links` (part of `check`)                | Internal links in published Markdown        |
 | `extension-manifest-sources.ts`  | — (library)                                    | The one reader of the active manifest set   |
-| `check-pi-host-version.mjs`      | `check:pi-host` (part of `check:fast`)         | Pi CLI/SDK version coherence                |
-| `check-repository.ts`            | `check:repository` (part of `check`)           | Tracked-tree hygiene                        |
-| `check-pull-request-policy.ts`   | `check:pull-request`                           | Branch and release policy for PRs           |
-| `check-release-metadata.ts`      | `check:release` (part of `check`)              | Version, changelog, and tag consistency     |
+| `pi-host/check.mjs`              | `check:pi-host` (part of `check:fast`)         | Pi CLI/SDK version coherence                |
+| `checks/repository.ts`           | `check:repository` (part of `check`)           | Tracked-tree hygiene                        |
+| `checks/pull-request-policy.ts`  | `check:pull-request`                           | Branch and release policy for PRs           |
+| `checks/release-metadata.ts`     | `check:release` (part of `check`)              | Version, changelog, and tag consistency     |
 | `check-workflow-source-shape.ts` | `check:workflow-source` (part of `check:fast`) | Packaged workflow source shape              |
-| `markdown-links.ts`              | — (library)                                    | The one Markdown link parser both gates use |
-| `sync-pi-host-version.mjs`       | `sync:pi-host` (manual)                        | Moves the Pi dev baseline in one step       |
+| `checks/topology.mjs`            | `check:topology`                               | Direct file counts and Locus line growth    |
+| `pi-host/sync.mjs`               | `sync:pi-host` (manual)                        | Moves the Pi dev baseline in one step       |
 | `release-candidate.mjs`          | CI direct invocation                           | Packs and verifies exact npm tarball bytes  |
 | `release-consumer-smoke.mjs`     | CI direct invocation                           | Loads packed extensions with external Pi    |
 
 The composite gates that bind them together:
 
 - `npm run check:fast` — manifests, layers, workflow source shape, typecheck,
-  Pi host version, and tests. The inner loop while editing; it
-  is not release-complete.
+  Pi host version and tests. TypeScript rejects unused locals and parameters.
 - `npm run check:workflow-source -- --mode orchestration-only <path>` — apply
   the same orchestration-only validator as `workflow_check_source` to one exact
   workflow path without starting a Pi child session. Omit `--mode` for
@@ -38,8 +37,7 @@ The composite gates that bind them together:
   the generated public catalogs, repository hygiene, and release
   metadata. This deterministic, offline check runs locally and in full CI.
 - `npm run check:push` — `check`, the topology size ratchet (`check:topology`),
-  and a dry-run pack. The tracked `pre-push` hook runs this. The topology check
-  reports a skip when the local Locus CLI is unavailable.
+  and a dry-run pack. The tracked `pre-push` hook runs this. Directory checks run even without the Locus CLI.
 
 ## CI gates
 
@@ -47,12 +45,12 @@ Run `npm run hooks:install` after cloning. Check that
 `git config --get core.hooksPath` prints `.githooks` and both hooks are executable.
 Install Gitleaks and ripgrep on the development machine.
 
-| Trigger                                                     | Checks                                                                                                                                  |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Local commit                                                | Block direct commits to `dev` and `main`, format staged files, check whitespace and secrets, run TypeScript                             |
-| Local push                                                  | Block direct pushes to either base branch and run `npm run check:push`                                                                  |
-| PR to `dev` or push to `dev`                                | Install locked dependencies without scripts, check manifests and release metadata, enforce branch policy on PRs                         |
-| PR to `main`, push to `main`, manual CI or stable candidate | Run the complete checks, production audit, Pi host check, archive validation and clean consumer installs. Enforce release policy on PRs |
+| Trigger                                                     | Checks                                                                                                                                               |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local commit                                                | Block direct commits to `dev` and `main`, format staged files, check whitespace and secrets, run TypeScript                                          |
+| Local push                                                  | Block direct pushes to either base branch and run `npm run check:push`                                                                               |
+| PR to `dev` or push to `dev`                                | Install locked dependencies without scripts, check manifests and release metadata, enforce branch policy and topology on PRs                         |
+| PR to `main`, push to `main`, manual CI or stable candidate | Run the complete checks, production audit, Pi host check, archive validation and clean consumer installs. Enforce release policy and topology on PRs |
 
 Automatic dev checks do not attest that local hooks ran. For a change made
 without hooks, run the full local checks or dispatch the full CI workflow
@@ -167,16 +165,35 @@ Pass `--mode orchestration-only` before explicit paths to enforce the narrower
 workflow-authoring subset. The command reads source text and never imports or
 runs the target.
 
-### check-markdown-links.ts
+### checks/topology.mjs
+
+Run `npm run check:topology` to check the working tree. The file count limit
+applies even if the base commit already contains too many files. Pull requests
+check the merge result. File length uses the merge base with `origin/dev`
+locally and the event base in CI. Set `LOCUS_TOPOLOGY_BASE` for a stacked branch.
+
+Keep at most seven nonempty, non-Markdown files directly in a directory.
+Subdirectories have their own counts. The repository root, symlinks and
+excluded paths do not count. The published `post-code-review` example keeps
+eight workflow entrypoints and their diagram together for folder copying.
+Deletions and visible untracked files both affect the count.
+
+With Locus installed, the command also runs `locus topology check --base <ref>`.
+It catches growth beyond 500 physical lines and respects the owned line
+exceptions in `.locus-topology.toml`. Stage both sides of a rename before
+checking a large file. Use `locus topology scan` for the full inventory,
+including unchanged debt. A missing CLI only skips the line check.
+
+### checks/markdown-links.ts
 
 Resolves every relative link and heading anchor in tracked repository Markdown.
 `http(s)` links are deliberately out of scope because checking them needs the
-network. The parser lives in `markdown-links.ts` and is shared with
+network. The same parser is shared with
 `tests/integration/package-boundary.test.ts`, which applies the same rule to a
-real `npm pack` result. `tests/integration/markdown-links.test.ts` proves the
+real `npm pack` result. `tests/integration/checks/markdown-links.test.ts` proves the
 gate rejects a broken link and a broken anchor.
 
-### check-pi-host-version.mjs
+### pi-host/check.mjs
 
 Verifies the Pi development baseline is coherent: the four
 `@earendil-works/pi-*` packages are installed at one identical version, that
@@ -186,7 +203,7 @@ reports the same version as the installed SDK. Extensions are loaded by the
 user's Pi installation at runtime, so a CLI/SDK skew would invalidate local
 test evidence.
 
-### check-pull-request-policy.ts
+### checks/pull-request-policy.ts
 
 Enforces branch and release policy on pull requests, reading the `GITHUB_*`
 environment CI provides. Pull requests into `dev` must come from a task
@@ -194,7 +211,7 @@ branch; they do not require a `CHANGELOG.md` entry. Pull requests into `main`
 must come from `dev`, bump the package version, and carry a dated changelog
 heading. No other target branch is accepted.
 
-### check-release-metadata.ts
+### checks/release-metadata.ts
 
 Verifies the package version is valid semver, `CHANGELOG.md` has a dated
 `## [x.y.z] - YYYY-MM-DD` heading for it, and — on tag builds — the git tag
@@ -235,7 +252,7 @@ must have it before anything is built.
 
 ## Repository hygiene
 
-### check-repository.ts
+### checks/repository.ts
 
 Uses Git as the repository inventory. It scans tracked files and visible
 untracked files, while respecting `.gitignore`. The check rejects forbidden
@@ -244,9 +261,9 @@ authentication data.
 
 ## Maintenance
 
-### sync-pi-host-version.mjs
+### pi-host/sync.mjs
 
-The maintenance counterpart to `check-pi-host-version.mjs`: reads the version
+The maintenance counterpart to `pi-host/check.mjs`: reads the version
 of the resolved `pi` binary, refuses versions below the peer floor, installs
 all four Pi packages at exactly that version with `--save-dev --save-exact`,
 and re-runs the check. Use it to move the Pi development baseline in one

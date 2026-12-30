@@ -128,7 +128,7 @@ describe("workflow cleanup effects", () => {
     async (peerEffect) => {
       const h = createHarness();
       workflows(h.pi);
-      const run = vi.spyOn(runner, "runWorkflowScript").mockImplementation(async (options) => {
+      vi.spyOn(runner, "runWorkflowScript").mockImplementation(async (options) => {
         options.onRunStart?.({ runId: "publication-owner", runDir: "/tmp/publication-owner" });
         if (peerEffect !== "status during launch render") {
           options.onEvent?.({

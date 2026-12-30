@@ -11,7 +11,6 @@ import {
   clearCommandWidgetPresentation,
   currentCommandWidgetPresentation,
   pinTransientUiKey,
-  registerCommandWithUiLifecycle,
   unpinTransientUiKey,
 } from "../../extensions/_shared/operator/command-ui.js";
 import { setOperatorWidget } from "../../extensions/_shared/operator/widget-render.js";
@@ -25,7 +24,7 @@ import {
 } from "../../extensions/workflows/operator/operator-handoff-controller.js";
 import { WORKFLOW_LIVE_WIDGET_KEY } from "../../extensions/workflows/operator/progress-widget.js";
 import { ensureWorkflowRunDir, workflowJournalFile } from "../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../extensions/workflows/runtime/records/result.js";
 import { appendProjectError } from "../../extensions/_shared/host/error-journal.js";
 import { createHarness, emit } from "../test-harness.js";
 
@@ -331,8 +330,8 @@ describe("command UI lifecycle", () => {
   });
 
   it("shares cleanup, pinning, and owner callbacks across fresh entrypoint module caches without leaking UI scopes", async () => {
-    const alphaPath = path.resolve("tests/fixtures/extensions/command-ui-alpha.ts");
-    const betaPath = path.resolve("tests/fixtures/extensions/command-ui-beta.ts");
+    const alphaPath = path.resolve("tests/fixtures/extensions/commands/command-ui-alpha.ts");
+    const betaPath = path.resolve("tests/fixtures/extensions/commands/command-ui-beta.ts");
     const emptyAgentDir = mkdtempSync(path.join(tmpdir(), "locus-pi-empty-agent-dir-"));
 
     try {
