@@ -198,7 +198,8 @@ describe("CommandCenterShell and SessionsBrowser", () => {
     shell.handleInput("\x15"); // Ctrl+U clears query
     for (const ch of "alpha") shell.handleInput(ch);
     shell.handleInput("\r"); // Finish typing
-    expect(plain(shell.render(120))).toContain("matches 1/2");
+    // Entries can be visible before the catalog has finished indexing them.
+    await vi.waitFor(() => expect(plain(shell.render(120))).toContain("matches 1/2"));
 
     // Width compliance across narrow, compact, and wide screens
     for (const w of [50, 80, 114, 115, 140]) {

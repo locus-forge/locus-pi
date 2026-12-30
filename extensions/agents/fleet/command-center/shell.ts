@@ -20,6 +20,7 @@ export interface CommandCenterShellOptions {
  */
 export class CommandCenterShell implements Component {
   #tab: CommandCenterTab;
+  #clock: ReturnType<typeof setInterval> | undefined;
   readonly #agents: AgentsCommandCenter;
   readonly #sessions: SessionsBrowser;
 
@@ -28,6 +29,17 @@ export class CommandCenterShell implements Component {
     this.#agents = options.agents;
     this.#sessions = options.sessions;
     if (this.#tab === "sessions") this.#sessions.activate();
+    this.setVisible(true);
+  }
+
+  setVisible(visible: boolean): void {
+    if (visible && this.#tab === "agents") {
+      this.#clock ??= setInterval(() => this.options.repaint(), 1000);
+      this.#clock.unref?.();
+    } else {
+      clearInterval(this.#clock);
+      this.#clock = undefined;
+    }
   }
 
   get activeTab(): CommandCenterTab {
@@ -41,6 +53,7 @@ export class CommandCenterShell implements Component {
   setActiveTab(tab: CommandCenterTab): void {
     if (this.#tab === tab) return;
     this.#tab = tab;
+    this.setVisible(true);
     if (tab === "sessions") this.#sessions.activate();
     this.options.repaint();
   }
@@ -92,6 +105,7 @@ export class CommandCenterShell implements Component {
   }
 
   dispose(): void {
+    this.setVisible(false);
     this.#sessions.dispose();
   }
 

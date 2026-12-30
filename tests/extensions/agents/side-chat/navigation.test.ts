@@ -24,7 +24,10 @@ beforeEach(() =>
     }),
   ),
 );
-afterEach(() => setKeybindings(original));
+afterEach(() => {
+  vi.useRealTimers();
+  setKeybindings(original);
+});
 
 function conversation() {
   return {
@@ -126,11 +129,14 @@ it("returns from the menu to its origin, and can select main and side independen
   key("\x1b[A");
   key("\r");
   expect(main).toHaveBeenCalledOnce();
+  vi.useFakeTimers();
   screen.list();
+  expect(vi.getTimerCount()).toBe(1);
   editor().render(120);
   key("\x1b[B");
   key("\r");
   expect(editor()).toBe(side);
+  expect(vi.getTimerCount()).toBe(0);
   screen.dispose();
 });
 

@@ -70,6 +70,8 @@ export class AgentScreen {
   }
 
   async select(id: string): Promise<void> {
+    this.#center?.dispose();
+    this.#center = undefined;
     ++this.#generation;
     if (id === "main") {
       this.returnMain();
@@ -288,6 +290,7 @@ export class AgentScreen {
 
   private history(entry: AgentActivity): void {
     const center = this.#center;
+    center?.setVisible(false);
     const conversation = new NativeAgentConversation(
       () => entry.conversation,
       this.tui,
@@ -302,7 +305,8 @@ export class AgentScreen {
       ],
       handleInput: (data) => {
         if (matchesKey(data, "escape") || matchesKey(data, "backspace")) {
-          if (center) {
+          if (center && this.#center === center) {
+            center.setVisible(true);
             this.tui.setLayoutRoot(center);
             this.tui.setFocus(center);
             this.tui.requestRender(true);
