@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-import { hasReleaseHeading } from "./check-release-metadata.js";
+import { hasReleaseHeading } from "./release-metadata.js";
 
 export interface PullRequestPolicyInput {
   baseRef: string;
