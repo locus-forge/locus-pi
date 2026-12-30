@@ -8,9 +8,9 @@ import {
   VStack,
   type TUI,
 } from "@earendil-works/pi-tui";
-import { paintStatusLines } from "../../_shared/agent-runtime/status-line-render.js";
+import { paintStatusLines } from "../../_shared/agent-runtime/ui/status-line-render.js";
 import { canSwitchChats, guardCommandCenterInput } from "../fleet/command-center/editor.js";
-import { NativeAgentConversation } from "../fleet/native-conversation.js";
+import { NativeAgentConversation } from "../fleet/screens/native-conversation.js";
 import { sideCommands, type SideChat } from "./chat.js";
 import type { SideSession } from "./session.js";
 

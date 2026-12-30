@@ -14,7 +14,7 @@ import { createHarness } from "../../../test-harness.js";
 import {
   readWorkflowLaunchBinding,
   workflowLaunchBindingFile,
-} from "../../../../extensions/workflows/runtime/workflow-launch-binding.js";
+} from "../../../../extensions/workflows/runtime/scripts/launch-binding.js";
 
 import { cleanupReplayProjects, temporaryProject, writeWorkflow } from "../../../fixtures/workflow-replay-project.js";
 

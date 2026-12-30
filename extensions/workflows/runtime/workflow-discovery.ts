@@ -1,3 +1,4 @@
+import { describeError } from "../../_shared/host/error-text.js";
 /**
  * Saved-workflow discovery and identity.
  *
@@ -13,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
-import { assertWorkflowSavedName, isWorkflowSavedName, workflowSavedNameParts } from "./workflow-saved-name.js";
+import { assertWorkflowSavedName, isWorkflowSavedName, workflowSavedNameParts } from "./scripts/saved-name.js";
 import { WORKFLOW_ROOT_DIRNAME, WORKFLOW_SAVED_SOURCE_DIRNAME } from "./workflow-run-layout.js";
 
 export const WORKFLOW_ENTRY_SUFFIX = ".workflow.mjs";
@@ -353,7 +354,7 @@ function inspectNamespace(search: WorkflowSearchDirectory, root: string, project
         },
       };
     } catch (error) {
-      return { state: "blocked", error: errorMessage(error) };
+      return { state: "blocked", error: describeError(error) };
     }
   }
   if (folderState !== "directory") {
@@ -400,7 +401,7 @@ function inspectNamespace(search: WorkflowSearchDirectory, root: string, project
       },
     };
   } catch (error) {
-    return { state: "blocked", error: errorMessage(error) };
+    return { state: "blocked", error: describeError(error) };
   }
 }
 
@@ -586,8 +587,4 @@ function hasPathSeparators(value: string): boolean {
 
 function hasWorkflowModuleSuffix(value: string): boolean {
   return /\.mjs$/iu.test(value);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message.trim() !== "" ? error.message : String(error);
 }

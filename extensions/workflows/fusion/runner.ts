@@ -3,22 +3,18 @@
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "../../_shared/host/pi-api.js";
 import { getProjectRoot, getWorkingDirectory, isOneShotHostMode } from "../../_shared/host/pi-api.js";
-import type { WorkflowAgentBridgeOptions } from "../runtime/workflow-agent-bridge.js";
-import { createWorkflowAgentPreflight, createWorkflowAgentRunner } from "../runtime/workflow-agent-bridge.js";
-import { workflowArtifactRef } from "../runtime/workflow-artifact-format.js";
-import { createWorkflowArtifactStore, type WorkflowArtifactRef } from "../runtime/workflow-artifacts.js";
-import {
-  formatWorkflowBudgetPrelude,
-  resolveWorkflowBudget,
-  workflowBudgetEnvelope,
-} from "../runtime/workflow-budget.js";
-import { claimNewWorkflowRun } from "../runtime/workflow-journal.js";
+import type { WorkflowAgentBridgeOptions } from "../runtime/agent/bridge.js";
+import { createWorkflowAgentPreflight, createWorkflowAgentRunner } from "../runtime/agent/bridge.js";
+import { workflowArtifactRef } from "../runtime/records/artifact-format.js";
+import { createWorkflowArtifactStore, type WorkflowArtifactRef } from "../runtime/records/artifacts.js";
+import { formatWorkflowBudgetPrelude, resolveWorkflowBudget, workflowBudgetEnvelope } from "../runtime/dsl/budget.js";
+import { claimNewWorkflowRun } from "../runtime/records/journal.js";
 import {
   acquireWorkflowRootLease,
   releaseWorkflowRootLease,
   resolveWorkflowWorkspaceDirectory,
 } from "../runtime/workflow-output.js";
-import { writeWorkflowRunReport } from "../runtime/workflow-run-report.js";
+import { writeWorkflowRunReport } from "../runtime/records/run-report.js";
 import {
   prepareWorkflowResult,
   workflowDispositionForCompletion,
@@ -28,13 +24,13 @@ import {
   writeWorkflowResultText,
   type WorkflowDisposition,
   type WorkflowResultPersistence,
-} from "../runtime/workflow-result.js";
+} from "../runtime/records/result.js";
 import {
   type WorkflowFusionContext,
   type WorkflowFusionJudge,
   type WorkflowFusionMember,
   type WorkflowFusionMode,
-} from "../runtime/workflow-fusion.js";
+} from "../runtime/dsl/fusion.js";
 import { createWorkflowRuntime, type WorkflowJournalLine } from "../runtime/workflow-runtime.js";
 
 export interface DirectFusionRunOptions {

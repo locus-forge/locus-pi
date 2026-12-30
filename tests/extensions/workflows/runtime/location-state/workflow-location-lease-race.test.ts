@@ -52,8 +52,8 @@ import {
   type WorkflowRootLease,
 } from "../../../../../extensions/workflows/runtime/location-state/workflow-location-lease.js";
 import { ensureWorkflowRunDir } from "../../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../../extensions/workflows/runtime/workflow-result.js";
-import { resolveWorkflowWorkspaceDirectory } from "../../../../../extensions/workflows/runtime/workflow-workspace.js";
+import { workflowResultFile } from "../../../../../extensions/workflows/runtime/records/result.js";
+import { resolveWorkflowWorkspaceDirectory } from "../../../../../extensions/workflows/runtime/location-state/workspace.js";
 import { project } from "../../../../fixtures/workflow-durable-project.js";
 
 afterEach(() => {

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect } from "vitest";
 import type { AgentExecutor, AgentRunRequest } from "../../extensions/_shared/agent-runtime/agent-runner.js";
-import { WORKFLOW_RUN_WORKSPACE_PROMPT_SEPARATOR } from "../../extensions/workflows/runtime/workflow-agent-bridge.js";
+import { WORKFLOW_RUN_WORKSPACE_PROMPT_SEPARATOR } from "../../extensions/workflows/runtime/agent/bridge.js";
 import { runWorkflowScript } from "../../extensions/workflows/runtime/workflow-runner.js";
 import type { WorkflowJournalLine } from "../../extensions/workflows/runtime/workflow-runtime.js";
 import { createHarness } from "../test-harness.js";

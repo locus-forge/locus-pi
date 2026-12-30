@@ -8,10 +8,10 @@ import {
   workflowTypedInputProjection,
   type WorkflowInputValue,
   type WorkflowTypedInput,
-} from "./workflow-input.js";
+} from "./dsl/input.js";
 import { canonicalWorkflowJSON, normalizeWorkflowStructuredContract } from "./structured-results/schema.js";
 import { assertDataflowWorkflowSource } from "../source/profiles/workflow-source-dataflow.js";
-import { readWorkflowStructuredCoverage } from "./workflow-run-resume.js";
+import { readWorkflowStructuredCoverage } from "./lifecycle/run-resume.js";
 import { readAgentSdkHostVersion } from "../../_shared/agent-runtime/agent-sdk-host.js";
 /**
  * workflow-runner.ts — Constrained script loader + executor (trusted-script loader).
@@ -32,7 +32,7 @@ import {
   readInterruptedWorkflowResumeBinding,
   workflowRecoveryInputHash,
   confirmedRecoveryAgentCount,
-} from "./workflow-interrupted-recovery.js";
+} from "./lifecycle/interrupted-recovery.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readFileSync, realpathSync } from "node:fs";
@@ -50,7 +50,7 @@ import {
   formatWorkflowBudgetRaise,
   resolveWorkflowBudget,
   type WorkflowBudget,
-} from "./workflow-budget.js";
+} from "./dsl/budget.js";
 import {
   assertWorkflowInput,
   createWorkflowRuntime,
@@ -67,17 +67,17 @@ import {
   createWorkflowAgentPreflight,
   createWorkflowAgentRunner,
   type WorkflowAgentBridgeOptions,
-} from "./workflow-agent-bridge.js";
+} from "./agent/bridge.js";
 import {
   claimNewWorkflowRun,
   readWorkflowRunResult,
   readWorkflowRunSummary,
   workflowPersistedResultInvalidity,
-} from "./workflow-journal.js";
-import type { WorkflowRunResultEnvelope, WorkflowRunSummary } from "./workflow-journal.js";
+} from "./records/journal.js";
+import type { WorkflowRunSummary } from "./records/journal.js";
 import type { ResolvedWorkflowTarget } from "./workflow-discovery.js";
-import { createWorkflowReplayController } from "./workflow-replay.js";
-import { admitWorkflowRun } from "./workflow-run-admission.js";
+import { createWorkflowReplayController } from "./lifecycle/replay.js";
+import { admitWorkflowRun } from "./lifecycle/run-admission.js";
 import {
   describeWorkflowReplayPlan,
   planWorkflowReplay,
@@ -87,21 +87,20 @@ import {
   type WorkflowReplayPlan,
   type WorkflowResumeSourceBinding,
   type WorkflowResumeWorkspaceIdentity,
-} from "./workflow-run-resume.js";
-import { prepareWorkflowResult, isWorkflowResultExplicitFailure } from "./workflow-result.js";
+} from "./lifecycle/run-resume.js";
+import { prepareWorkflowResult, isWorkflowResultExplicitFailure } from "./records/result.js";
 import {
   sha256WorkflowBytes,
   verifyWorkflowScriptSnapshot,
   workflowScriptExecutionPath,
-  type WorkflowScriptIdentity,
-} from "./workflow-script-identity.js";
+} from "./scripts/script-identity.js";
 import {
   acquireWorkflowRootLease,
   type WorkflowWorkspaceDirectory,
   type WorkflowRootLease,
 } from "./workflow-output.js";
-import { createWorkflowResourceLoader, type WorkflowResourceLoader } from "./workflow-resources.js";
-import { createWorkflowWorkspaceManager, type WorkflowWorkspaceManager } from "./workflow-worktree.js";
+import { createWorkflowResourceLoader, type WorkflowResourceLoader } from "./scripts/resources.js";
+import { createWorkflowWorkspaceManager, type WorkflowWorkspaceManager } from "./location-state/worktree.js";
 import {
   assertWorkflowContinuation,
   consumeWorkflowContinuation,
@@ -111,7 +110,7 @@ import {
   type WorkflowBoundContinuation,
   type WorkflowContinuation,
   type WorkflowContinuationJournal,
-} from "./workflow-artifacts.js";
+} from "./records/artifacts.js";
 import {
   assertWorkflowRunId,
   workflowLegacyRunMigrationMessage,
@@ -119,7 +118,7 @@ import {
   workflowStorageRootRunId,
   type WorkflowRunLocation,
 } from "./workflow-run-layout.js";
-import { writeWorkflowRunGroupReport } from "./workflow-run-report.js";
+import { writeWorkflowRunGroupReport } from "./records/run-report.js";
 import {
   assertWorkflowHandoffClaimEligibility,
   assertWorkflowHandoffClaimForContinuation,
@@ -127,7 +126,7 @@ import {
   readPersistedWorkflowOperatorHandoff,
   projectWorkflowHandoffState,
   type WorkflowHandoffClaimLease,
-} from "./workflow-handoff.js";
+} from "./outcome/handoff.js";
 
 import {
   SavedChildExecutionOwner,
@@ -135,24 +134,24 @@ import {
   type WorkflowChildRunEvidence,
   type WorkflowRunLineage,
   type WorkflowRunnerCoordination,
-} from "./workflow-saved-child.js";
-import { createWorkflowRunFinalizer, type RunWorkflowScriptResult } from "./workflow-run-finalization.js";
+} from "./scripts/saved-child.js";
+import { createWorkflowRunFinalizer, type RunWorkflowScriptResult } from "./lifecycle/run-finalization.js";
 
-export type { WorkflowScriptIdentity } from "./workflow-script-identity.js";
+export type { WorkflowScriptIdentity } from "./scripts/script-identity.js";
 // The terminal sequence moved out whole (T-218 W14). The shape a run returns keeps
 // its public identity HERE: every caller asks the runner for a run and gets this
 // back, so the name stays exported from the module they already import.
-export type { RunWorkflowScriptResult } from "./workflow-run-finalization.js";
+export type { RunWorkflowScriptResult } from "./lifecycle/run-finalization.js";
 // The saved-child owner moved out whole. Its public names stay importable here
 // so existing callers keep one import for a run and its child evidence.
-export type { WorkflowChildRunEvidence, WorkflowRunLineage } from "./workflow-saved-child.js";
+export type { WorkflowChildRunEvidence, WorkflowRunLineage } from "./scripts/saved-child.js";
 // The resume authority and the ordered admission moved out whole (T-218 W13).
 // Their public names stay importable here so a caller that wants a run AND the
 // question "may this run continue that one?" still has one import. New callers
 // of the resume verdicts should import them from their owner by name instead.
-export { isPostCodeReviewTarget, readWorkflowResumeWorkspaceIdentity } from "./workflow-run-resume.js";
-export type { WorkflowHandoffWorkspaceReuseBinding } from "./workflow-run-resume.js";
-export { assertWorkflowTargetBinding } from "./workflow-run-admission.js";
+export { isPostCodeReviewTarget, readWorkflowResumeWorkspaceIdentity } from "./lifecycle/run-resume.js";
+export type { WorkflowHandoffWorkspaceReuseBinding } from "./lifecycle/run-resume.js";
+export { assertWorkflowTargetBinding } from "./lifecycle/run-admission.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -415,7 +414,6 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   let rootLease: WorkflowRootLease | undefined = inheritedCoordination?.lease;
   let coordination: WorkflowRunnerCoordination | undefined = inheritedCoordination;
   const childRuns: WorkflowChildRunEvidence[] = [];
-  let leaseReleased = false;
   const hasResume = requestedResumeFromRunId !== undefined;
   const preludeLines: WorkflowJournalLine[] = [
     budgetPrelude,
@@ -523,7 +521,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   let unhandledGroupFailure = false;
   // The terminal sequence has one owner. Every `finishRun(...)` route below hands
   // it the same field shape; the ORDER, the exactly-once lease release and the
-  // mandatory/best-effort split live in `workflow-run-finalization.ts`.
+  // mandatory/best-effort split live in `lifecycle/run-finalization.ts`.
   const finalizeRun = createWorkflowRunFinalizer({
     projectRoot,
     runId,

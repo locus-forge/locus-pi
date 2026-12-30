@@ -10,7 +10,7 @@ import {
   type SdkAgentSessionLike,
 } from "../../../extensions/_shared/agent-runtime/agent-sdk-host.js";
 import { parseModelSelector } from "../../../extensions/_shared/model/workflow-model-resolve.js";
-import { readWorkflowRunJournalState } from "../../../extensions/workflows/runtime/workflow-journal.js";
+import { readWorkflowRunJournalState } from "../../../extensions/workflows/runtime/records/journal.js";
 import { runWorkflowScript } from "../../../extensions/workflows/runtime/workflow-runner.js";
 import { createHarness } from "../../test-harness.js";
 

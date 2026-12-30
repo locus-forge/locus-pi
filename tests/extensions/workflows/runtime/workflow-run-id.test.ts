@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { claimNewWorkflowRun, workflowJournalFile } from "../../../../extensions/workflows/runtime/workflow-journal.js";
+import { claimNewWorkflowRun, workflowJournalFile } from "../../../../extensions/workflows/runtime/records/journal.js";
 import type { WorkflowJournalLine } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
 import {
   ensureWorkflowRunDir,
@@ -80,7 +80,7 @@ describe("claimNewWorkflowRun", () => {
     const root = temporaryProject();
     ensureWorkflowRunDir(root, "group-a");
     ensureWorkflowRunDir(root, "group-b");
-    const moduleUrl = new URL("../../../../extensions/workflows/runtime/workflow-journal.ts", import.meta.url).href;
+    const moduleUrl = new URL("../../../../extensions/workflows/runtime/records/journal.ts", import.meta.url).href;
     const locations = [
       undefined,
       { storageRootRunId: "group-a", kind: "child" },

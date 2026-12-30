@@ -5,7 +5,7 @@ import {
   readWorkflowArtifactIndex,
   readWorkflowArtifactRecord,
   type WorkflowArtifactRecord,
-} from "../runtime/workflow-artifacts.js";
+} from "../runtime/records/artifacts.js";
 import {
   listWorkflowRuns,
   readWorkflowRunJournalState,
@@ -14,7 +14,7 @@ import {
   workflowPersistedResultInvalidity,
   type WorkflowJournalDiagnostic,
   type WorkflowRunStatus,
-} from "../runtime/workflow-journal.js";
+} from "../runtime/records/journal.js";
 import { resolveWorkflowRunDir } from "../runtime/workflow-run-layout.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
 import { errorMessage } from "../../_shared/host/error-text.js";
@@ -87,7 +87,6 @@ export class WorkflowRunViewer implements CustomUiComponent {
   #stageIndex = 0;
   #evidenceIndex = 0;
   #contentScroll = 0;
-  #lastWidth = 80;
   #done: (() => void) | undefined;
   readonly #theme: RunViewerTheme;
   readonly #runs: RunRow[];
@@ -112,7 +111,6 @@ export class WorkflowRunViewer implements CustomUiComponent {
 
   render(width: number): string[] {
     const safeWidth = normalizeWidth(width);
-    this.#lastWidth = safeWidth;
     switch (this.#screen.kind) {
       case "runs":
         return this.#renderRuns(safeWidth);

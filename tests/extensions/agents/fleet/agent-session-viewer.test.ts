@@ -8,9 +8,9 @@ import {
   agentLiveStore,
   type AgentLiveExecutionHandle,
 } from "../../../../extensions/_shared/agent-runtime/agent-live-store.js";
-import type { AgentTranscriptToolBlock } from "../../../../extensions/_shared/agent-runtime/agent-live-transcript.js";
-import { statusMeta } from "../../../../extensions/_shared/agent-runtime/agent-live-panel.js";
-import { DEFAULT_RENDER_MIN_INTERVAL_MS } from "../../../../extensions/_shared/host/render-scheduler.js";
+import type { AgentTranscriptToolBlock } from "../../../../extensions/_shared/agent-runtime/ui/live-transcript.js";
+import { statusMeta } from "../../../../extensions/_shared/agent-runtime/ui/live-panel.js";
+import { DEFAULT_RENDER_MIN_INTERVAL_MS } from "../../../../extensions/_shared/host/render/scheduler.js";
 import agents from "../../../../extensions/agents/index.js";
 import {
   AgentSessionViewer,

@@ -6,7 +6,7 @@ import { createHarness } from "../../test-harness.js";
 import { createStructuredSdkExecutor } from "./structured-sdk.js";
 import { agentLiveStore } from "../../../extensions/_shared/agent-runtime/agent-live-store.js";
 import { runWorkflowScript } from "../../../extensions/workflows/runtime/workflow-runner.js";
-import { readWorkflowReplayLog } from "../../../extensions/workflows/runtime/workflow-replay.js";
+import { readWorkflowReplayLog } from "../../../extensions/workflows/runtime/lifecycle/replay.js";
 
 export async function withStructuredSourceSdk<T>(
   source: string,

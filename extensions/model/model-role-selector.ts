@@ -9,7 +9,7 @@ import {
   isPageUp,
   isRight,
   isUp,
-} from "../_shared/operator/operator-keys.js";
+} from "../_shared/operator/input/operator-keys.js";
 import type { CustomUiComponent, CustomUiTui, ModelLike, ThinkingLevel } from "../_shared/host/pi-api.js";
 import {
   renderOperatorBlock,
@@ -23,7 +23,6 @@ export * from "./selector/options.js";
 import {
   modelRoleAction,
   modelRowRank,
-  modelSelector,
   modelEffortCapability,
   effortLevelsForModel,
   type ModelRoleSelectorOptions,

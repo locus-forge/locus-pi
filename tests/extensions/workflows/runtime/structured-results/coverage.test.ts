@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assessWorkflowStructuredReplayCoverage } from "../../../../../extensions/workflows/runtime/workflow-script-identity.js";
+import { assessWorkflowStructuredReplayCoverage } from "../../../../../extensions/workflows/runtime/scripts/script-identity.js";
 const workflow = (declaration: string, callback: string) => `${declaration}
 export default async function run({agent, input, items}) { const check = ${callback}; await agent('inspect', {schema:{type:'string'}}); return check(input); }`;
 describe("conservative v4 closure coverage, separate from legacy source grammar", () => {

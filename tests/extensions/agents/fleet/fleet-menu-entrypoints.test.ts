@@ -29,7 +29,7 @@ import { describe, expect, it } from "vitest";
  *     `extensions/agents/fleet/fleet-menu-controller.ts` (`setFocused(false)` + `setVisibleRows([])`)
  *     on state it did not open, and the producer must observe the release.
  *
- * Why the cross-release is the sharp assertion: `extensions/agents/fleet/interrupt-guard.ts:30` reads
+ * Why the cross-release is the sharp assertion: `extensions/agents/fleet/screens/interrupt-guard.ts:30` reads
  * `fleetMenuState.focused` to decide whether to swallow an interrupt. With two copies, a menu
  * focused through one entrypoint is invisible to the guard living in the other, and a release
  * performed by a peer is a SILENT no-op — the peer keeps believing it holds focus. That is

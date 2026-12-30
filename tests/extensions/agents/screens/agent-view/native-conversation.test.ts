@@ -1,7 +1,7 @@
 import { beforeAll, expect, it, vi } from "vitest";
 import type { TUI } from "@earendil-works/pi-tui";
 import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
-import { NativeAgentConversation } from "../../../../../extensions/agents/fleet/native-conversation.js";
+import { NativeAgentConversation } from "../../../../../extensions/agents/fleet/screens/native-conversation.js";
 
 const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock("@earendil-works/pi-coding-agent", async (original) => {

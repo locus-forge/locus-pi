@@ -1,3 +1,4 @@
+import { describeError } from "../../../_shared/host/error-text.js";
 import {
   closeSync,
   fstatSync,
@@ -15,7 +16,6 @@ import {
   type BigIntStats,
 } from "node:fs";
 import path from "node:path";
-import { errorMessage } from "../../operator/operator-ui.js";
 
 export interface FileIdentity {
   device: string;
@@ -124,7 +124,7 @@ export class SkillTreeTransaction {
         this.directories.set(dir, created.identity);
         this.createdDirectories.push({ path: dir, identity: created.identity });
       } catch (error) {
-        this.issues.push({ path: dir, reason: errorMessage(error) });
+        this.issues.push({ path: dir, reason: describeError(error) });
         throw error;
       }
     }
@@ -242,7 +242,7 @@ export class SkillTreeTransaction {
   }
 
   private recordIssue(file: string, error: unknown): void {
-    const reason = errorMessage(error);
+    const reason = describeError(error);
     if (!this.issues.some((issue) => issue.path === file && issue.reason === reason)) {
       this.issues.push({ path: file, reason });
     }

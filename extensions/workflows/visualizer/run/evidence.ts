@@ -1,7 +1,7 @@
 import path from "node:path";
-import { readWorkflowRunJournalState } from "../../runtime/workflow-journal.js";
-import type { WorkflowJournalLine } from "../../runtime/workflow-journal-format.js";
-import { readWorkflowLaunchBinding } from "../../runtime/workflow-launch-binding.js";
+import { readWorkflowRunJournalState } from "../../runtime/records/journal.js";
+import type { WorkflowJournalLine } from "../../runtime/records/journal-format.js";
+import { readWorkflowLaunchBinding } from "../../runtime/scripts/launch-binding.js";
 import {
   classifyWorkflowReturnedFailure,
   projectWorkflowDisposition,
@@ -9,7 +9,7 @@ import {
   workflowResultFile,
   type WorkflowDispositionStatus,
   type WorkflowReturnedFailureKind,
-} from "../../runtime/workflow-result.js";
+} from "../../runtime/records/result.js";
 import {
   assertWorkflowRunId,
   readWorkflowRunFile,
@@ -21,8 +21,8 @@ import {
   workflowRunRuntimeFile,
   workflowStorageRootRunId,
 } from "../../runtime/workflow-run-layout.js";
-import { readWorkflowRunScriptSnapshot } from "../../runtime/workflow-run-snapshot.js";
-import { sha256WorkflowBytes } from "../../runtime/workflow-script-identity.js";
+import { readWorkflowRunScriptSnapshot } from "../../runtime/lifecycle/run-snapshot.js";
+import { sha256WorkflowBytes } from "../../runtime/scripts/script-identity.js";
 import { extractWorkflowGraph, flattenGraph, type GraphNode, type WorkflowGraph } from "../graph.js";
 
 export interface ViewerRun {

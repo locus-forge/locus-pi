@@ -5,7 +5,7 @@ import {
   normalizeAgentChoices,
   normalizeAgentChoiceFallback,
   REMOVED_AGENT_OPTION_NAMES,
-} from "../runtime/workflow-agent-output.js";
+} from "../runtime/agent/output.js";
 import {
   callCallee,
   directStandardDslCall,

@@ -3,12 +3,12 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { resolveWorkflowTarget } from "../../../../extensions/workflows/runtime/workflow-discovery.js";
-import { sha256WorkflowBytes } from "../../../../extensions/workflows/runtime/workflow-script-identity.js";
+import { sha256WorkflowBytes } from "../../../../extensions/workflows/runtime/scripts/script-identity.js";
 import { createHarness } from "../../../test-harness.js";
 import { executor, project, writeWorkflow } from "../../../fixtures/workflow-durable-project.js";
 
 /**
- * T-218 W13 — the ordered pre-execution admission (`workflow-run-admission.ts`).
+ * T-218 W13 — the ordered pre-execution admission (`lifecycle/run-admission.ts`).
  *
  * These cases pin the WORKSPACE ADMISSION step: which workspace a launch may
  * write, what an owner workflow requires of it before any child starts, and what

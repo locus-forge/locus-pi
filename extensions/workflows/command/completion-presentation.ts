@@ -1,11 +1,11 @@
 import { canonicalWorkflowJSON } from "../runtime/structured-results/schema.js";
-import type { WorkflowInputFields } from "../runtime/workflow-input.js";
+import type { WorkflowInputFields } from "../runtime/dsl/input.js";
 import { Box, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { CustomUiComponent, ExtensionAPI, ThemeLike } from "../../_shared/host/pi-api.js";
 import { WORKFLOW_RESULT_CUSTOM_TYPE, WORKFLOW_RUN_CUSTOM_TYPE } from "./receipts.js";
 import type { RunWorkflowScriptResult } from "../runtime/workflow-runner.js";
 import { WORKFLOW_SAVED_SOURCE_RELATIVE_ROOT } from "../runtime/workflow-run-layout.js";
-import type { WorkflowDispositionProjection, WorkflowResultPersistence } from "../runtime/workflow-result.js";
+import type { WorkflowDispositionProjection, WorkflowResultPersistence } from "../runtime/records/result.js";
 import { formatTerminalViewerLines } from "../visualizer/index.js";
 
 /** Link to persisted evidence without interpreting the workflow's own result object. */

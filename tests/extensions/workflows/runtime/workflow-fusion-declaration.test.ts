@@ -1,6 +1,6 @@
 /**
  * What a Fusion panel REFUSES, and when — every check that fires before the first
- * child starts. The owner is `workflow-fusion.ts`: `prepareWorkflowFusion` normalizes
+ * child starts. The owner is `dsl/fusion.ts`: `prepareWorkflowFusion` normalizes
  * and rejects the declaration, and the all-legs host preflight runs on top of it, so a
  * bad judge selector is refused before any member is paid for.
  */

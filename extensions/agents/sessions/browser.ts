@@ -1,5 +1,5 @@
 import { decodePrintableKey, matchesKey, type Component, type TUI } from "@earendil-works/pi-tui";
-import type { ThemeLike } from "../../_shared/host/render-profile.js";
+import type { ThemeLike } from "../../_shared/host/render/profile.js";
 import { SessionCatalog } from "./catalog.js";
 import {
   filterSessions,

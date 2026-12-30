@@ -13,11 +13,11 @@ import type { AgentExecutor } from "../../../../extensions/_shared/agent-runtime
 import {
   createWorkflowAgentPreflight,
   createWorkflowAgentRunner,
-} from "../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
+} from "../../../../extensions/workflows/runtime/agent/bridge.js";
 import {
   normalizeWorkflowReturnContract,
   type WorkflowReturnContract,
-} from "../../../../extensions/workflows/runtime/workflow-return.js";
+} from "../../../../extensions/workflows/runtime/dsl/return.js";
 import { WORKFLOW_SHAPED_TRANSPORT_REFUSAL } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
 import { transportHostsSessionTools } from "../../../../extensions/_shared/model/session-tool-transport.js";
 import type { ModelLike } from "../../../../extensions/_shared/host/pi-api.js";

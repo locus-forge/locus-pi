@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { REMOVED_AGENT_OPTION_NAMES } from "../../../../extensions/workflows/runtime/workflow-agent-output.js";
+import { REMOVED_AGENT_OPTION_NAMES } from "../../../../extensions/workflows/runtime/agent/output.js";
 import {
   orchestrationOnlyWorkflowSourceShapeDiagnostics,
   standardWorkflowSourceShapeDiagnostics,

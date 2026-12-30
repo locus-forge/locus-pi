@@ -2,8 +2,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { rawTurn } from "../../../../fixtures/agent-runtime/structured-sdk.js";
 import { withStructuredSourceSdk } from "../../../../fixtures/agent-runtime/structured-source-sdk.js";
-import { readWorkflowArtifactIndex } from "../../../../../extensions/workflows/runtime/workflow-artifacts.js";
-import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/workflow-replay.js";
+import { readWorkflowArtifactIndex } from "../../../../../extensions/workflows/runtime/records/artifacts.js";
+import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
 
 const docs = readFileSync("docs/workflows/source-shape.md", "utf8").split("## Checked dataflow-v1")[1]!;
 const examples = [...docs.matchAll(/```js\n([\s\S]*?)\n```/gu)].map((match) => match[1]!);

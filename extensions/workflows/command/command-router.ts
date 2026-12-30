@@ -1,3 +1,4 @@
+import { describeError } from "../../_shared/host/error-text.js";
 /**
  * extensions/workflows/command/command-router.ts — The `/workflows` command surface.
  *
@@ -15,7 +16,7 @@ import {
   requestInlineOperatorInteraction,
 } from "../../_shared/operator/operator-interaction.js";
 import { setOperatorWidget } from "../../_shared/operator/widget-render.js";
-import { listWorkflowRunIds, readWorkflowRunResultText, resolveWorkflowRunId } from "../runtime/workflow-journal.js";
+import { listWorkflowRunIds, readWorkflowRunResultText, resolveWorkflowRunId } from "../runtime/records/journal.js";
 import { WORKFLOW_RUN_GROUP_STORAGE_PATTERN } from "../runtime/workflow-run-layout.js";
 import { WorkflowCatalogViewer, WorkflowInfoViewer } from "../catalog/catalog-viewer.js";
 import { workflowArgumentCompletions, workflowFlatCommandCompletions } from "../launch/command-completions.js";
@@ -25,7 +26,6 @@ import { presentWorkflowHandoffPumpResult } from "../operator/operator-surface.j
 import {
   ambiguousWorkflowRunBlock,
   assertNever,
-  errorMessage,
   listExampleNames,
   workflowCopyBlock,
   workflowHelpBlock,
@@ -167,7 +167,7 @@ export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommand
             ctx,
             "workflows",
             workflowWarningBlock(
-              `Workflow browser closed with an error: ${errorMessage(error)}.`,
+              `Workflow browser closed with an error: ${describeError(error)}.`,
               "No editor text was changed and no workflow was started.",
             ),
           );
@@ -188,7 +188,7 @@ export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommand
               ctx,
               "workflows",
               workflowWarningBlock(
-                `Workflow was not copied: ${errorMessage(error)}.`,
+                `Workflow was not copied: ${describeError(error)}.`,
                 "No existing workflow was changed; refresh /workflows list and retry after resolving the source problem.",
               ),
             );
@@ -239,7 +239,7 @@ export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommand
             ctx,
             "workflows",
             workflowWarningBlock(
-              `Workflow info viewer closed with an error: ${errorMessage(error)}.`,
+              `Workflow info viewer closed with an error: ${describeError(error)}.`,
               "No editor text was changed and no workflow was started.",
             ),
           );
@@ -488,7 +488,7 @@ async function openWorkflowCommandMenu(
           ctx,
           "workflows",
           workflowWarningBlock(
-            `Workflow handoffs could not be listed: ${errorMessage(error)}.`,
+            `Workflow handoffs could not be listed: ${describeError(error)}.`,
             "No handoff was opened; inspect durable evidence with /workflows status.",
           ),
         );
@@ -557,7 +557,7 @@ async function selectWorkflowTarget(
       ctx,
       "workflows",
       workflowWarningBlock(
-        `Workflow catalog could not be opened: ${errorMessage(error)}.`,
+        `Workflow catalog could not be opened: ${describeError(error)}.`,
         "No editor text was changed and no workflow was started.",
       ),
     );
@@ -653,7 +653,7 @@ async function requestWorkflowMenuSelection(
       ? { status: "selected", value: result }
       : { status: "failed", message: `Workflow menu returned an unsupported selection: ${JSON.stringify(result)}.` };
   } catch (error) {
-    return { status: "failed", message: `Workflow menu closed with an error: ${errorMessage(error)}.` };
+    return { status: "failed", message: `Workflow menu closed with an error: ${describeError(error)}.` };
   }
 }
 
@@ -801,7 +801,7 @@ async function openWorkflowRunViewer(
     setOperatorWidget(ctx, "workflows", {
       ...fallback,
       metadata: [
-        `Interactive evidence viewer failed: ${errorMessage(error)}. Bounded static evidence is shown instead.`,
+        `Interactive evidence viewer failed: ${describeError(error)}. Bounded static evidence is shown instead.`,
         ...(fallback.metadata ?? []),
       ],
     });

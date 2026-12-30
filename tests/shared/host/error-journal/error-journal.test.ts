@@ -13,6 +13,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { appendProjectError, projectErrorJournalPath } from "../../../../extensions/_shared/host/error-journal.js";
+import { describeError, errorMessage } from "../../../../extensions/_shared/host/error-text.js";
+
+it.each([
+  [new Error(""), "", "Error"],
+  [new Error("  "), "  ", "Error:   "],
+  [new Error("failed"), "failed", "failed"],
+  [false, "false", "false"],
+] as const)("preserves the raw message and renders blank error diagnostics for %s", (error, raw, diagnostic) => {
+  expect(errorMessage(error)).toBe(raw);
+  expect(describeError(error)).toBe(diagnostic);
+});
+
 const roots: string[] = [];
 function project() {
   const root = mkdtempSync(path.join(tmpdir(), "project-errors-"));

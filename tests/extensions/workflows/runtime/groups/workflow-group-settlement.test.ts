@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runScheduled } from "../../../../../extensions/workflows/runtime/workflow-groups.js";
+import { runScheduled } from "../../../../../extensions/workflows/runtime/dsl/groups.js";
 import {
   createWorkflowRuntime,
   WorkflowGroupFailureError,

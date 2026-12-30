@@ -339,7 +339,7 @@ describe("npm public package boundary", () => {
       "schemas/extension-manifest.schema.json",
       "skills/",
     ]);
-    expect(packedPaths).toHaveLength(318 + 28);
+    expect(packedPaths).toHaveLength(344);
     for (const filename of [
       ...["center", "editor", "model"].map((name) => `extensions/agents/fleet/command-center/${name}.ts`),
       ...["chat", "session", "view"].map((name) => `extensions/agents/side-chat/${name}.ts`),
@@ -350,13 +350,13 @@ describe("npm public package boundary", () => {
       "extensions/workflows/command/workflow-editor-handoff.ts",
       "extensions/workflows/source/workflow-source-structured.ts",
       "extensions/workflows/source/workflow-source-structured-rules.ts",
-      "extensions/workflows/source/workflow-source-provenance-query.ts",
+      "extensions/workflows/source/provenance/query.ts",
       "extensions/_shared/agent-runtime/output-acceptance/agent-output-contract.ts",
       "extensions/_shared/agent-runtime/output-acceptance/agent-output-admission.ts",
       ...["schema", "return", "receipt", "source-coverage", "types"].map(
         (name) => `extensions/workflows/runtime/structured-results/${name}.ts`,
       ),
-      ...["budget", "scheduler", "state"].map((name) => `extensions/_shared/runtime/execution-${name}.ts`),
+      ...["budget", "scheduler", "state"].map((name) => `extensions/_shared/runtime/execution/execution-${name}.ts`),
     ])
       expect(packedPaths).toContain(filename);
     expect(packedPaths).not.toContain("extensions/workflows/runtime/location-state/workflow-bound-directory.ts");

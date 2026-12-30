@@ -6,7 +6,7 @@
  */
 import type { AgentDiagnostic } from "../../_shared/agent-runtime/agents.js";
 import { formatAgentListItem } from "../../_shared/agent-runtime/agents.js";
-import { agentShortIdFromSource } from "../../_shared/agent-runtime/agent-live-panel.js";
+import { agentShortIdFromSource } from "../../_shared/agent-runtime/ui/live-panel.js";
 import type { executeAgentRunBoundary } from "../../_shared/agent-runtime/agent-runner.js";
 import type { OperatorBlock } from "../../_shared/operator/operator-ui.js";
 import type { AgentDefinition } from "../../_shared/agent-runtime/agents.js";

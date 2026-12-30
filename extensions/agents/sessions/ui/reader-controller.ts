@@ -1,5 +1,5 @@
 import type { Component, TUI } from "@earendil-works/pi-tui";
-import type { ThemeLike } from "../../../_shared/host/render-profile.js";
+import type { ThemeLike } from "../../../_shared/host/render/profile.js";
 import { createSessionConversationScreen, type SessionConversationScreen } from "../conversation-adapter.js";
 import { sanitizeSessionText, sessionDisplayTitle, sessionIdentityKey } from "../model.js";
 import { isAbortError, readSessionBranchViewFromFile } from "../preview.js";

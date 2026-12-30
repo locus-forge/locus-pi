@@ -8,7 +8,7 @@ import {
   createWorkflowArtifactStore,
   readWorkflowArtifactRecord,
   type WorkflowArtifactRef,
-} from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+} from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import {
   applyWorkflowJournalLineToAgentLiveStore,
   resetWorkflowLiveExecutions,
@@ -17,7 +17,7 @@ import {
 } from "../../../../extensions/workflows/runtime/workflow-live.js";
 import type { WorkflowJournalLine } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
 import { workflowRunArtifactsDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import workflows from "../../../../extensions/workflows/index.js";
 import { createHarness } from "../../../test-harness.js";
 

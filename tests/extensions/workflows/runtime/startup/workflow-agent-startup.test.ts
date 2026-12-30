@@ -17,21 +17,21 @@ import {
   type SdkAgentSessionEventLike,
 } from "../../../../../extensions/_shared/agent-runtime/agent-sdk-host.js";
 import { agentLiveStore } from "../../../../../extensions/_shared/agent-runtime/agent-live-store.js";
-import { createWorkflowAgentRunner } from "../../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
+import { createWorkflowAgentRunner } from "../../../../../extensions/workflows/runtime/agent/bridge.js";
 import { createWorkflowRuntime } from "../../../../../extensions/workflows/runtime/workflow-runtime.js";
 import type {
   WorkflowAgentResult,
   WorkflowAgentRunner,
-} from "../../../../../extensions/workflows/runtime/workflow-agent-contract.js";
+} from "../../../../../extensions/workflows/runtime/agent/contract.js";
 import {
   createWorkflowJournalSink,
   readWorkflowRunJournalState,
-} from "../../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../../extensions/workflows/runtime/records/journal.js";
 import * as modelSettings from "../../../../../extensions/_shared/model/model-settings.js";
 import {
   workflowJournalLineProblem,
   type WorkflowJournalLine,
-} from "../../../../../extensions/workflows/runtime/workflow-journal-format.js";
+} from "../../../../../extensions/workflows/runtime/records/journal-format.js";
 import { createHarness } from "../../../../test-harness.js";
 
 const sdk = vi.hoisted(() => ({
