@@ -84,6 +84,7 @@ describe("extension layer checker negative rules", () => {
       "visualizer/browser/inspector",
       "visualizer/server",
       "visualizer/run/lifecycle",
+      "visualizer/run/outcome",
       "visualizer/pi/surface",
       "source/profiles/workflow-source-dataflow",
       "source/profiles/workflow-source-profile",

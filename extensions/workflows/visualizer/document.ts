@@ -156,10 +156,15 @@ function documentShell(state?: ViewerState) {
 body{margin:0;display:flex;flex-direction:column}
 header,nav,.tabs,.toolbar,#activity,.dialogue-controls,.chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 header{background:white;padding:14px 20px;border-bottom:1px solid var(--rule);justify-content:space-between}
-header>div{min-width:0;flex:1 1 320px}
+header>div:first-child{min-width:0;flex:1 1 240px}
+#run-status{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px 8px;max-width:100%;min-width:0}
+#run-status:has(#status[hidden]){display:none}
+#choice-match{flex-basis:100%;font-size:12.5px;text-align:right;color:#425f55;overflow-wrap:anywhere}
+#decision{background:#e9effa;color:#234f82;padding:4px 12px;border-radius:18px;font-size:13px;font-weight:700;overflow-wrap:anywhere;max-width:100%}
 small,h3,#status,.kind{letter-spacing:.08em;font-size:11px;font-weight:700;text-transform:uppercase;color:var(--green)}
-#status{background:#e5f4ed;padding:5px 12px;border-radius:18px;white-space:nowrap}
-#status[data-status=returned]{background:#fff1d4;color:#734408;white-space:normal;overflow-wrap:anywhere;text-transform:none;letter-spacing:0;font-size:13px}
+#status{background:#e5f4ed;padding:5px 12px;border-radius:18px;overflow-wrap:anywhere}
+#status[data-status=returned],#status[data-status=awaiting_operator]{background:#fff1d4;color:#734408}
+#status:is([data-status=unknown],[data-status=cancelled],[data-status=unavailable]){background:#edf1f0;color:#405650}
 #status[data-status=failed]{background:#fbe8e6;color:#9d332a}
 #status[data-status=running]{background:#e3f0ff;color:#1259ab}
 #summary{color:#5e736b;font-size:13px;overflow-wrap:anywhere}
@@ -306,14 +311,18 @@ button:hover,button[aria-pressed=true]{background:#155648;color:white}
 .request-text{font:14px/1.6 system-ui,sans-serif;color:#20332f;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .exchange h3{margin-top:20px}
 .exchange>h3:first-child{margin-top:12px}
-.visit-index{font-size:14px;font-weight:500;white-space:nowrap;color:#506962}
+.visit-index{font-size:14px;font-weight:500;color:#506962}
 .answer-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:16px 0 7px}
 .answer-heading h3{margin:0}
-.answer-heading button{padding:3px 8px;font-size:12px}
+.answer-heading button{padding:3px 8px;font-size:12px;flex-shrink:0}
+#heading:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .answer-text{font:13px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 :is(.msg-user,article[data-final=true]) .tool-summary[aria-expanded=true] .tool-title{display:none}
-#focus-decision{background:#155648;color:white}
-#focus-decision:hover{background:#104537}
+#view-result{background:#155648;color:white}
+#view-result:hover{background:#104537}
+#activity .chips{max-width:100%}
+#activity button{white-space:normal}
+#activity #activityText{white-space:pre-line}
 #call-navigation button:focus-visible,#panel button:focus-visible,#activity button:focus-visible{outline:2px solid #006e55;outline-offset:2px}
 .exchange h3:focus-visible,#section-dialogue:focus-visible{outline:2px solid #0b705f;outline-offset:3px}
 .toolbar-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
@@ -419,15 +428,28 @@ summary{cursor:pointer;font-weight:700;font-size:12.5px;color:#27473d}
   #fitAll{grid-column:1/-1;grid-row:2}
 }
 @container(max-width:310px){.tool-summary .tool-meta{display:none}.dialogue-controls{gap:5px}.dialogue-controls button{padding:4px 5px}}
+@media(max-width:760px){
+  #run-status{justify-content:flex-start}
+  #choice-match{text-align:left}
+  #activity .chips{gap:5px}
+  #activity .chips button{padding:6px 7px;font-size:12px}
+}
+@media(max-width:400px){
+  #activity .chips{width:100%}
+  #activity .chips button{flex:1;padding:6px 2px}
+  #status{letter-spacing:.03em;padding:4px 7px}
+  #decision{padding:4px 7px}
+  #views:not([hidden]) + #view-caption{display:none}
+}
 @media(max-width:560px){header{padding:10px 14px;gap:5px}#activity{padding:6px 14px}.panel-resizer{display:none}#panel{position:absolute;inset:0 0 0 auto;width:100%;padding:0 14px 24px;z-index:4}#panel-expand{display:none}#panel[data-expanded=true]{width:100%}h1,h2{font-size:18px}}
 </style></head>
-<body><header><div><small>Locus Pi / Workflows</small><h1 id="name">Workflow</h1><div id="summary"></div></div><span id="status" ${state && !state.runId ? "hidden" : ""}>${state ? "" : "Connecting"}</span></header>
-<div id="activity" role="status" aria-live="polite"><div id="views" role="group" aria-label="Map view" hidden><button id="view-run">Run path</button><button id="view-workflow">Workflow</button></div><span id="view-caption"></span><span id="activityText">${state?.runId ? "Recorded workflow run" : state ? "Steps and possible paths" : "Connecting…"}</span><div class="chips"><button id="focus-decision" title="Show the last recorded choice matching the workflow decision" hidden>View decision</button><button id="focus-active" hidden>Focus active</button></div></div>
+<body><header><div><small>Locus Pi / Workflows</small><h1 id="name">Workflow</h1><div id="summary"></div></div><div id="run-status" role="status"><span id="status" ${state && !state.runId ? "hidden" : ""}>${state ? "" : "Connecting"}</span><span id="decision" hidden></span><span id="choice-match" hidden></span></div></header>
+<div id="activity" role="status" aria-live="polite"><div id="views" role="group" aria-label="Map view" hidden><button id="view-run">Run path</button><button id="view-workflow">Workflow</button></div><span id="view-caption"></span><span id="activityText">${state?.runId ? "Recorded workflow run" : state ? "Steps and possible paths" : "Connecting…"}</span><div class="chips"><button id="view-result" hidden>View result</button><button id="focus-decision" title="Show the last recorded choice matching the workflow decision" hidden>View decision</button><button id="focus-active" hidden>Focus active</button><button id="focus-issue" hidden>View agent issue</button></div></div>
 <div role="status" id="notice"></div>
 <main id="workspace"><div class="map-pane"><section id="canvas" aria-label="Workflow map"><svg xmlns="http://www.w3.org/2000/svg" id="map" data-view="${state?.runId ? "run" : "workflow"}" role="group" aria-label="Workflow steps" ${scene ? `width="${scene.width}" height="${scene.height}"` : ""}>${state && scene ? renderSnapshotSvg(scene) : ""}</svg></section>
 <nav aria-label="Zoom"><button id="out" aria-label="Zoom out">−</button><button id="fit" title="Fit width">Fit width</button><button id="fitAll" title="Fit entire map">Fit all</button><button id="in" aria-label="Zoom in">+</button></nav></div>
 <div id="panel-resizer" class="panel-resizer" role="separator" aria-orientation="vertical" aria-label="Resize inspector panel" tabindex="0" hidden></div>
-<aside id="panel" hidden><div class="toolbar" id="inspector-bar"><h2 id="heading"></h2><div class="toolbar-actions"><button id="panel-expand" title="Toggle wider inspector" aria-pressed="false">Wide</button><button id="close" aria-label="Close inspector">×</button></div><div id="call-navigation" role="group" aria-label="Jump to section" hidden><button id="jump-request">Request</button><button id="jump-answer">Answer</button><button id="jump-dialogue">Dialogue</button></div></div><div id="body"></div></aside></main>
+<aside id="panel" hidden><div class="toolbar" id="inspector-bar"><h2 id="heading" tabindex="-1"></h2><div class="toolbar-actions"><button id="panel-expand" title="Toggle wider inspector" aria-pressed="false">Wide</button><button id="close" aria-label="Close inspector">×</button></div><div id="call-navigation" role="group" aria-label="Jump to section" hidden><button id="jump-request">Request</button><button id="jump-answer">Answer</button><button id="jump-dialogue">Dialogue</button></div></div><div id="body"></div></aside></main>
 ${state ? `<script id="state" type="application/json">${embeddedJson(state)}</script>` : ""}
 <script>${viewerClient}</script></body></html>`;
 }

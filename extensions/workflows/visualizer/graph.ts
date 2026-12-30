@@ -28,7 +28,7 @@ import {
 } from "./analysis/annotations.js";
 
 import { resultFacts, createDecisionReader, type Decision, type DecisionSubject } from "./analysis/decisions.js";
-import { createIterationReader } from "./analysis/iterations.js";
+import { createIterationReader, directRoundCalls } from "./analysis/iterations.js";
 
 export interface WorkflowGraph {
   meta: ReturnType<typeof staticWorkflowMeta> & { name: string; identityCoverage?: string };
@@ -72,6 +72,7 @@ export interface GraphNode {
   badge?: string;
   options?: Record<string, unknown>;
   routes?: string[];
+  roundLimit?: number;
   decision?: Decision;
   // A leading lane of tests precedes the selectable arms. Its nodes have
   // explicit true/false destinations so a short circuit cannot rejoin early.
@@ -367,6 +368,12 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
       if (counted && counted.count) lastRounds.set(counted.binding, counted.last);
       const test = condition?.find({ rule: { kind: "call_expression" } });
       const steps = walk(body, "loop");
+      if (counted && counted.count > 0 && coverage !== "entry-only") {
+        for (const id of directRoundCalls(n, fn)) {
+          const agent = agents.get(id);
+          if (agent?.label) agent.roundLimit = counted.count;
+        }
+      }
       const update = walk(n.field("increment"), "loop");
       const title = collection ? "for each " + n.field("left")?.text() : loopHeader(n, body);
       const repeat = make(n, "loop", test ? "condition before each pass" : title);

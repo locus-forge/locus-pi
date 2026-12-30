@@ -3,13 +3,12 @@ import { readWorkflowRunJournalState } from "../../runtime/records/journal.js";
 import type { WorkflowJournalLine } from "../../runtime/records/journal-format.js";
 import { readWorkflowLaunchBinding } from "../../runtime/scripts/launch-binding.js";
 import {
-  classifyWorkflowReturnedFailure,
   projectWorkflowDisposition,
   readWorkflowRunResult,
   workflowResultFile,
   type WorkflowDispositionStatus,
-  type WorkflowReturnedFailureKind,
 } from "../../runtime/records/result.js";
+import { projectOutcome, readPrimaryReport, type ViewerOutcome } from "./outcome.js";
 import {
   assertWorkflowRunId,
   readWorkflowRunFile,
@@ -54,7 +53,7 @@ export interface RunEvidence {
   runDir: string;
   status: string;
   attempts: AttemptEvidence[];
-  returnedFailure?: { kind: WorkflowReturnedFailureKind; decision?: string };
+  outcome?: ViewerOutcome;
   incompleteJournal?: boolean;
   authorizedRunIds: ReadonlySet<string>;
   watchDirs: readonly string[];
@@ -85,12 +84,15 @@ function physicalAttempts(runDir: string, lines: WorkflowJournalLine[], settled:
       line.message === "[workflow:choice]" &&
       line.choiceDecision !== undefined
     ) {
-      const target = line.callId
-        ? calls.get(line.callId)
-        : line.label !== undefined
-          ? [...calls.values()].filter((call) => call.record.label === line.label).at(-1)
-          : undefined;
-      if (target) target.record = { ...target.record, choiceDecision: line.choiceDecision };
+      let target = line.callId ? calls.get(line.callId) : undefined;
+      if (!line.callId && line.label !== undefined) {
+        // Legacy choices lack call IDs. Multiple open candidates with the
+        // same label (e.g. parallel branches) cannot be ordered by start.
+        const candidates = [...calls.values()].filter((c) => c.record.label === line.label && !c.record.choiceDecision);
+        if (candidates.length === 1) target = candidates[0];
+      }
+      if (target && (!line.label || !target.record.label || target.record.label === line.label))
+        target.record = { ...target.record, choiceDecision: line.choiceDecision };
       continue;
     }
     const { callId, kind } = line;
@@ -347,20 +349,18 @@ function markProgress(
 
 /** Only a runtime-authored parent association can admit a child. The request never
  * contributes a directory or artifact id. A skipped child must already be settled. */
-export function readViewerEvidence(input: ViewerRun): RunEvidence {
+export function readViewerEvidence(input: ViewerRun, scope: "run" | "call" = "run"): RunEvidence {
   const { projectRoot, runId, settledStatus } = input;
   const runDir = resolveWorkflowRunDir(projectRoot, runId);
   const storageRootRunId = workflowStorageRootRunId(projectRoot, runId);
   const hasResult = workflowRunFileExists(runDir, workflowResultFile(runDir));
   const settled = hasResult || settledStatus !== undefined;
   const result = hasResult ? readWorkflowRunResult(projectRoot, runId, runDir) : null;
-  const status =
-    settledStatus ??
-    (result?.ok !== undefined
+  const recordedStatus =
+    result?.ok !== undefined && !result.runIdInvalid
       ? projectWorkflowDisposition({ ...result, ok: result.ok, result: result.result }).status
-      : settled
-        ? "unavailable"
-        : "running");
+      : undefined;
+  const status = settledStatus ?? recordedStatus ?? (settled ? "unavailable" : "running");
   const { lines, diagnostics } = readWorkflowRunJournalState(projectRoot, runId, runDir);
   const authorizedRunIds = new Set<string>([runId]);
   const watchDirs = new Set<string>([workflowRunRuntimeDir(runDir)]);
@@ -443,16 +443,13 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
       markUnavailable(invocation);
     }
   }
-  const outcome =
-    status === "failed" && result?.runId === runId && !result.runIdInvalid && !result.error && !result.failureDiagnostic
-      ? result.result
-      : undefined;
-  const failure = classifyWorkflowReturnedFailure(outcome);
-  const decision = outcome && typeof outcome === "object" && "decision" in outcome ? outcome.decision : undefined;
-  const matched =
-    typeof decision === "string" &&
-    attempts.some((a) => a.evidenceRunId === runId && a.record.choiceDecision?.value === decision);
-  const returnedFailure = failure ? { kind: failure.kind, ...(matched ? { decision } : {}) } : undefined;
+  // The settled snapshot above validates the root binding and envelope.
+  let outcome: ViewerOutcome | undefined;
+  if (scope === "run" && result?.runId === runId && recordedStatus === status && status !== "unknown") {
+    outcome = projectOutcome(result, lines, status);
+    const primary = readPrimaryReport(projectRoot, runId, runDir, result, outcome.text);
+    if (primary) outcome.primary = primary;
+  }
   return {
     graph,
     ...(sourceNodes ? { sourceNodes } : {}),
@@ -461,7 +458,7 @@ export function readViewerEvidence(input: ViewerRun): RunEvidence {
     attempts,
     authorizedRunIds,
     watchDirs: [...watchDirs],
-    ...(returnedFailure ? { returnedFailure } : {}),
+    ...(outcome ? { outcome } : {}),
     incompleteJournal: diagnostics.length > 0,
   };
 }

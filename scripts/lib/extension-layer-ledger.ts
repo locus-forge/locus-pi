@@ -138,6 +138,7 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
     "sessions",
     "projection",
     "run/evidence",
+    "run/outcome",
     "server",
     "run/lifecycle",
     "pi/surface",

@@ -178,13 +178,11 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
     runId: binding!.runId,
     ...(finalizedStatus === undefined ? {} : { settledStatus: finalizedStatus }),
   });
-  const currentProjection = (withExcerpts = false) =>
-    binding
-      ? (withExcerpts ? projectWorkflowRunWithExcerpts : projectWorkflowRunForServer)({
-          ...runScope(),
-          ...(finalized || options.lookup === undefined ? {} : { lookup: options.lookup }),
-        })
-      : undefined;
+  const currentProjection = (terminal = false) => {
+    if (!binding) return;
+    const input = { ...runScope(), ...(finalized || !options.lookup ? {} : { lookup: options.lookup }) };
+    return terminal && finalized ? projectWorkflowRunWithExcerpts(input) : projectWorkflowRunForServer(input, terminal);
+  };
 
   const syncWatchers = (watchDirs: readonly string[]): void => {
     if (closed || finalized || mode !== "live") return;
@@ -332,7 +330,7 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
         "X-Accel-Buffering": "no",
       });
       res.flushHeaders?.();
-      const projection = currentProjection(finalized);
+      const projection = currentProjection(mode === "historical" || finalized);
       if (mode === "historical" || finalized) {
         if (projection) res.write(`event: terminal\ndata: ${sseJson(projection.state)}\n\n`);
         res.end();

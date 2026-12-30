@@ -253,7 +253,7 @@ function renderAttemptTop(top, cardMeta, calls, a) {
     for (const [index, c] of calls.entries())
       button(
         tabs,
-        "iter " + (index + 1),
+        c.loop ? "Round " + c.loop.round : "iter " + (index + 1),
         () => {
           jumpToCall(c);
         },
@@ -366,6 +366,7 @@ function renderAttemptBottom(bottom, a) {
 
 function inspect() {
   byId("call-navigation").hidden = true;
+  if (selected === resultId) return inspectResult();
   if (selectedEdgeId) {
     const edgeEntry = edges.get(selectedEdgeId);
     if (!edgeEntry) {
@@ -420,8 +421,8 @@ function inspect() {
     t = a.telemetry;
   const attemptKey = JSON.stringify([selected, logical.id, a.evidenceRunId, a.callId]);
   byId("call-navigation").hidden = false;
-  if (calls.length > 1) {
-    element(byId("heading"), "span", " " + (calls.indexOf(logical) + 1) + "/" + calls.length, "visit-index");
+  if (logical.loop || calls.length > 1) {
+    element(byId("heading"), "span", " · " + visitLabel(logical, calls), "visit-index");
   }
 
   if (mounted?.key !== attemptKey || dialogue?.identity !== attemptKey) {
