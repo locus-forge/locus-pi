@@ -15,8 +15,25 @@ function centerCard(card) {
   canvas.scrollTop = Math.max(0, Math.round(cy - (canvas.clientHeight || 560) / 2));
 }
 function jumpToCall(call) {
+  // A visit link targets its current attempt even when the previous retry
+  // of this same visit is already selected.
+  physical = undefined;
   select(call.nodeId, call.id);
   centerCard(displayedCard(call.nodeId, call.id));
+}
+// A repeated decision may be followed by a summary call. Identify the last
+// matching visit in the root, without inferring a cause from the last card.
+function decisionLink(next, diagram) {
+  const button = byId("focus-decision");
+  const value = next.returnedFailure?.decision;
+  const match = !diagram && value && next.runScene && next.calls.findLast((c) =>
+    c.evidenceRunId === next.runId && c.attempts.at(-1)?.choiceDecision?.value === value
+  );
+  button.hidden = !match;
+  button.onclick = match ? () => {
+    jumpToCall(match);
+    jumpToSection("answer");
+  } : null;
 }
 function setView(workflow) {
   if (showWorkflow === workflow) return;
@@ -29,6 +46,7 @@ function setView(workflow) {
 function selectView(next) {
   latestState = next;
   const diagram = showWorkflow || !next.runId;
+  decisionLink(next, diagram);
   byId("views").hidden = !next.runId;
   byId("view-run").textContent = next.runScene ? "Run path" : "Run details";
   byId("view-run").setAttribute("aria-pressed", String(!diagram));

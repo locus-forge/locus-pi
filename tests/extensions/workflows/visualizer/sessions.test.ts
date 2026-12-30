@@ -64,7 +64,7 @@ it("refuses live session symlinks", () => {
   expect(readWorkflowTranscript({ ...input, evidenceRunId: input.runId, callId }).status).toBe("unavailable");
 });
 
-it("extracts verified answerArtifact resultText, rejects tampered answers, exposes partial output on failure, and extracts bounded requestText", () => {
+it("extracts verified answerArtifact resultText, rejects tampered answers, exposes partial output on failure, and preserves full requestText", () => {
   const { input, log, end, store, runDir } = runFixture();
 
   // 1) Fresh completed call with verified answerArtifact + multi-block user requestText.
@@ -119,12 +119,8 @@ it("extracts verified answerArtifact resultText, rejects tampered answers, expos
 
   const state = projectWorkflowRun(input);
   const fresh = state.calls.find((c) => c.slotKey === "s1")!.attempts[0]!;
-  expect(fresh.resultTruncated).toBe(true);
-  expect(Buffer.byteLength(fresh.resultText!, "utf8")).toBeLessThanOrEqual(12 * 1024);
-  expect(fresh.resultText!.endsWith("…")).toBe(true);
-  expect(fresh.requestTruncated).toBe(true);
-  expect(fresh.requestText!.startsWith("Header line\n")).toBe(true);
-  expect(Buffer.byteLength(fresh.requestText!, "utf8")).toBeLessThanOrEqual(8 * 1024);
+  expect(fresh.resultText).toBe(largeAnswer);
+  expect(fresh.requestText).toBe("Header line\n" + largePrompt);
 
   const failed = state.calls.find((c) => c.slotKey === "s2")!.attempts[0]!;
   expect(failed.status).toBe("failed");

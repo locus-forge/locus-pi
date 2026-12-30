@@ -2017,7 +2017,7 @@ describe("agent SDK session executor (insurance, not proof)", () => {
 /**
  * The executed model, at the host boundary.
  *
- * The bridge-level cases live in `tests/extensions/workflows/runtime/workflow-model-tiers.test.ts`;
+ * The bridge-level cases live in `tests/extensions/workflows/runtime/agent/model-tiers.test.ts`;
  * these two prove the two halves that only this layer can prove — that the option
  * object handed to `createSession` carries the exact model, and that the value the
  * result reports is READ BACK from the session rather than the request repeated.

@@ -5,7 +5,7 @@
  * the bounded observer widget, and the loop-round submenu config the drill builds
  * from a run journal. Written and seen green against the unmodified entrypoint.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,10 +14,9 @@ import { agentLiveStore } from "../../../../extensions/_shared/agent-runtime/age
 import {
   ensureWorkflowRunDir,
   workflowJournalFile,
-  workflowRunDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import type { ExtensionCommandContext } from "../../../../extensions/_shared/host/pi-api.js";
-import { createHarness, emit, runTool } from "../../../test-harness.js";
+import { createHarness, emit } from "../../../test-harness.js";
 
 const tempRoots: string[] = [];
 

@@ -1,10 +1,8 @@
 schema = "locus.topology.v1"
 exclude_paths = [".locus/**", ".tasks/**", ".test_pi/**", ".claude/**", ".pi/**", ".locus-pi/**"]
 
-# Per-file code-line ceilings were removed on 2026-09-12 (T-218 W1). `locus topology check`
-# already fails on growth since the base ref, so a ceiling per file only documented
-# historical size. Record a new exception only for growth that a reviewer accepted,
-# with an owner and a trigger that says when it is revisited.
+# Locus checks growth from the merge base. Keep an exception only while its owner
+# still needs the approved headroom, and retire it when the trigger is reached.
 
 [[exceptions]]
 path = "extensions/_shared/host/pi-api.ts"
@@ -21,38 +19,6 @@ ceiling = 959
 owner = "workflow DSL paths and publication"
 reason = "Workflow output separation (2026-09-28): the existing DSL projection now exposes distinct workspaceDir() and outputDir() values while keeping location selection and filesystem policy in the host."
 trigger = "Another location primitive must split the path projection from publication instead of growing this composition owner again."
-
-[[exceptions]]
-path = "extensions/workflows/runtime/workflow-runner.ts"
-rule = "code-lines"
-ceiling = 1160
-owner = "workflow host composition"
-reason = "Workflow output separation (2026-09-28): host composition wires the independently admitted workspace and final-output bindings, leases and result projection without owning their policy."
-trigger = "Further location or lease wiring must move a cohesive operation to admission, finalization or the location-state owner instead of enlarging this exception."
-
-[[exceptions]]
-path = "extensions/workflows/runtime/location-state/workspace.ts"
-rule = "code-lines"
-ceiling = 652
-owner = "workflow location identity"
-reason = "Workflow output separation (2026-09-28): one confinement owner now resolves typed runtime-workspace and final-output identities with shared symlink and project-boundary proofs."
-trigger = "A further final-output policy or a third location kind must move into a separate owner; keep shared confinement and physical identity here."
-
-[[exceptions]]
-path = "extensions/workflows/runtime/location-state/workspace-state.ts"
-rule = "code-lines"
-ceiling = 734
-owner = "workflow location state"
-reason = "Workflow output separation (2026-09-28): the existing fenced-state owner records independent workspace/output leases and binds checkpoints to both physical identities."
-trigger = "Another lease kind or checkpoint schema change must split the shared lease protocol from checkpoint persistence before adding code."
-
-[[exceptions]]
-path = "tests/integration/package-boundary.test.ts"
-rule = "code-lines"
-ceiling = 830
-owner = "package boundary contract"
-reason = "Package-wide inventory test; each T-218 owner extraction adds a two-line reason next to the packed-file count."
-trigger = "Above 830 lines, move the packed-file reason log out of the test body."
 
 [[exceptions]]
 path = "extensions/workflows/runtime/records/journal-format.ts"
@@ -103,7 +69,7 @@ reason = "T-218 W15: provenance/value-use acceptance table moved out of the auth
 trigger = "Above 630 lines, split by rule family."
 
 [[exceptions]]
-path = "tests/extensions/workflows/operator/workflow-progress-render.test.ts"
+path = "tests/extensions/workflows/operator/progress/render.test.ts"
 rule = "code-lines"
 ceiling = 1450
 owner = "workflow progress render tests"
@@ -111,7 +77,7 @@ reason = "T-218 W16: the rendering/viewport cases (44) of the former 2579-line s
 trigger = "Do not grow; split rail vs roster rendering when the next case lands."
 
 [[exceptions]]
-path = "tests/extensions/workflows/operator/workflow-progress-surfaces.test.ts"
+path = "tests/extensions/workflows/operator/progress/surfaces.test.ts"
 rule = "code-lines"
 ceiling = 930
 owner = "workflow progress surface tests"
@@ -143,7 +109,7 @@ reason = "Workflow output separation (2026-09-28): tolerant result readback now 
 trigger = "The next result field family or parser growth must extract the envelope parser into workflow-result-format.ts, mirroring artifact and journal formats."
 
 [[exceptions]]
-path = "tests/extensions/workflows/runtime/workflow-saved-child.test.ts"
+path = "tests/extensions/workflows/runtime/scripts/saved-child.test.ts"
 rule = "code-lines"
 ceiling = 856
 owner = "workflow saved-child tests"
@@ -167,7 +133,7 @@ reason = "Workflow output separation (2026-09-28): ordered admission now binds r
 trigger = "Another output-admission rule must extract the final-output binding step; resume-only validation remains owned by the resume authority."
 
 [[exceptions]]
-path = "tests/extensions/workflows/runtime/workflow-run-resume.test.ts"
+path = "tests/extensions/workflows/runtime/replay/run-resume.test.ts"
 rule = "code-lines"
 ceiling = 980
 owner = "workflow resume authority tests"
@@ -199,7 +165,7 @@ reason = "Eval integrity repair (2026-09-16): the existing child-session boundar
 trigger = "Do not grow: the next evidence feature must extract the JSONL/HTML projection into a registered shared owner."
 
 [[exceptions]]
-path = "tests/extensions/workflows/runtime/workflow-artifacts.test.ts"
+path = "tests/extensions/workflows/runtime/records/artifacts.test.ts"
 rule = "code-lines"
 ceiling = 1129
 owner = "workflow artifact-store tests"
@@ -215,20 +181,12 @@ reason = "Workflow output separation (2026-09-28): semantic-input fixtures retai
 trigger = "The next Package-target or launch-location case must split Package admission from the generic string/items contract."
 
 [[exceptions]]
-path = "tests/extensions/workflows/runtime/workflow-model-tiers.test.ts"
+path = "tests/extensions/workflows/runtime/agent/model-tiers.test.ts"
 rule = "code-lines"
 ceiling = 1266
 owner = "workflow model-tier tests"
 reason = "Eval integrity repair (2026-09-16): parent-thinking inheritance, explicit override precedence and absent-readback honesty are covered at the workflow-to-SDK boundary."
 trigger = "Above 1266 lines, split executed model/thinking evidence from tier routing."
-
-[[exceptions]]
-path = "tests/shared/agent-runtime/agent-sdk-host-evidence.test.ts"
-rule = "code-lines"
-ceiling = 735
-owner = "agent SDK evidence tests"
-reason = "Eval integrity repair (2026-09-16): JSONL remains unconditional while HTML rendering is proven disabled by default and enabled only by LOCUS_PI_HTML_TRANSCRIPTS=1."
-trigger = "Above 735 lines, split readable-render policy from JSONL validation and result-artifact evidence."
 
 [[exceptions]]
 path = "examples/workflows/post-code-review"
@@ -237,14 +195,6 @@ ceiling = 9
 owner = "Packaged post-code-review namespace"
 reason = "T-101 relocates the existing namespace from extensions/workflows/examples/post-code-review without adding entries. Its nine counted source/documentation files and adjacent diagram keep their existing folder ownership."
 trigger = "Adding any file to this namespace requires reviewing the package workflow inventory and its copy-as-one-folder contract."
-
-[[exceptions]]
-path = "tests/extensions/workflows/examples/task/task-plan-light-workflow.test.ts"
-rule = "code-lines"
-ceiling = 509
-owner = "task/plan-light workflow tests"
-reason = "T-115 adds bounded seed-repair success and failure evidence to the existing task/plan runtime fixture."
-trigger = "The next task/plan-light scenario must shorten this fixture or split a coherent test family; do not raise this exception."
 
 [[exceptions]]
 path = "extensions/workflows/tool/workflow-source-shape.ts"
@@ -279,7 +229,7 @@ reason = "Workflow output separation (2026-09-28): command tests cover --workspa
 trigger = "The next command-surface family must split parser cases from receipt and dispatch cases."
 
 [[exceptions]]
-path = "tests/extensions/workflows/runtime/workflow-durable-execution.test.ts"
+path = "tests/extensions/workflows/runtime/execution/durable-execution.test.ts"
 rule = "code-lines"
 ceiling = 998
 owner = "workflow durable execution tests"

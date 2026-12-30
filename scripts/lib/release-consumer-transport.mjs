@@ -90,7 +90,7 @@ export async function verifyConsumerTransport(consumerRoot, env, profile, eviden
     for (const [kind, entry, externalFetch] of entries) {
       requests.length = 0;
       /** @type {{stdout: string, stderr: string, exitCode: number | null, signal: string | null, timedOut: boolean, error: string | null}} */
-      const output = await new Promise((resolve, reject) => {
+      const output = await new Promise((resolve) => {
         const child = spawn(
           process.execPath,
           [

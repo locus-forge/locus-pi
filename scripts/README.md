@@ -28,8 +28,7 @@ Each executable script is bound to an npm script in `package.json`.
 The composite gates that bind them together:
 
 - `npm run check:fast` — manifests, layers, workflow source shape, typecheck,
-  Pi host version, and tests. The inner loop while editing; it
-  is not release-complete.
+  Pi host version and tests. TypeScript rejects unused locals and parameters.
 - `npm run check:workflow-source -- --mode orchestration-only <path>` — apply
   the same orchestration-only validator as `workflow_check_source` to one exact
   workflow path without starting a Pi child session. Omit `--mode` for
@@ -168,17 +167,16 @@ runs the target.
 
 ### checks/topology.mjs
 
-Run `npm run check:topology` to check the working tree against the merge base
-with `origin/dev`. Set `LOCUS_TOPOLOGY_BASE` for a stacked branch. Pull requests
-use the event base commit and the checked-out merge result.
+Run `npm run check:topology` to check the working tree. The file count limit
+applies even if the base commit already contains too many files. Pull requests
+check the merge result. File length uses the merge base with `origin/dev`
+locally and the event base in CI. Set `LOCUS_TOPOLOGY_BASE` for a stacked branch.
 
 Keep at most seven nonempty, non-Markdown files directly in a directory.
 Subdirectories have their own counts. The repository root, symlinks and
 excluded paths do not count. The published `post-code-review` example keeps
 eight workflow entrypoints and their diagram together for folder copying.
-Existing overcrowded test folders may shrink or exchange files
-during cleanup, but cannot grow. Deleted files and visible untracked files
-both affect the count.
+Deletions and visible untracked files both affect the count.
 
 With Locus installed, the command also runs `locus topology check --base <ref>`.
 It catches growth beyond 500 physical lines and respects the owned line
@@ -192,7 +190,7 @@ Resolves every relative link and heading anchor in tracked repository Markdown.
 `http(s)` links are deliberately out of scope because checking them needs the
 network. The same parser is shared with
 `tests/integration/package-boundary.test.ts`, which applies the same rule to a
-real `npm pack` result. `tests/integration/markdown-links.test.ts` proves the
+real `npm pack` result. `tests/integration/checks/markdown-links.test.ts` proves the
 gate rejects a broken link and a broken anchor.
 
 ### pi-host/check.mjs

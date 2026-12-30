@@ -447,9 +447,8 @@ it("clears cached unverified live dialogue on terminal settlement when settled e
   budgetTerminal.excerpts = [];
   budgetTerminal.truncated = true;
   omitted.dom.events.get("terminal")!({ data: JSON.stringify(budgetTerminal) });
-  expect(bodyAll(omitted.dom.get).filter((el) => el.tag === "article")).toHaveLength(0);
-  expect(
-    hasText(omitted.dom.get, "Dialogue excerpt omitted by snapshot budget — use /workflows view budget-term"),
-  ).toBe(true);
+  expect(hasText(omitted.dom.get, "live unverified pre-budget")).toBe(false);
+  expect(hasText(omitted.dom.get, "settled")).toBe(true);
+  expect(hasText(omitted.dom.get, "For additional activity, use /workflows view budget-term")).toBe(true);
   expect(bodyAll(omitted.dom.get)).toContain(omitted.searchInput);
 });

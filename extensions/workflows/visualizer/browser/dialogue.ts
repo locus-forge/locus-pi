@@ -5,21 +5,16 @@ function decisionLabel(decision) {
   return decision.returnVia === "tool" ? "Agent choice via workflow_return" : "Agent choice via text";
 }
 
-// Only unwrap Pi's known kickoff envelope. Other user messages are literal.
-function userTask(raw) {
-  const prefix = "Run the requested sub-agent task in this child session.\n\nPrompt capsule:\n";
-  if (!raw.startsWith(prefix)) return raw;
-  const end = raw.indexOf("\n}\n", prefix.length);
-  if (end < 0) return raw;
-  try {
-    const capsule = JSON.parse(raw.slice(prefix.length, end + 2));
-    if (capsule.version !== "locus.agent.prompt.v2" || typeof capsule.task !== "string") return raw;
-    const task = capsule.task;
-    const divider = "\n\n---\n\n";
-    const split = task.indexOf(divider);
-    return task.startsWith("## Workflow execution context\n") && split >= 0
-      ? task.slice(split + divider.length) : task;
-  } catch { return raw; }
+// Large values arrive only when this attempt is selected. Never reuse
+// another visit's text or a live page after the terminal snapshot takes over.
+function displayedAttempt(session) {
+  const a = session.attempt;
+  if (!a.requestDeferred && !a.resultDeferred) return a;
+  return {
+    ...a,
+    requestText: a.requestDeferred ? session.requestText ?? session.items.find((item) => item.kind === "user")?.text : a.requestText,
+    resultText: a.resultDeferred ? session.resultText : a.resultText,
+  };
 }
 
 function longerExcerpt(text, candidate) {
@@ -30,7 +25,7 @@ function longerExcerpt(text, candidate) {
 function dialogueTurns(session) {
   const turns = [];
   const pending = new Map();
-  const a = session.attempt;
+  const a = displayedAttempt(session);
   let firstUser = true;
   for (const [index, item] of session.items.entries()) {
     const kind = item.kind;
@@ -50,8 +45,8 @@ function dialogueTurns(session) {
       else if (item.toolName === "bash" && item.toolSummary) turn.result = item;
       turns.push(turn);
     } else if (kind === "user") {
-      const raw = firstUser && isOfflineMode() ? longerExcerpt(item.text, a.requestText) : item.text;
-      turns.push({ type: "user", sender: "User", item, index, text: firstUser ? userTask(raw) : raw });
+      const task = firstUser && (isOfflineMode() || item.skillName) ? a.requestText ?? item.text : item.text;
+      turns.push({ type: "user", sender: "User", item, index, text: task });
       firstUser = false;
     } else {
       const type = kind === "thinking summary" ? "thinking" :
@@ -59,6 +54,10 @@ function dialogueTurns(session) {
         kind === "error" ? "error" : "assistant";
       turns.push({ type, sender: type === "summary" ? "Pi" : "Agent", item, index, text: item.text });
     }
+  }
+  if (firstUser && isOfflineMode() && a.requestText !== undefined && session.telemetry.status === "ready") {
+    const item = { kind: "user", text: a.requestText };
+    turns.unshift({ type: "user", sender: "User", item, index: "task", text: item.text });
   }
   if (session.complete && a.terminal && !a.resultPartial) {
     const choice = a.choiceDecision;
@@ -70,8 +69,7 @@ function dialogueTurns(session) {
       // intact and identify the recorded answer separately from its receipt.
       if (last?.type === "assistant" && !fallback &&
           (last.text.trim() === text.trim() || (choice && last.text === JSON.stringify(text)) ||
-           (isOfflineMode() && longerExcerpt(last.text, text) === text) ||
-           (a.resultTruncated && longerExcerpt(text, last.text) === last.text))) {
+           (isOfflineMode() && longerExcerpt(last.text, text) === text))) {
         last.final = true;
         if (isOfflineMode()) last.text = longerExcerpt(last.text, text);
       } else {
@@ -145,7 +143,7 @@ function renderTurn(container, turn, session) {
   const preview = type === "thinking" ? message.replace(/\*\*/gu, "") : message;
   const title = turn.final && session.attempt.choiceDecision ? "Verdict" : preview.slice(0, 140);
   const box = fold(art, session, type + ":" + index, title, tag, formatClockTime(item.timestamp));
-  if (item.skillBody) {
+  if (item.skillBody && text === item.text) {
     const skill = element(box, "div", null, "skill-card");
     const content = fold(skill, session, "skill:" + index, item.skillName, "Skill");
     renderMarkdown(element(content, "div", null, "md-body"), item.skillBody);
@@ -195,9 +193,17 @@ function renderDialogueList(session) {
   for (const [mode, chip] of session.chips) chip.setAttribute("aria-pressed", String(dialogueFilter === mode));
   session.itemsBox.replaceChildren();
   const query = dialogueQuery.trim().toLowerCase();
-  const turns = dialogueTurns(session).filter((turn) => matchesTurn(turn, query));
+  const all = dialogueTurns(session);
+  if (session.revealExchange) {
+    const first = all.find((turn) => turn.type === "user");
+    const result = all.find((turn) => turn.final);
+    if (first) session.expanded.add("user:" + first.index);
+    if (result) session.expanded.add(result.type + ":" + result.index);
+    if (session.complete) session.revealExchange = false;
+  }
+  const turns = all.filter((turn) => matchesTurn(turn, query));
   for (const turn of turns) renderTurn(session.itemsBox, turn, session);
-  if (!turns.length && (session.items.length || session.statusMessage)) {
+  if (session.statusMessage || (!turns.length && session.items.length)) {
     element(session.itemsBox, "p", session.statusMessage || "No matching messages.", "muted");
   }
 }

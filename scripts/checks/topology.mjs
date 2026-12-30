@@ -31,7 +31,8 @@ const excluded = new Set([
   ...(config.exclude_dirs ?? []),
 ]);
 
-function count(counts, file) {
+const counts = new Map();
+function count(file) {
   const directory = posix.dirname(file);
   if (directory === "." || directory.split("/").some((part) => excluded.has(part))) return;
   if ([".md", ".markdown", ".mdown", ".mkd"].includes(posix.extname(file).toLowerCase())) return;
@@ -48,33 +49,22 @@ function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 }
 
-const ancestor = git("merge-base", "HEAD", base).trim();
-const previous = new Map();
-for (const entry of git("ls-tree", "-rlz", ancestor).split("\0")) {
-  if (!entry) continue;
-  const tab = entry.indexOf("\t");
-  const [mode, , , size] = entry.slice(0, tab).split(/\s+/);
-  if (mode.startsWith("100") && Number(size) > 0) count(previous, entry.slice(tab + 1));
-}
+// The size limit is absolute, even on a branch forked before the cleanup.
+// Check the line comparison base even on hosts without Locus.
+git("merge-base", "HEAD", base);
 
-const current = new Map();
 for (const file of new Set(git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0"))) {
   if (!file) continue;
   const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (stat?.isFile() && stat.size) count(current, file);
+  if (stat?.isFile() && stat.size) count(file);
 }
 
-for (const [directory, files] of current) {
-  const before = previous.get(directory) ?? 0;
-  // Only the test tree still has historical directory debt.
-  const limit = /^tests(\/|$)/.test(directory)
-    ? Math.max(7, before)
-    : directory === "examples/workflows/post-code-review"
-      ? 9
-      : 7;
+for (const [directory, files] of counts) {
+  // Its eight public workflows and diagram ship and copy together.
+  const limit = directory === "examples/workflows/post-code-review" ? 9 : 7;
   if (files > limit) {
     console.error(
-      `directory-files ${directory}: ${files} meaningful direct files (base ${before}, limit ${limit}). Group by responsibility.`,
+      `directory-files ${directory}: ${files} meaningful direct files (limit ${limit}). Group by responsibility.`,
     );
     process.exitCode = 1;
   }

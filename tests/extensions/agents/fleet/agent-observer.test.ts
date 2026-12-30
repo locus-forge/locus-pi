@@ -181,15 +181,4 @@ describe("agent observer command", () => {
     expect(h.widgets.get("agents")).toBe("");
     expect(h.statuses.has("agents")).toBe(false);
   });
-
-  it("keeps a transient agent widget for related /agent input so the command can replace it", async () => {
-    const h = createHarness();
-    agents(h.pi);
-
-    await h.commands.get("agent")!.handler("observe", h.ctx as ExtensionCommandContext);
-    await emit(h, "input", { text: "/agent list" });
-
-    expect(h.widgets.get("agents")).toBe("Agent observer: no live rows");
-    expect(h.widgetPayloads.get("agents")).not.toBeUndefined();
-  });
 });

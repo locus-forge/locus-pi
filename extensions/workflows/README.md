@@ -99,9 +99,35 @@ The `workflow` tool is the structured execution surface for agents. It supports 
 
 `workflow_check_source` validates one project-relative `.workflow.mjs` file up to 512 KiB against the standard authoring grammar. It reads the source as text and never imports or executes the workflow. Results include stable error/warning codes, one-based source spans and the checked source digest; Node syntax is checked without import too. Warning-only checks remain successful. The Pi `tool_result` boundary preserves rejected checks and failed native runs as machine errors with their structured diagnostics.
 
-`workflow_view` and `/workflows view` render zero-dependency offline HTML previews (`source`, stored under `.locus-pi/previews/workflows/<previewId>/index.html` without executing workflow JavaScript), static run snapshots (`snapshot`, `.locus-pi/runs/<runId>/runtime/index.html`), and capability-gated `127.0.0.1:0` loopback HTTP+SSE inspection (`live`). Active runs automatically publish untruncated `viewerUrl` links across start cards, progress widgets, `workflow` tool updates, and `0o600` `runtime/viewer.json` metadata; on settlement (`completed`, `failed`, `cancelled`, or `awaiting_operator`), the finalized `runtime/index.html` replaces the initial snapshot atomically, `runtime/viewer.json` is removed, and the server closes cleanly. Viewer bind or write failures degrade cleanly and never abort a workflow run.
+`workflow_view` and `/workflows view` render zero-dependency offline HTML previews (`source`, stored under `.locus-pi/previews/workflows/<previewId>/index.html` without executing workflow JavaScript), static run snapshots (`snapshot`, `.locus-pi/runs/<runId>/runtime/index.html`), and capability-gated `127.0.0.1:0` loopback HTTP+SSE inspection (`live`). Active runs automatically publish untruncated `viewerUrl` links across start cards, progress widgets, `workflow` tool updates, and `0o600` `runtime/viewer.json` metadata; on settlement (`completed`, `failed`, `cancelled`, or `awaiting_operator`), the finalized `runtime/index.html` replaces the initial snapshot atomically, `runtime/viewer.json` is removed, and the server closes cleanly. The [inspection guide](../../docs/workflows/inspection.md#hybrid-html-visualizer) explains how to open full requests and answers, find a returned decision, and handle private run snapshots. Viewer bind or write failures degrade cleanly and never abort a workflow run.
 
 Create-only returns checked source and a command without execution. Authorized create-and-run continues through the run skill. `task/plan` writes the caller-assigned workflow.mjs in one author call, then performs at most three reviews and two revisions. `task/plan-light` grows the same exact file through at most six complete graph-node slices with mechanical and design gates. Every relevant stage receives the whole input with identical source, draft, design, report and log destinations. Source bytes never travel in model answers. Agents save files through ordinary tools; no DSL publication is required. Before launch the consumer reopens the assigned regular nonempty source, confirms successful review covers the current source and repeats current Node/source checks. Source or evidence changes require review of the affected scope against the design and Task; no stored source digest is required for this handoff. Completion never attests file delivery. See [authoring](../../docs/workflows/authoring.md).
+
+## Typed input launch errors
+
+Supply `inputValue` as the native JSON value required by `meta.inputSchema`.
+For an object schema with a `reviewMode` property, the tool arguments can be:
+
+```json
+{ "name": "typed-review", "inputValue": { "reviewMode": "adaptive" } }
+```
+
+Applying `JSON.stringify` to that inner object makes `inputValue` a string. When
+the schema requires an object or array, admission rejects the string and explains
+how to pass the native value. JSON-looking strings remain exact when the schema
+accepts strings. Legacy `input` cannot launch a workflow that declares
+`meta.inputSchema`; the error directs the caller to `inputValue`.
+
+In Pi's command editor, put all options before `--input-json` and use raw JSON:
+
+```text
+/workflows run typed-review --input-json {"reviewMode":"adaptive"}
+```
+
+Outer single quotes are literal command text, so `'{"reviewMode":"adaptive"}'`
+is invalid JSON. The parse error asks the caller to remove those quotes; it does
+not strip them or reinterpret valid JSON strings. A saved root uses just its
+name (`typed-review`); `typed-review/child` selects a separate child entry.
 
 ## Evidence and workspaces
 

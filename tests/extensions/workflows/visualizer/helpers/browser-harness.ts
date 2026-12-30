@@ -9,6 +9,7 @@ import { hostile } from "../fixtures.js";
 
 // The inline program gets only the DOM operations and requests expected from this document.
 export class MockElement {
+  id?: string;
   parent: MockElement | undefined;
   children: MockElement[] = [];
   attrs: Record<string, string> = {};
@@ -37,6 +38,9 @@ export class MockElement {
     readonly tag: string,
     readonly doc?: { activeElement: MockElement; body: MockElement },
   ) {}
+  getBoundingClientRect() {
+    return { top: this.offsetTop, bottom: this.offsetTop + this.clientHeight };
+  }
   focus() {
     if (this.doc) this.doc.activeElement = this;
   }
@@ -95,6 +99,8 @@ export class MockElement {
 export interface BrowserOptions {
   search?: string;
   transcriptItems?: Array<{ kind: string; text: string }>;
+  transcriptRequest?: string;
+  transcriptResult?: string;
   nextCursor?: number | null;
   nextItems?: Array<{ kind: string; text: string }>;
   failAfterTerminal?: boolean;
@@ -115,7 +121,13 @@ export async function browser(
   const document = {
     body: docBody,
     activeElement: docBody,
-    getElementById: (id: string) => ids.get(id)!,
+    hasFocus: () => true,
+    getElementById: (id: string): MockElement | undefined =>
+      ids.get(id) ??
+      ids
+        .get("body")
+        ?.all()
+        .find((e) => e.id === id),
     addEventListener: vi.fn(),
     createElement: (tag: string) => new MockElement(tag, document),
     createElementNS: (_: string, tag: string) => new MockElement(tag, document),
@@ -145,6 +157,8 @@ export async function browser(
           ? state
           : {
               status: "ready",
+              requestText: url.includes("cursor=0") ? opts.transcriptRequest : undefined,
+              resultText: url.includes("cursor=0") ? opts.transcriptResult : undefined,
               items: url.includes("cursor=0") ? items : (opts.nextItems ?? []),
               nextCursor: url.includes("cursor=0") ? (opts.nextCursor ?? null) : null,
             },

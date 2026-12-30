@@ -5,8 +5,8 @@ import { AgentStartup } from "../../../extensions/_shared/agent-runtime/session/
  *
  * One copy of the host fakes, the bridge project, the scripted runtime and the retry
  * probe, so the self-contained cause matrix
- * (`tests/extensions/workflows/runtime/workflow-agent-failure-causes.test.ts`), the
- * shared-host cases (`tests/shared/agent-runtime/agent-failure-cause-host.test.ts`)
+ * (`tests/extensions/workflows/runtime/agent/failure-causes.test.ts`), the
+ * shared-host cases (`tests/shared/agent-runtime/outcomes/failure-cause-host.test.ts`)
  * and the transport suite all drive the SAME fakes. Two copies would let one suite
  * drift into proving something the others no longer prove.
  *

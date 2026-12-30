@@ -170,7 +170,27 @@ function extractEditDiff(details: unknown): string | undefined {
   return typeof diff === "string" && diff.length > 0 ? diff : undefined;
 }
 
-function messages(branch: SessionEntry[]): DialogueItem[] {
+// Unwrap the first Pi kickoff before any snapshot or transport limits. Later
+// messages and arbitrary text resembling JSON are part of the conversation.
+function kickoffTask(raw: string): string {
+  const prefix = "Run the requested sub-agent task in this child session.\n\nPrompt capsule:\n";
+  if (!raw.startsWith(prefix)) return raw;
+  const end = raw.indexOf("\n}\n", prefix.length);
+  if (end < 0) return raw;
+  try {
+    const capsule = JSON.parse(raw.slice(prefix.length, end + 2));
+    if (capsule.version !== "locus.agent.prompt.v2" || typeof capsule.task !== "string") return raw;
+    const task: string = capsule.task;
+    const divider = "\n\n---\n\n";
+    const split = task.indexOf(divider);
+    return task.startsWith("## Workflow execution context\n") && split >= 0 ? task.slice(split + divider.length) : task;
+  } catch {
+    return raw;
+  }
+}
+
+function messages(branch: SessionEntry[]) {
+  let requestText: string | undefined;
   const items: DialogueItem[] = [];
   for (const entry of branch) {
     const base = entry.timestamp ? { timestamp: entry.timestamp } : {};
@@ -191,8 +211,12 @@ function messages(branch: SessionEntry[]): DialogueItem[] {
     const m = entry.message as unknown as Record<string, unknown>;
     const role = asString(m.role);
     if (role === "user") {
-      const fullText = extractMessageText(m.content);
-      const skill = parseSkillBlock(fullText);
+      const raw = extractMessageText(m.content);
+      const fullText = requestText === undefined ? kickoffTask(raw) : raw;
+      requestText ??= fullText;
+      // Only a literal Pi skill message has separate presentation metadata.
+      // A task inside a kickoff is already the author's complete request.
+      const skill = parseSkillBlock(raw);
       if (skill) {
         items.push({
           ...base,
@@ -280,18 +304,7 @@ function messages(branch: SessionEntry[]): DialogueItem[] {
       });
     }
   }
-  return items;
-}
-
-function firstUserPrompt(branch: SessionEntry[]): string | undefined {
-  for (const entry of branch) {
-    if (entry.type !== "message" || entry.message.role !== "user") continue;
-    const content = entry.message.content;
-    if (typeof content === "string") return content;
-    const parts = content.flatMap((block) => (block.type === "text" ? [block.text] : []));
-    return parts.length ? parts.join("\n") : undefined;
-  }
-  return undefined;
+  return { items, requestText };
 }
 
 function lastAssistantText(branch: SessionEntry[]): string | undefined {
@@ -315,21 +328,6 @@ function lastAssistantText(branch: SessionEntry[]): string | undefined {
     }
   }
   return undefined;
-}
-
-export function boundUtf8Text(value: string, maxBytes: number): { text: string; truncated: boolean } {
-  if (Buffer.byteLength(value, "utf8") <= maxBytes) return { text: value, truncated: false };
-  if (maxBytes <= 3) return { text: "", truncated: true };
-  const limit = maxBytes - 3;
-  let lo = 0;
-  let hi = value.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (Buffer.byteLength(value.slice(0, mid), "utf8") <= limit) lo = mid;
-    else hi = mid - 1;
-  }
-  if (lo > 0 && value.charCodeAt(lo - 1) >= 0xd800 && value.charCodeAt(lo - 1) <= 0xdbff) lo -= 1;
-  return { text: value.slice(0, lo) + "…", truncated: true };
 }
 
 /** Digest-verified read of an attempt's persisted `answerArtifact`. Rejects tampered or mismatched records. */
@@ -463,10 +461,10 @@ export function readConversation(
     const { manager, branch } = verified;
     const tokensBefore = branch.flatMap((e) => (e.type === "compaction" ? [e.tokensBefore] : []));
     const tokens = display?.contextTokens === undefined ? contextTokens(manager, branch) : display.contextTokens;
-    const requestText = firstUserPrompt(branch);
+    const { items, requestText } = messages(branch);
     const trailingAssistantText = lastAssistantText(branch);
     return {
-      items: messages(branch),
+      items,
       ...(requestText !== undefined ? { requestText } : {}),
       ...(trailingAssistantText !== undefined ? { trailingAssistantText } : {}),
       telemetry: {

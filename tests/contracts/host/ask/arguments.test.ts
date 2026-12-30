@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,17 +15,16 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import ask from "../../../../extensions/ask-user-question/index.js";
 import type { ExtensionAPI } from "../../../../extensions/_shared/host/pi-api.js";
-import { createHarness } from "../../../test-harness.js";
+import { createHarness, type Harness } from "../../../test-harness.js";
 
 // Scripted tool calls traverse real Pi registration, preparation, validation,
 // dispatch and journals. Only model output and operator UI are fixtures.
 describe("ask arguments through the Pi host", () => {
-  let root: string;
+  let h: Harness;
   let session: AgentSession;
   let manager: SessionManager;
-  const h = createHarness();
   const input = vi.fn(async (): Promise<string | undefined> => "answer");
-  const custom = vi.fn(h.ctx.ui.custom!);
+  const custom = vi.fn();
   const editor = vi.fn(async () => "edited");
   const select = vi.fn(
     async (_title: string, options: string[]) => options.find((option) => option === "Done selecting") ?? options[0],
@@ -34,7 +33,9 @@ describe("ask arguments through the Pi host", () => {
   const model = getModel("openai", "gpt-4o-mini");
 
   beforeAll(async () => {
-    root = mkdtempSync(path.join(tmpdir(), "ask-host-"));
+    const root = mkdtempSync(path.join(tmpdir(), "ask-host-"));
+    h = createHarness(root);
+    custom.mockImplementation(h.ctx.ui.custom!);
     const agentDir = path.join(root, "agent");
     mkdirSync(agentDir);
     const settingsManager = SettingsManager.inMemory({ retry: { enabled: false } });
@@ -83,10 +84,7 @@ describe("ask arguments through the Pi host", () => {
       uiContext: { ...h.ctx.ui, input, editor, select, custom } as unknown as ExtensionUIContext,
     });
   });
-  afterAll(() => {
-    session?.dispose();
-    if (root) rmSync(root, { recursive: true, force: true });
-  });
+  afterAll(() => session?.dispose());
   beforeEach(() => {
     vi.clearAllMocks();
   });
