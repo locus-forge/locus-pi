@@ -2,10 +2,10 @@
 title: Workflow DSL reference
 type: guide
 status: active
-updated: "2026-10-07T19:05:59Z"
-source_commit: "87298468676c"
+updated: "2026-12-15T23:47:09Z"
+source_commit: "7fe82e2cacc2"
 update_event: "user_request"
-context: "changes=S files=3"
+context: "changes=L files=23"
 description: "Workflow DSL with optional schema-checked parameters for source-owned control flow"
 ---
 
@@ -114,7 +114,13 @@ Entries describe ordinary runtime behavior; a custom host that omits a required 
 | `result: "report"`                       | Opaque host-rendered observation, `Promise<string>`                                                                | All three; accepted answer or eligible terminal failure, not semantic approval                     |
 | `schema: literalOrTopLevelConst`         | Immutable finite JSON, v4; initial plus one package-owned correction; literal schemas infer deeply readonly values | Both checkers admit bounded schema-proven uses; Pi >=1.0.0 openai-codex with verified capabilities |
 
-A choice call uses `workflow_return` inside the same child session with one package-owned correction turn; exhaustion throws `SchemaValidationError` unless `choiceFallback` applies. A transport without the return-tool capability fails closed. `handoffs`, `output` and `returnVia` remain removed. Standard compatibility and orchestration-only admit a literal `schema` or one unshadowed top-level literal schema `const` in direct options with distinct explicit properties. They reject options spreads, shorthand and computed keys on structured calls, and still refuse `validate`, `repair` and `outputTransport`. The [structured v4 contract](agent-results.md#structured-results-v4) preserves the standard return tool carrying the actual schema and Pi strict sampling where conversion preserves its semantics. `validate`, `repair` and `outputTransport` are removed runtime options, refused before work or replay. Use a schema only when source consumes proven fields or arrays; exact caller-assigned files remain useful for richer handoffs, and [`items()`](#items) carries caller-owned units.
+A choice child submits `workflow_return` on its own. A valid submission ends the model turn.
+The host allows one correction in the same session. **Omit `choiceFallback` to throw
+`WorkflowAgentExecutionError` on exhaustion.** Set it to a declared member only when the workflow
+has a meaningful branch for an unresolved decision. Declaring `blocked` alone never selects it.
+A tool or host failure still throws. See [choice lifecycle and evidence](agent-results.md#choice-v3-same-session-lifecycle).
+
+`handoffs`, `output` and `returnVia` remain removed. Standard compatibility and orchestration-only admit a literal `schema` or one unshadowed top-level literal schema `const` in direct options with distinct explicit properties. They reject options spreads, shorthand and computed keys on structured calls, and still refuse `validate`, `repair` and `outputTransport`. The [structured v4 contract](agent-results.md#structured-results-v4) preserves the standard return tool carrying the actual schema and Pi strict sampling where conversion preserves its semantics. `validate`, `repair` and `outputTransport` are removed runtime options, refused before work or replay. Use a schema only when source consumes proven fields or arrays; exact caller-assigned files remain useful for richer handoffs, and [`items()`](#items) carries caller-owned units.
 
 **Example — orchestration-only:** a complete module; every agent edge has a distinct literal label. Caller-supplied items go unchanged to each worker, reports stay opaque, and only the exact choice controls the branch.
 

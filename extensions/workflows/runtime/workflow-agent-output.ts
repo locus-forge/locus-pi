@@ -32,12 +32,11 @@ import {
 } from "./workflow-return.js";
 import {
   SchemaValidationError,
-  WorkflowAgentExecutionError,
   WORKFLOW_RETURN_CONTRACT,
   WORKFLOW_STRUCTURED_CALL,
   type WorkflowAgentStructuredOptions,
   type AgentAttemptOutcome,
-  type AgentSchemaCheck,
+  type ChoiceSettlement,
   type WorkflowAgentAnyOptions,
   type WorkflowAgentChoiceOptions,
   type WorkflowInternalAgentOptions,
@@ -142,7 +141,7 @@ export interface WorkflowAgentOutputDeps {
   readonly structuredSourceIdentity?: WorkflowStructuredSourceIdentity;
   readonly now: () => string;
   /** The runtime's one journal fan-out (mirror + sink + progress callback). */
-  readonly emit: (line: WorkflowJournalLine) => void;
+  readonly emit: (line: WorkflowJournalLine, required?: boolean) => void;
   /** Branch phase when a branch is running, the run phase otherwise. */
   readonly currentPhase: () => string | undefined;
   /** Read-only branch identity, for the item path a choice decision is journalled under. */
@@ -153,7 +152,7 @@ export interface WorkflowAgentOutputDeps {
   readonly runAgentAttempt: (
     prompt: string,
     opts: WorkflowInternalAgentOptions | undefined,
-    checkSchema?: (text: string) => AgentSchemaCheck,
+    choice?: ChoiceSettlement,
   ) => Promise<AgentAttemptOutcome>;
 }
 
@@ -193,28 +192,6 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
     return "plain";
   }
 
-  /** The choice DECISION projection, journalled on the canonical runtime log line. */
-  function recordChoiceDecision(
-    opts: WorkflowAgentChoiceOptions,
-    decision: WorkflowChoiceDecision,
-    callId?: string,
-  ): void {
-    const context = deps.branchContext();
-    emit({
-      ts: nowFn(),
-      runId,
-      kind: "log",
-      source: "runtime",
-      message: "[workflow:choice]",
-      choiceDecision: decision,
-      ...(opts.label === undefined ? {} : { label: opts.label }),
-      ...(callId === undefined ? {} : { callId }),
-      ...(currentPhase() === undefined ? {} : { phase: currentPhase()! }),
-      ...deps.activeGroupFields(),
-      ...(context?.hasBusinessKeys ? { itemPath: [...context.memberPath] } : {}),
-    });
-  }
-
   /**
    * THE choice path: one child session, one acceptance, no second dialect.
    *
@@ -226,8 +203,34 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
    */
   async function runChoiceAgent(prompt: string, opts: WorkflowAgentChoiceOptions): Promise<string> {
     const choices = normalizeAgentChoices(opts.choice);
-    const fallback = normalizeAgentChoiceFallback(opts.choiceFallback, choices);
+    const fallback = normalizeAgentChoiceFallback(
+      Object.hasOwn(opts, "choiceFallback") ? opts.choiceFallback : undefined,
+      choices,
+    );
     const contract = normalizeWorkflowReturnContract({ choices });
+    const { label, phase = currentPhase() } = opts;
+    const context = deps.branchContext();
+    const fields = {
+      ...(phase === undefined ? {} : { phase }),
+      ...(label === undefined ? {} : { label }),
+      ...deps.activeGroupFields(),
+      ...(context?.hasBusinessKeys ? { itemPath: [...context.memberPath] } : {}),
+    };
+    function recordChoiceDecision(decision: WorkflowChoiceDecision, callId: string) {
+      emit(
+        {
+          ts: nowFn(),
+          runId,
+          kind: "log",
+          source: "runtime",
+          message: "[workflow:choice]",
+          choiceDecision: decision,
+          callId,
+          ...fields,
+        },
+        true,
+      );
+    }
     // The correction allowance is a real execution decision, so it is in the journal as
     // well as in the contract the child is shown: a default nobody can see is a hidden policy.
     emit({
@@ -239,13 +242,13 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
         `[workflow:return] ${opts.label ?? "agent"}: contract v${String(contract.version)}, ` +
         `${String(workflowReturnClarificationTurns(contract))} same-session clarification turn(s) ` +
         `(package default ${String(DEFAULT_WORKFLOW_RETURN_CLARIFICATIONS)})`,
-      ...(currentPhase() !== undefined ? { phase: currentPhase()! } : {}),
+      ...(phase !== undefined ? { phase } : {}),
     });
-    try {
-      const outcome = await runAgentAttempt(
-        `${prompt}\n\n${workflowReturnInstructions(contract)}`,
-        { ...opts, [WORKFLOW_RETURN_CONTRACT]: contract },
-        (text) => {
+    const outcome = await runAgentAttempt(
+      `${prompt}\n\n${workflowReturnInstructions(contract)}`,
+      { ...opts, [WORKFLOW_RETURN_CONTRACT]: contract },
+      {
+        check(text) {
           let value: unknown;
           try {
             value = JSON.parse(text);
@@ -258,41 +261,38 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
           if (error !== undefined) return { validation: { status: "mismatch", attempts: 1, errors: [error] } };
           return { value, validation: { status: "valid", attempts: 1, errors: [] } };
         },
-      );
-      // Accepted ONLY from the confirmed receipt the logical call carries back in
-      // `schemaCheck`: an answer that never reached `workflow_return` has no verdict here
-      // and fails closed. Nothing in this module reads the child's final text.
-      if (outcome.schemaCheck?.validation.status !== "valid" || typeof outcome.schemaCheck.value !== "string")
-        throw new SchemaValidationError(outcome.schemaCheck?.validation.errors ?? ["missing output validation"], 1);
-      const value = outcome.schemaCheck.value;
-      recordChoiceDecision(
-        opts,
-        {
-          value,
-          source: "validated",
-          returnVia: "tool",
-          ...(outcome.outputAcceptance === undefined ? {} : { attempts: outcome.outputAcceptance.attempts }),
+        commit({ schemaCheck, outputAcceptance, callId }) {
+          if (schemaCheck?.validation.status !== "valid" || typeof schemaCheck.value !== "string")
+            throw new SchemaValidationError(schemaCheck?.validation.errors ?? ["missing output validation"], 1);
+          const value = schemaCheck.value;
+          recordChoiceDecision(
+            {
+              value,
+              source: "validated",
+              returnVia: "tool",
+              ...(outputAcceptance === undefined ? {} : { attempts: outputAcceptance.attempts }),
+            },
+            callId,
+          );
+          return value;
         },
-        outcome.callId,
-      );
-      return value;
-    } catch (error) {
-      // Cancellation, provider/auth failures and budgets NEVER become a classifier decision.
-      if (
-        fallback === undefined ||
-        !(error instanceof WorkflowAgentExecutionError) ||
-        error.result.failureCause !== "output-contract-exhausted"
-      )
-        throw error;
-      recordChoiceDecision(opts, {
-        value: fallback,
-        source: "fallback",
-        returnVia: "tool",
-        attempts: contract.maxAttempts,
-        reason: "output-contract-exhausted",
-      });
-      return fallback;
-    }
+        onExhausted(callId) {
+          if (fallback === undefined) return undefined;
+          recordChoiceDecision(
+            {
+              value: fallback,
+              source: "fallback",
+              returnVia: "tool",
+              attempts: contract.maxAttempts,
+              reason: "output-contract-exhausted",
+            },
+            callId,
+          );
+          return fallback;
+        },
+      },
+    );
+    return outcome.text;
   }
 
   async function runStructuredAgent(prompt: string, opts: WorkflowAgentStructuredOptions): Promise<WorkflowJSONValue> {

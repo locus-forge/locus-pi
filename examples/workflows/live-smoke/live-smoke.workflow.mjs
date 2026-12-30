@@ -19,12 +19,12 @@ export default async function runWorkflow(dsl, input) {
   log(`Live smoke for: ${topic}`);
 
   const first = await agent(
-    `Use your find tool to list the files in the current working directory, ` +
+    `Use an available tool to perform a read-only listing of the current working directory, ` +
       `then reply in ONE short sentence with how many entries you found. Topic: ${topic}.`,
     { label: "list cwd entries 1", workspaceMode: "project" },
   );
   const second = await agent(
-    `Use your find tool to list the files in the current working directory, ` +
+    `Use an available tool to perform a read-only listing of the current working directory, ` +
       `then reply in ONE short sentence with how many entries you found. Topic: ${topic}.`,
     { label: "list cwd entries 2", workspaceMode: "project" },
   );

@@ -34,6 +34,7 @@ import {
 import { formatWorkflowBudgetStop, type WorkflowBudget } from "./workflow-budget.js";
 import type { WorkflowSharedExecutionState } from "./workflow-execution-state.js";
 import type { WorkflowAgentFailureCause, WorkflowJournalLine } from "./workflow-journal-format.js";
+import { isChoiceRejection } from "./workflow-return.js";
 import type { WorkflowArtifactPorts } from "./workflow-artifacts.js";
 
 /** The narrow ports one physical attempt needs. Named capabilities, not a context bag. */
@@ -41,7 +42,7 @@ export interface WorkflowAgentAttemptDeps {
   readonly runId: string;
   readonly now: () => string;
   /** The runtime's one journal fan-out (mirror + sink + progress callback). */
-  readonly emit: (line: WorkflowJournalLine) => void;
+  readonly emit: (line: WorkflowJournalLine, required?: boolean) => void;
   /** The injected agent-execution callback. This module never imports the SDK. */
   readonly agentRunner: WorkflowAgentRunner;
   /** The run's ONE counter, leaf-agent gate and deadline. */
@@ -116,16 +117,7 @@ export function createWorkflowAgentAttempt(
   const artifactPorts = deps.artifactPorts;
   const replaySourceRunId = deps.replaySourceRunId;
 
-  /**
-   * ONE physical child execution inside a logical call: its own invocation-cap charge, its
-   * own `callId` and therefore its own transcript and result directories, its own
-   * `agent_start`/`agent_end` pair, and the fail-closed status mapping.
-   *
-   * A discarded transport attempt is a real agent call and pays for all of it. A cap that
-   * ignores retries is the same defect class as a cost counter hardcoded to zero: a gate
-   * that does not count what it gates. The discarded attempt's transcript is also the only
-   * evidence an operator has that the stage was paid for twice.
-   */
+  // Discarded transport attempts still pay for an invocation and keep their own evidence.
   async function runPhysicalAgentAttempt(input: PhysicalAgentAttemptInput): Promise<PhysicalAgentAttempt> {
     const { permissionMode, workspaceMode, opts, checkSchema, replayedText, attempt, attempts } = input;
     // Typed replay needs logical admission identity even when async receipt reuse
@@ -152,6 +144,30 @@ export function createWorkflowAgentAttempt(
     // attempt its own identity leaves the logical call's replay key untouched.
     const req: WorkflowAgentRequest = { ...input.req, callId };
     const replayed = replayedText !== undefined;
+    let rejections = 0;
+    if (checkSchema && !replayed) {
+      req.onChoiceRejection = (choiceRejection) => {
+        if (!isChoiceRejection(choiceRejection) || choiceRejection.attempt !== rejections + 1)
+          throw new Error("Invalid choice rejection sequence");
+        emit(
+          {
+            ts: nowFn(),
+            runId,
+            callId,
+            kind: "log",
+            source: "runtime",
+            message: "[workflow:choice-rejected]",
+            choiceRejection: { attempt: choiceRejection.attempt, reason: choiceRejection.reason },
+            ...(req.label === undefined ? {} : { label: req.label }),
+            ...(req.phase === undefined ? {} : { phase: req.phase }),
+            ...(req.itemPath === undefined ? {} : { itemPath: req.itemPath }),
+            ...activeGroupFields(),
+          },
+          true,
+        );
+        rejections++;
+      };
+    }
     const requestedLiveModel = liveModelFromSelector(req.model);
     const emitAdmission = (kind: "agent_queued" | "agent_start"): void =>
       emit({
@@ -234,9 +250,6 @@ export function createWorkflowAgentAttempt(
         // journal record of the call. Carrying the declared cause here is what makes
         // `sdk-unavailable` readable end to end without matching on the message.
         //
-        // The attempt trio travels with it for the same reason: a call that timed out, was
-        // re-run and then THREW leaves exactly one agent_end behind, so a reader that only
-        // consumed agent_end would render a stage that ran twice as if it never retried.
         const thrownCause = thrownAgentFailureCause(err);
         emit({
           ts: nowFn(),
@@ -261,16 +274,31 @@ export function createWorkflowAgentAttempt(
         throw err;
       }
     }
-    // CAPABILITY, not content. A transport that cannot register `workflow_return` and read
-    // back the child's active tools cannot carry a choice result at all — and since the text
-    // transport is deleted, there is nothing to quietly fall back to. Naming it here keeps
-    // the refusal a capability statement instead of "the agent answered wrongly".
+    // Fallback requires two recorded rejections from this physical child.
+    if (
+      checkSchema &&
+      finalResult.failureCause === "output-contract-exhausted" &&
+      rejections !== req.returnContract?.maxAttempts
+    )
+      finalResult = {
+        ...finalResult,
+        ok: false,
+        status: "failed",
+        failureCause: "output-protocol-unknown",
+        summary: "Choice exhaustion lacks rejection evidence",
+      };
     if (
       !replayed &&
       req.returnContract !== undefined &&
       finalResult.ok &&
       finalResult.status === "completed" &&
-      finalResult.outputAcceptance?.source !== "tool"
+      (finalResult.outputAcceptance?.source !== "tool" ||
+        finalResult.outputAcceptance.toolName !== "workflow_return" ||
+        (checkSchema &&
+          (finalResult.outputAcceptance.structuredReceipt !== undefined ||
+            finalResult.outputAcceptance.contractVersion !== undefined ||
+            finalResult.outputAcceptance.attempts !== rejections + 1 ||
+            finalResult.outputAcceptance.attempts > req.returnContract.maxAttempts)))
     ) {
       finalResult = {
         ...finalResult,
@@ -302,12 +330,14 @@ export function createWorkflowAgentAttempt(
         diagnostics: [...finalResult.diagnostics, "Agent result text is empty."],
       };
     }
+    if (checkSchema && (!finalResult.ok || finalResult.status !== "completed") && finalResult.outputAcceptance) {
+      const { outputAcceptance: _uncommitted, ...failure } = finalResult;
+      finalResult = failure;
+    }
     // NO answer-size gate. A complete answer the child already paid for is never refused
     // for its length: the runtime owns no output budget. The only consumer contract left is
     // a choice's membership, checked below from the accepted receipt.
-    // The choice check runs before agent_end so the run journal carries the verdict for THIS
-    // attempt. A child that failed or returned no text has nothing to check; that stays a
-    // run failure.
+    // Only a completed answer can have a choice verdict.
     const schemaCheck: AgentSchemaCheck | undefined =
       checkSchema !== undefined && finalResult.ok && finalResult.status === "completed"
         ? checkSchema(finalResult.text ?? "")
@@ -371,7 +401,7 @@ export function createWorkflowAgentAttempt(
         ...(req.phase !== undefined ? { phase: req.phase } : {}),
       });
     }
-    emit({
+    const terminal: WorkflowJournalLine = {
       ts: nowFn(),
       runId,
       kind: "agent_end",
@@ -438,7 +468,8 @@ export function createWorkflowAgentAttempt(
       ...(finalResult.usage !== undefined ? { usage: finalResult.usage } : {}),
       ...(finalResult.worktreePath !== undefined ? { worktreePath: finalResult.worktreePath } : {}),
       durationMs,
-    });
+    };
+    emit(terminal, checkSchema !== undefined);
     if (!finalResult.ok || finalResult.status !== "completed" || finalResult.text === undefined) {
       return { ok: false, result: finalResult, callId, replayed };
     }

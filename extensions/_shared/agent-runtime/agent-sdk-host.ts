@@ -114,25 +114,14 @@ export interface SdkAgentSessionLike {
   prompt(text: string, options?: { source?: string; streamingBehavior?: "steer" | "followUp" }): Promise<void>;
   getSessionStats(): SdkSessionStatsLike;
   getLastAssistantText(): string | undefined;
-  /** Actual Pi loop hooks. V4 probes them; legacy hosts retain event-counted admission. */
+  /** Choice and structured returns require actual Pi loop hooks. */
   readonly agent?: SdkAgentAdmissionHooksLike;
   /** Pi 0.83 host readback. Required for fresh tool-free Fusion sessions. */
   getActiveToolNames?(): string[];
   /** Pi AgentSession API; restriction applies at the next agent turn. */
   setActiveToolsByName?(names: string[]): void;
   exportToJsonl(outputPath?: string): string; // SYNC
-  /**
-   * Full readable render of the same session (`AgentSession.exportToHtml`,
-   * present in the supported `@earendil-works/pi-coding-agent` host contract). Optional here because
-   * an older peer or a structural mock may not have it — and its absence is
-   * RECORDED as a named warning beside the transcript, never skipped silently.
-   * The package's export map blocks a deep import of the renderer, so this
-   * method and the `pi --export in.jsonl out.html` CLI are the only two doors.
-   *
-   * ASYNC on the real peer (`Promise<string>`), unlike `exportToJsonl` right
-   * above it. The call site awaits, so a peer that ever returns the path
-   * directly is handled by the same code rather than by a second branch.
-   */
+  /** Optional SDK rendering. Older peers may only provide synchronous JSONL export. */
   exportToHtml?(outputPath?: string): Promise<string> | string;
   dispose(): void;
   abort?(): Promise<void>;
@@ -802,9 +791,20 @@ async function runChildSession(
     }
 
     const acceptance = request.responseAcceptance;
+    const ledger: ChildTurnLedger = acceptance?.executionLedger ?? {
+      toolCalls: 0,
+      admittedToolCalls: 0,
+      assistantTurns: 0,
+      toolNames: new Set(),
+    };
+
     if (acceptance !== undefined) {
       try {
-        restoreObservedOutput = await installAgentOutputAdmission(session, acceptance, created.hostVersion);
+        restoreObservedOutput = await installAgentOutputAdmission(session, acceptance, created.hostVersion, {
+          maxTurns: request.maxTurns,
+          maxToolCalls,
+          ledger,
+        });
       } catch (error) {
         const reason = errorMessage(error);
         patchObservedRow({ status: "error", errors: [reason], finalAnswer: reason });
@@ -823,12 +823,6 @@ async function runChildSession(
       }
     }
 
-    const ledger: ChildTurnLedger = acceptance?.executionLedger ?? {
-      toolCalls: 0,
-      admittedToolCalls: 0,
-      assistantTurns: 0,
-      toolNames: new Set(),
-    };
     const hostDeadline = turnBudgetMs === undefined ? undefined : Date.now() + turnBudgetMs;
     const deadline =
       ledger.deadline === undefined
@@ -928,6 +922,7 @@ async function runChildSession(
         break;
       }
       restrictAgentOutputTools(session, acceptance);
+      acceptance.choiceTurn?.openRepair();
       turn = await driveChildTurn(
         session,
         decision.prompt,
@@ -1015,6 +1010,20 @@ async function runChildSession(
     const text = acceptedOutput?.text ?? session.getLastAssistantText();
     await preserveChildTrace();
 
+    if (acceptance?.choiceTurn && turnSignal.aborted) {
+      const reason = "Agent run was cancelled.";
+      patchObservedRow({ status: "cancelled", finalAnswer: reason });
+      return withChildTrace(cancelledResult(request, reason, [...diagnostics, reason], childSession), childTrace);
+    }
+    if (acceptance?.choiceTurn && deadline !== undefined && Date.now() >= deadline) {
+      const reason = "Child deadline expired during output handling";
+      patchObservedRow({ status: "error", errors: [reason], finalAnswer: reason });
+      return withChildTrace(
+        failedResult(request, reason, "host-turn-timeout", [...diagnostics, reason], undefined, childSession),
+        childTrace,
+      );
+    }
+
     childOutputStats = {
       // The SDK exposes aggregate counters, not an entry list, in this context.
       // entryCount is a defensible derived count from the genuine workload signals.
@@ -1026,9 +1035,17 @@ async function runChildSession(
       hasWorkloadProof: stats.toolCalls > 0 || stats.toolResults > 0,
     };
 
-    if (acceptance?.observedReturn !== undefined) {
+    const providerFailure = assistantProviderFailure(session.messages);
+    if (acceptance?.observedReturn || acceptance?.choiceTurn) {
       const decision = acceptance.inspect();
-      if (decision.status === "failed") {
+      if (
+        decision.status === "failed" &&
+        (decision.failureCause !== "output-contract-exhausted" || providerFailure === undefined)
+      ) {
+        if (decision.failureCause === "cancelled") {
+          patchObservedRow({ status: "cancelled", finalAnswer: decision.reason });
+          return withChildTrace(cancelledResult(request, decision.reason, diagnostics, childSession), childTrace);
+        }
         patchObservedRow({ status: "error", errors: [decision.reason], finalAnswer: decision.reason });
         return withChildTrace(
           failedResult(
@@ -1043,7 +1060,6 @@ async function runChildSession(
         );
       }
     }
-    const providerFailure = assistantProviderFailure(session.messages);
     if (providerFailure !== undefined) {
       const currentErrors = agentLiveStore.rowForExecution(execution)?.errors ?? [];
       patchObservedRow({
@@ -1137,11 +1153,14 @@ async function runChildSession(
     });
     const preservedTrace = await preserveChildTrace();
     const decision =
-      request.responseAcceptance?.observedReturn === undefined ? undefined : request.responseAcceptance.inspect();
+      request.responseAcceptance?.observedReturn || request.responseAcceptance?.choiceTurn
+        ? request.responseAcceptance.inspect()
+        : undefined;
     const failureCause =
       error instanceof AgentObservedOutputError
         ? error.failureCause
-        : decision?.status === "failed"
+        : decision?.status === "failed" &&
+            !(request.responseAcceptance?.choiceTurn && decision.failureCause === "output-contract-exhausted")
           ? (decision.failureCause ?? "output-protocol-unknown")
           : "unclassified";
     return withChildTrace(

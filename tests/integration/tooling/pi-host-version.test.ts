@@ -171,7 +171,7 @@ function createFixture(version = "1.0.0") {
     pathPi,
     npmReceipt,
     run(command: "check" | "sync", env: NodeJS.ProcessEnv = {}) {
-      return spawnSync(process.execPath, [path.join(root, "scripts", `${command}-pi-host-version.mjs`)], {
+      return spawnSync(process.execPath, [path.join(root, "scripts", "pi-host", `${command}.mjs`)], {
         cwd: root,
         encoding: "utf8",
         env: { ...process.env, PATH: path.dirname(pathPi), PI_BIN: "", NPM_BIN: npm, ...env },

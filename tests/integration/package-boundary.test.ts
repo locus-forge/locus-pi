@@ -20,7 +20,7 @@ import {
   packagedWorkflowNames,
 } from "../../extensions/workflows/runtime/workflow-discovery.js";
 import { installedSkillSelectionScript, verifyInstalledWorkflowDocs } from "../docs/helpers/installed-workflow-docs.js";
-import { deadMarkdownLinks } from "../../scripts/markdown-links.js";
+import { deadMarkdownLinks } from "../../scripts/checks/markdown-links.js";
 import { installedStandardSource, RETIRED_DSL_PROBES } from "./fixtures/package-source-probes.js";
 
 interface PackageJson {
@@ -267,7 +267,7 @@ const DSL_RETURN_PROVENANCE_PROBES = [
 
 const forbiddenPackedPaths = [
   /^\.agents\/(skills|workflows)\//,
-  /^\.(locus|tasks|planning|pi)\//,
+  /^\.(locus(?:-pi)?|tasks|planning|pi)\//,
   /^(artifacts|benchmarks|catalog|eval|evaluation|evaluations|output|scripts|tests)\//,
   /^docs\/(archive|extension-gallery|reports|system-design)\//,
   /^docs\/source-audit\//,
@@ -339,11 +339,11 @@ describe("npm public package boundary", () => {
       "schemas/extension-manifest.schema.json",
       "skills/",
     ]);
-    expect(dryRun.files).toHaveLength(300);
+    expect(packedPaths).toHaveLength(318 + 28);
     for (const filename of [
       ...["center", "editor", "model"].map((name) => `extensions/agents/fleet/command-center/${name}.ts`),
-      "extensions/_shared/agent-runtime/session/startup.ts",
-      "extensions/_shared/agent-runtime/session/startup-format.ts",
+      ...["chat", "session", "view"].map((name) => `extensions/agents/side-chat/${name}.ts`),
+      ...["startup", "startup-format"].map((name) => `extensions/_shared/agent-runtime/session/${name}.ts`),
       "extensions/_shared/model/model-role-config.ts",
       "extensions/model/selector/options.ts",
       "extensions/workflows/catalog/workflow-action-prompt.ts",
@@ -377,10 +377,10 @@ describe("npm public package boundary", () => {
     }
   });
 
-  it("ships six active entrypoints, their manifests, and complete local imports", () => {
+  it("ships all six extensions, their manifests, the named review example and their local imports", () => {
+    const review = "extensions/workflows/references/examples/named-review/named-review.workflow.mjs";
     const packedPaths = new Set(dryRun.files.map((file) => file.path));
     expect(pkg.pi.extensions).toHaveLength(6);
-
     for (const entrypoint of pkg.pi.extensions) {
       const normalizedEntrypoint = entrypoint.replace(/^\.\//, "");
       const manifest = path.posix.join(path.posix.dirname(normalizedEntrypoint), "manifest.json");
@@ -388,7 +388,7 @@ describe("npm public package boundary", () => {
       expect(packedPaths.has(manifest), `missing active manifest: ${manifest}`).toBe(true);
     }
 
-    for (const localImport of localImportClosure(pkg.pi.extensions)) {
+    for (const localImport of localImportClosure([...pkg.pi.extensions, review])) {
       expect(packedPaths.has(localImport), `missing transitive local import: ${localImport}`).toBe(true);
     }
   });
@@ -506,7 +506,7 @@ describe("npm public package boundary", () => {
     // is repository-only, or drop it. Adding the target to `package.json#files`
     // is an owner decision about public surface, not a way to quiet this test.
     //
-    // The parser is `scripts/markdown-links.ts`. This test reads the npm surface
+    // The parser is `scripts/checks/markdown-links.ts`. This test reads the npm surface
     // off a real pack, so the two disagree exactly when the allowlist lies.
     expect(deadMarkdownLinks(root, { name: "the npm package", files: packedPaths })).toEqual([]);
   });

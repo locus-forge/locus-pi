@@ -32,6 +32,7 @@ import { setCommandWidget, type CommandWidgetPresentation } from "../../_shared/
 import { FLEET_MENU_PLACEMENT } from "../../_shared/operator/widget-render.js";
 import { clearViewerExternalRows, setViewerExternalRows } from "../../_shared/operator/viewer-geometry.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
+import { formatTerminalViewerLines } from "../visualizer/index.js";
 import {
   agentCollapseRank,
   alignWorkflowRail,
@@ -55,17 +56,7 @@ import {
   type WorkflowDeclaredStage,
 } from "./progress-render.js";
 
-/**
- * Ownership re-exports. Three responsibilities that used to live in this file now
- * belong to the modules that own them; this widget keeps NAMED re-exports so an
- * existing importer of the old owner still resolves:
- *
- *   - `coerceTheme` / `ThemeLike` → `_shared/host/render-profile.ts` (host contract);
- *   - the layout helpers and `WorkflowDeclaredStage` → `./progress-render.ts`;
- *   - `renderAgentObserverText` → `agents/operator/agent-observer.ts`, which this
- *     file may NOT import (workflows may not reach into the agents feature), so
- *     it is not re-exported here — its one caller imports the new owner directly.
- */
+/** Compatibility re-exports for callers importing old owners from progress-widget. */
 export { coerceTheme, type ThemeLike } from "../../_shared/host/render-profile.js";
 export { type WorkflowDeclaredStage } from "./progress-render.js";
 
@@ -98,6 +89,8 @@ export interface WorkflowProgressOptions {
   calm?: boolean;
   /** Internal host wiring: only an installed below-editor component may own focused fleet projection. */
   ownsFleetProjection?: boolean;
+  /** Complete loopback viewer URL surfaced untruncated while this run is active. */
+  viewerUrl?: string;
 }
 
 export class WorkflowProgressComponent implements CustomUiComponent {
@@ -245,6 +238,12 @@ export class WorkflowProgressComponent implements CustomUiComponent {
       setViewerExternalRows(WORKFLOW_VIEWER_RESERVATION_OWNER, 0);
       return [];
     }
+    const liveViewerLines =
+      this.done === undefined && this.options.viewerUrl !== undefined
+        ? formatTerminalViewerLines("Live view", this.options.viewerUrl, width, {
+            plain: this.theme.fg === undefined && this.theme.bg === undefined,
+          })
+        : [];
     if (this.options.compactActivity) {
       const actionable = this.done !== undefined && this.done.status !== "completed";
       const lines = actionable
@@ -257,7 +256,7 @@ export class WorkflowProgressComponent implements CustomUiComponent {
               width,
             ),
           ]
-        : [];
+        : liveViewerLines;
       setViewerExternalRows(WORKFLOW_VIEWER_RESERVATION_OWNER, lines.length);
       return lines;
     }
@@ -267,7 +266,7 @@ export class WorkflowProgressComponent implements CustomUiComponent {
     const doneLines = this.doneLines(width);
     const header = this.renderHeader(width, liveRows);
     if (fleetMenuState.focused && this.#fleetProjectionOwner !== undefined && !this.#fleetProjectionOwner.isPrimary()) {
-      const rendered = fitLines([header, ...doneLines], [], budget, width, doneLines.length);
+      const rendered = fitLines([header, ...liveViewerLines, ...doneLines], [], budget, width, doneLines.length);
       setViewerExternalRows(WORKFLOW_VIEWER_RESERVATION_OWNER, rendered.length);
       return rendered;
     }
@@ -287,7 +286,7 @@ export class WorkflowProgressComponent implements CustomUiComponent {
       });
       const fleetFooter = fleetLines.at(-1);
       const fleetBody = fleetFooter === undefined ? [] : fleetLines.slice(0, -1);
-      const fixedLines = [header, ...fleetBody, ...doneLines];
+      const fixedLines = [header, ...liveViewerLines, ...fleetBody, ...doneLines];
       const tailLines = this.progressTailLines(width);
       if (fleetFooter === undefined) return fitLines(fixedLines, tailLines, budget, width, doneLines.length);
       return [...fitLines(fixedLines, tailLines, Math.max(0, budget - 1), width, doneLines.length), fleetFooter];
@@ -302,7 +301,7 @@ export class WorkflowProgressComponent implements CustomUiComponent {
         theme: this.theme,
         ...(this.#calm ? { calm: true } : {}),
       });
-      const body = [header, ...fleetLines, ...doneLines];
+      const body = [header, ...liveViewerLines, ...fleetLines, ...doneLines];
       const rendered = fitLines(body, [], budget, width, doneLines.length);
       setViewerExternalRows(WORKFLOW_VIEWER_RESERVATION_OWNER, rendered.length);
       return rendered;
@@ -316,9 +315,12 @@ export class WorkflowProgressComponent implements CustomUiComponent {
       )
       .slice(-2)
       .map((line) => truncate(formatProgressTailLine(line), width));
-    const fixedCount = 1 + doneLines.length + passiveDiagnostics.length;
+    // One workflow rail owns workflow identity, stage, counters, tokens, and
+    // commands. Agent rows begin immediately beneath it; no detached hint/stage
+    // rows can be mistaken for another footer.
+    const fixedCount = 1 + liveViewerLines.length + doneLines.length + passiveDiagnostics.length;
     const rowLines = this.renderRoster(liveRows, width, Math.max(1, budget - fixedCount));
-    const body = [header, ...rowLines, ...doneLines];
+    const body = [header, ...liveViewerLines, ...rowLines, ...doneLines];
     const rendered = fitLines(body, passiveDiagnostics, budget, width, doneLines.length);
     setViewerExternalRows(WORKFLOW_VIEWER_RESERVATION_OWNER, rendered.length);
     return rendered;
@@ -420,8 +422,9 @@ export class WorkflowProgressComponent implements CustomUiComponent {
     // projection overflows, and the right-hand commands vanish instead of degrading.
     const ref = workflowRailRef(this.scriptRef);
     const full = `◆ WORKFLOW · ${state} · ${ref}${continuationText} │ ${tokenText} │ ${stage} │ ${progressText}`;
-    const medium = `◆ WF ${state} · ${ref}${continuationText} │ ${tokenText} │ ${stageIndex}/${frontier.length || "—"} ${current?.title ?? "waiting"} │ ${progressText}`;
-    const compact = `◆ ${state} · ${ref}${continuationText} │ ${tokenText} │ ${stageIndex}/${frontier.length || "—"} ${current?.title ?? "waiting"}`;
+    const step = `${stageIndex}/${frontier.length || "—"} ${current?.title ?? "waiting"}`;
+    const medium = `◆ WF ${state} · ${ref}${continuationText} │ ${tokenText} │ ${step} │ ${progressText}`;
+    const compact = `◆ ${state} · ${ref}${continuationText} │ ${tokenText} │ ${step}`;
     const projections: ReadonlyArray<readonly [string, string]> = [
       [full, fullCommands],
       [full, mediumCommands],
@@ -432,23 +435,13 @@ export class WorkflowProgressComponent implements CustomUiComponent {
     const text =
       projections
         .map(([left, right]) => alignWorkflowRail(left, right, width))
-        .find((candidate) => candidate !== undefined) ?? truncate(compact, width);
+        .find((candidate) => candidate !== undefined) ??
+      truncate(`◆ ${state} · ${step} │ ${ref}${continuationText} │ ${tokenText}`, width);
     return this.#rail(text, width);
   }
 
-  /**
-   * The full agent roster for this run, as the run tree: the group summary rows
-   * that earned a heading, each followed by its member agents, then every
-   * declared stage the run has not reached yet (`○`, dim). Finished agents keep
-   * `✓` and their duration, the agent working right now keeps its spinner in the
-   * shared `accent` tone, and a re-entered slot keeps ONE row carrying its `r<N>`
-   * round badge, so a loop updates a row instead of appending a duplicate.
-   *
-   * Which rows survive and in what order is `orderAgentLiveRows` — the same
-   * set-level projection `/ps` runs — so both surfaces show one structure.
-   * Everything below it is the passive panel's own business: only here is the
-   * roster collapsed to fit a budget, because only here is nothing selectable.
-   */
+  // Project the agent roster via orderAgentLiveRows (shared with /ps), collapsing
+  // settled entries before live work when the terminal budget is tight.
   private renderRoster(rows: AgentLiveRow[], width: number, budget: number): string[] {
     // `withWorkflowGroupTotals` before the ordering, exactly as `/ps` and
     // `AgentLivePanel.renderRows` do it: without it the same group heading would

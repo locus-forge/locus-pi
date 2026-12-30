@@ -1,6 +1,6 @@
 # agents
 
-`agents` owns the discovered agent catalog, child-session execution, `/agent`, `/ps`, and the model-callable `spawn_agent` / `agent_status` tools.
+`agents` owns the discovered agent catalog, child-session execution, `/agent`, `/ps`, `/sessions`, `/side`, and the model-callable `spawn_agent` / `agent_status` tools.
 
 ## Surface
 
@@ -13,6 +13,10 @@
 /agent settings activityStrip.maxItems <1–20>
 /agent drill <row-id|agent|last>
 /ps [row-id|agent|last]
+/sessions [search-query]
+/side [question]
+/btw [question]
+/btv [question]
 ```
 
 `spawn_agent` accepts one required `task` plus optional `background`, `agent`, `modelRole`, `requireModelRole`, `title`, and explicit parent context. Omitting `agent` starts a clean child without a role profile. An explicit name resolves only from the project or user catalog.
@@ -41,6 +45,28 @@ Rows and tool cards display the literal role with model and effort, such as
 A role selects a model; the `agent` catalog supplies instructions. Adding a role
 never creates an agent profile.
 
+## Side chat
+
+In interactive Pi, ask `/side What happens if the request times out?` to open a
+separate conversation. `/btw` and `/btv` are aliases. The chat starts with a
+snapshot of the active branch, including Pi's normal context compaction.
+An empty conversation works too. The question and follow-ups stay in the side chat.
+It uses the selected model and thinking level with tools disabled. It runs in memory
+until closed or the parent session ends or reloads. When the main chat is
+responding, the snapshot stops before its unfinished turn. Choose a concrete
+model first if you use a virtual router. Pi does not expose that router to
+the separate session.
+
+- Press **F2** in either editor to switch without losing a draft or stopping a reply.
+  From main you can also type `/side` with no question.
+- Use **Left** with an empty editor or `/ps` to open **Agents**. Select **Main conversation**
+  or **Side chat** and press **Enter**. **Esc** dismisses the menu to its previous view.
+  It does not switch chats in the side editor.
+- Type follow-ups directly. Nested side chats are unavailable. A second `/side question`
+  from main offers to continue the chat or replace it with a fresh snapshot.
+- Inside the side chat, use `/cancel` or **Ctrl+C** to stop the reply and keep the chat.
+  Use `/close` to discard the chat and return to main. Confirm if a reply is in progress.
+
 ## Contract and limits
 
 Standalone task defaults and workflow constraints are listed together in the
@@ -50,8 +76,12 @@ Standalone task defaults and workflow constraints are listed together in the
 - Direct child-to-child delegation is blocked by removing `spawn_agent` from child sessions.
 - Read-only intent and effective tool access differ across standalone profiles, workflow children, external CLI adapters, and Fusion tool-free; see [trust and permission limits](../../docs/workflows/trust.md#approval--trust-discipline).
 - Parallel or multi-stage orchestration belongs to the workflow runtime, not one `spawn_agent` call.
-- Interactive `spawn_agent` defaults to `background: true`: it returns a **queued** handle immediately, without entering the agent. `agent_status({handle})` checks without waiting; `wait: true` explicitly joins the assignment and collects its bounded result. Handles belong to the launching session and never resume work. `background: false` and the headless default preserve awaited final-text behavior; workflow DSL calls keep their existing awaited contract. `/agent run` is also nonblocking. A one-line started event appears only after observed SDK dispatch, not on a queued/refused launch.
-- **Left** with a wholly empty focused editor opens **Agents Command Center** fullscreen; `/ps` and Shift+Down are compatibility entry points. Nonempty/multiline input, autocomplete and bracketed paste retain their normal behavior. Unknown third-party editor capabilities fail closed to `/ps`. The main renderer is stopped, never painted under a child overlay.
+- A parent session runs up to four `spawn_agent` calls at once by default. Additional calls queue until a slot opens. Set [`agents.concurrency`](../../docs/configuration.md#standalone-agent-concurrency) to change the project limit.
+- In the TUI, `spawn_agent` returns a queued handle by default. When the background queue drains, the main conversation receives one summary of handles and statuses it has yet to collect. Pi starts a follow-up turn after the current turn settles. If the operator aborts that turn, the summary is posted without starting another turn. During manual compaction, results remain available through `agent_status` and the summary can wait until the next main turn.
+- `agent_status({handle})` checks without waiting. Set `wait: true` to await the terminal outcome. A terminal error returned for a known handle reports that child's outcome. Handles belong to the launching session. Set `background: false` to await the result in the original tool call, which is the headless default.
+- `/agent run` is also nonblocking. A started event appears once the SDK dispatches the child.
+- **Left** with a wholly empty focused editor opens **Agents Command Center** fullscreen; `/ps` and Shift+Down are compatibility entry points. `/sessions` opens the same Command Center directly on its **Sessions** tab (`Shift+Tab`, `[`/`]`, or `1`/`2` switch between **Agents** and **Sessions** outside search input, while `Tab` stays dedicated to pane focus). Nonempty/multiline input, autocomplete and bracketed paste retain their normal behavior. Unknown third-party editor capabilities fail closed to `/ps`. The main renderer is stopped, never painted under a child overlay.
+- **Sessions** lists saved native Pi JSONL sessions strictly for the exact current working directory (`ctx.sessionManager?.getSessionDir?.()` with fallback to the cwd's default `~/.pi/agent/sessions/` directory; never implicitly widened to a Git root). Catalog discovery, preview extraction (first/last prompt, last reply, confirmed branch model, branch message count, compaction and branch-summary badges), and full conversation viewing (`Enter`, using `ScrollView` with `follow: "none"` and `Ctrl+O` tool expansion) are strictly read-only and never modify or migrate session files on disk. Explicit resume (`R` / `Shift+R`) returns cleanly without `switchSession` on the current session, shows a read-only notice when opened from shortcut/`←` without `ExtensionCommandContext`, refuses while the main session, child agents, or workflows are busy without stopping tasks, prompts for confirmation when idle retained child sessions would close, and runs `commandCtx.switchSession(...)` strictly after `AgentTerminalLease` is released. `/ps` and `/ps <target>` (including an agent named `sessions`) remain unchanged, and built-in `/resume` is untouched.
 - The center groups runs and agents by the nearest repository when a `.git` directory or worktree marker exists; otherwise it uses the original launch directory. Repository discovery is a display hint captured while this center is open. It changes no launch identity, cwd, ownership, session key or count. Selectable `Project:` rows show repository and launch directories; workflow/agent cards distinguish repository, launch directory, actual working directory, source and run ID. Compact paths retain their beginning and ending; `P` expands the same fields in place, and the footer shows `Paths: short/full`.
 - Known sessions count distinct confirmed SDK child-session IDs within each original launch project, across retained snapshots; repeated execution rounds in the same session count once. Queued/refused attempts without a session ID count only under Executions. **Open** includes retained idle sessions; **Closed** is the remaining known sessions. **Running** separately counts observed working executions. Workflow/group mirrors are excluded. These are bounded known-child counts, not all-time or main-session totals. The center displays the same `running` label for active workflows and agents; runtime/journal states remain unchanged.
 - A soft full-row background and a stable marker show selection without bold text. The first tree row, `Main conversation`, returns to main on Enter without stopping any agent; Enter on an agent opens its session or read-only history, and on a project or workflow it focuses details. `Tab` switches the visibly marked tree/details focus at every width; narrow terminals show the focused pane. Up/Down select rows in the tree and scroll in details. Right enters details; Left returns to the tree, then back to the prior screen. Escape/Backspace returns to the prior view, which is the child when the center was opened from one. PgUp/PgDn scroll details by a viewport, and the footer shows the visible detail line range. Selection stays attached to the same execution after insertion or pruning.

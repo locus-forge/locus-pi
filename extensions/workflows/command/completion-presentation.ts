@@ -8,6 +8,7 @@ import { WORKFLOW_RESULT_CUSTOM_TYPE, WORKFLOW_RUN_CUSTOM_TYPE } from "./receipt
 import type { RunWorkflowScriptResult } from "../runtime/workflow-runner.js";
 import { WORKFLOW_SAVED_SOURCE_RELATIVE_ROOT } from "../runtime/workflow-run-layout.js";
 import type { WorkflowDispositionProjection, WorkflowResultPersistence } from "../runtime/workflow-result.js";
+import { formatTerminalViewerLines } from "../visualizer/index.js";
 
 /** Link to persisted evidence without interpreting the workflow's own result object. */
 export function workflowResultNavigation(
@@ -102,14 +103,19 @@ export function registerWorkflowTranscriptRenderers(pi: ExtensionAPI): void {
       const runId = detailText(message.details.runId);
       const agents = fleetMenuState.emptyEditorFocusAvailable ? " · ← Agents (empty editor)" : "";
       const started = theme.fg("accent", theme.bold("▶ Started"));
+      const viewerUrl = detailText(message.details.viewerUrl);
       return {
         invalidate() {},
-        render: (width: number) => [
-          truncateToWidth(
-            `${started} · ${label}${runId ? ` · #${shortWorkflowRunId(runId)}` : ""}${agents}`,
-            Math.max(1, width),
-          ),
-        ],
+        render: (width: number) => {
+          const safeWidth = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 80;
+          return [
+            truncateToWidth(
+              `${started} · ${label}${runId ? ` · #${shortWorkflowRunId(runId)}` : ""}${agents}`,
+              safeWidth,
+            ),
+            ...(viewerUrl === undefined ? [] : formatTerminalViewerLines("Live view", viewerUrl, safeWidth)),
+          ];
+        },
       };
     }
     if (!expanded && message.details?.eventKind === "workflow_rejected") {
@@ -117,12 +123,9 @@ export function registerWorkflowTranscriptRenderers(pi: ExtensionAPI): void {
     }
     const failed = message.details?.eventKind === "workflow_end" && message.details.workflowStatus === "failed";
     if (failed && !expanded && typeof message.details?.failurePreview === "string") {
-      return workflowTranscriptCard(
-        "Workflow failed",
-        stripVTControlCharacters(message.details.failurePreview),
-        outputPad,
-        theme,
-      );
+      const html = detailText(message.details.viewerHtmlPath);
+      const preview = html ? `${message.details.failurePreview}\nviewer: ${html}` : message.details.failurePreview;
+      return workflowTranscriptCard("Workflow failed", stripVTControlCharacters(preview), outputPad, theme);
     }
     const title = failed ? "Workflow failed" : workflowRunTitle(message.details?.eventKind);
     // Only the run card gets digest tone: its content is the digest, whose line
@@ -225,7 +228,7 @@ class WorkflowTranscriptCard implements CustomUiComponent {
     private readonly decorateDigest: boolean,
   ) {}
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     const safeWidth = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1;
     const contentWidth = Math.max(1, safeWidth - Math.max(0, this.outputPad) * 2);
     const content = this.decorateDigest

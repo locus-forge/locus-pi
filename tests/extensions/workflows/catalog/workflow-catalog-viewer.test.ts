@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { initTheme } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderOperatorBlock, type OperatorBlock } from "../../../../extensions/_shared/operator/operator-ui.js";
 import {
@@ -17,8 +18,8 @@ import {
   buildWorkflowInfoBlock,
 } from "../../../../extensions/workflows/catalog/workflow-catalog.js";
 import { createHarness } from "../../../test-harness.js";
-import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {
+  ensureWorkflowRunDir,
   workflowJournalFile,
   workflowRunRuntimeDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
@@ -26,6 +27,7 @@ import { workflowResultFile } from "../../../../extensions/workflows/runtime/wor
 
 const roots: string[] = [];
 const originalHome = process.env.HOME;
+initTheme(undefined, false);
 
 afterEach(() => {
   clearViewerExternalRows("test-workflow-catalog");
@@ -41,9 +43,7 @@ describe("focused workflow catalog", () => {
     harness.ctx.hasUI = true;
     harness.customInputQueue.push("\x1b");
     workflows(harness.pi);
-
     await harness.commands.get("workflows")!.handler("list", harness.ctx);
-
     expect(harness.customComponents).toHaveLength(1);
     expect(harness.customRenderFrames[0]?.join("\n")).toContain("[SELECT] Workflow catalog");
     expect(harness.customRenderFrames[0]?.join("\n")).toContain("[Project 1]");
@@ -64,7 +64,7 @@ describe("focused workflow catalog", () => {
 
     await harness.commands.get("workflows")!.handler("list", harness.ctx);
 
-    const frames = harness.customRenderFrames.map((frame) => frame.join("\n"));
+    const frames = harness.customRenderFrames.map((frame) => stripTerminalSequences(frame.join("\n")));
     expect(frames.some((frame) => frame.includes("[VIEW] [P] beta"))).toBe(true);
     expect(frames.some((frame) => frame.includes("globalThis.__workflowViewerExecuted = true;"))).toBe(true);
     expect(frames.at(-1)).toContain("> beta · [P]");
@@ -306,13 +306,13 @@ describe("focused workflow catalog", () => {
     const { viewer } = createViewer(model, root, 7);
 
     viewer.handleInput("enter");
-    expect(viewer.render(80).join("\n")).toContain("const line1 = 1;");
+    expect(stripTerminalSequences(viewer.render(80).join("\n"))).toContain("const line1 = 1;");
     viewer.handleInput("end");
-    const tail = viewer.render(80).join("\n");
+    const tail = stripTerminalSequences(viewer.render(80).join("\n"));
     expect(tail).toContain("const line20 = 20;");
     expect(tail).toContain("/20");
     viewer.handleInput("home");
-    expect(viewer.render(80).join("\n")).toContain("const line1 = 1;");
+    expect(stripTerminalSequences(viewer.render(80).join("\n"))).toContain("const line1 = 1;");
   });
 
   it("keeps source code inside a persistent top and bottom frame while scrolling", () => {
@@ -322,11 +322,11 @@ describe("focused workflow catalog", () => {
     const { viewer } = createViewer(model, root, 32);
 
     viewer.handleInput("enter");
-    const first = viewer.render(80).join("\n");
+    const first = stripTerminalSequences(viewer.render(80).join("\n"));
     expect(first).toContain("╭─ Code ");
     expect(first).toMatch(/╰─ 1-\d+\/40 /u);
     viewer.handleInput("end");
-    const last = viewer.render(80).join("\n");
+    const last = stripTerminalSequences(viewer.render(80).join("\n"));
     expect(last).toContain("╭─ Code ");
     expect(last).toMatch(/╰─ \d+-40\/40 /u);
     expect(last).toContain("const line40 = 40;");

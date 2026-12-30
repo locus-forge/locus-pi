@@ -2,10 +2,10 @@
 title: Launch and operate a workflow
 type: guide
 status: active
-updated: "2026-10-06T17:57:00Z"
-source_commit: "94268a7fa802"
-update_event: "review_refresh"
-context: "changes=XL task=T-148"
+updated: "2026-11-19T23:00:57Z"
+source_commit: "7dc0e52d82f6"
+update_event: "user_request"
+context: "changes=clean files=0"
 description: "Consolidate workflow contracts at their owning pages and repair outdated guidance."
 ---
 
@@ -62,6 +62,7 @@ For a failed run, open `/workflows status <runId>` in the terminal. Read the
 recorded reason, press Esc for stages and logs, or press E with an empty editor
 to prepare a question about that exact run. Review the question before sending.
 The full saved failure is in the run's `runtime/result.json`.
+Use `/workflows result` only when the workflow produced a prose result.
 
 `/workflows result` and `/workflows status` accept the short run suffix every
 surface prints (`run #98cc` → `/workflows result 98cc`), `last` for the newest run,
@@ -159,6 +160,8 @@ strips unknown properties, or converts legacy text into JSON.
 /workflows dashboard              persisted run → stage → evidence viewer
 /workflows info [name]            explain discovery, metadata, trust, DSL, agents, and model routing
 /workflows status [runId]         interactive persisted viewer and stage evidence
+/workflows view source <name|path> build an offline pre-run HTML graph preview without executing JS
+/workflows view [live|snapshot] [runId|last]  open live/historical loopback viewer or write runtime/index.html
 /workflows result [runId|last]    whole text the run finished with, scrollable and untruncated
 /workflows run live-smoke         start one background workflow (returns editor)
 /workflows run live-smoke --workspace-dir tmp/reviews/review-1 <input>  select a fresh project-relative workspace
@@ -288,14 +291,15 @@ them.
 
 The project-local state map is:
 
-| Path                               | Owner and cleanup meaning                                                                                                                             |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.locus-pi/workflows/`             | Saved workflow definitions. Deleting it deletes user-authored workflows.                                                                              |
-| `.locus-pi/workspaces/`            | Default/named working directories. Remove one only after its run has settled and its files are no longer needed.                                      |
-| `.locus-pi/runs/`                  | Run evidence, journals, results, artifacts, children, and attempts. Removing it loses inspection/resume evidence; it does not release a live process. |
-| `.locus-pi/workflow-state/`        | Workspace leases, reclaim guards, and saved-child checkpoints. Empty lease namespaces are rebuildable; checkpoints are durable reuse state.           |
-| `.locus-pi/workflow-output-state/` | Historical output-lease records; no new runs allocate them.                                                                                           |
-| `.locus-pi/logs/errors.jsonl`      | Shared host error journal. Deleting the journal loses diagnostics but does not change ownership.                                                      |
+| Path                               | Owner and cleanup meaning                                                                                                                                                                                                   |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.locus-pi/workflows/`             | Saved workflow definitions. Deleting it deletes user-authored workflows.                                                                                                                                                    |
+| `.locus-pi/workspaces/`            | Default/named working directories. Remove one only after its run has settled and its files are no longer needed.                                                                                                            |
+| `.locus-pi/previews/`              | Offline pre-run workflow source HTML previews (`workflows/<previewId>/index.html`). Disposable; regenerate anytime.                                                                                                         |
+| `.locus-pi/runs/`                  | Run evidence, journals, results, artifacts, `runtime/viewer.json` (live `0o600`), `runtime/index.html` snapshots, children, and attempts. Removing it loses inspection/resume evidence; it does not release a live process. |
+| `.locus-pi/workflow-state/`        | Workspace leases, reclaim guards, and saved-child checkpoints. Empty lease namespaces are rebuildable; checkpoints are durable reuse state.                                                                                 |
+| `.locus-pi/workflow-output-state/` | Historical output-lease records; no new runs allocate them.                                                                                                                                                                 |
+| `.locus-pi/logs/errors.jsonl`      | Shared host error journal. Deleting the journal loses diagnostics but does not change ownership.                                                                                                                            |
 
 Only `workflow-state` allocates active leases. Retained `workflow-output-state`
 records remain historical evidence; the runtime neither migrates them nor uses
@@ -392,11 +396,11 @@ The caller interprets only terminal records whose `message.role` is `custom` and
 whose `message.customType` is `locus-workflow-run`, then branches on
 `message.details.eventKind`:
 
-| Event               | Meaning                                                                                                                |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `workflow_start`    | Accepted run identity plus absolute `runDir`, `journalPath`, and canonical expected `resultPath`.                      |
-| `workflow_rejected` | Typed pre-start refusal with a closed `code`; no run identity was created.                                             |
-| `workflow_end`      | Authoritative `workflowStatus`, run paths, and `resultPersisted` truth after the background run and callbacks settled. |
+| Event               | Meaning                                                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `workflow_start`    | Accepted run identity plus absolute `runDir`, `journalPath`, canonical expected `resultPath`, and optional `viewerUrl`.       |
+| `workflow_rejected` | Typed pre-start refusal with a closed `code`; no run identity was created.                                                    |
+| `workflow_end`      | Authoritative `workflowStatus`, run paths, optional finalized `viewerHtmlPath`, and `resultPersisted` truth after settlement. |
 
 The skill requires either `workflow_start` or `workflow_rejected` within 30
 seconds. That is a caller policy, not a second runtime protocol. After start,
@@ -554,6 +558,8 @@ Open the group README: it links the original launch, workspace, saved children, 
     result.json            terminal result, run metadata, and bounded finalization errors
     replay.ndjson          replay records when the source is eligible
     script-<sha256>.workflow.mjs
+    viewer.json            0o600 live loopback viewer URL while running (removed on settlement)
+    index.html             atomic initial and finalized static HTML run snapshot
     artifacts/             answers, transcripts, result envelopes, inputs, and publications
   children/<runId>/         separate outputs/ and runtime/ for each saved child
   attempts/<runId>/         separate outputs/ and runtime/ for each resume attempt

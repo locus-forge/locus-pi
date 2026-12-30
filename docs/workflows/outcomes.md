@@ -2,10 +2,10 @@
 title: Agent outcomes, failures and retries
 type: guide
 status: active
-updated: "2026-09-22T16:21:00Z"
-source_commit: "54dea11dbe11"
+updated: "2026-12-15T23:47:09Z"
+source_commit: "7fe82e2cacc2"
 update_event: "user_request"
-context: "changes=XL files=71 task=T-101"
+context: "changes=L files=25"
 description: "Clarify the documentation entry points, canonical workflow guides, and installed example navigation."
 ---
 
@@ -148,10 +148,10 @@ The runtime has exactly two retry loops, and they answer different questions. Ne
 re-asks a child because its prose was thin: when an answer needs judging, the answer is
 another agent whose job is that judgement.
 
-| Loop                             | Question it answers                                     | Declared by | Bound                                                                                                                  | On exhaustion                                   |
-| -------------------------------- | ------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| **Value repair** (pre-existing)  | "The child answered — is the answer a declared choice?" | `choice`    | one package-owned same-session clarification turn; not configurable                                                    | `SchemaValidationError`, or `choiceFallback`    |
-| **Transport retry** (`attempts`) | "Did the child get to answer at all?"                   | `attempts`  | exactly what the author declared — explicit only, with no package upper bound; an undeclared `attempts` is one attempt | the call fails closed with the last cause named |
+| Loop                             | Question it answers                                     | Declared by | Bound                                                                                                                  | On exhaustion                                                 |
+| -------------------------------- | ------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| **Value repair** (pre-existing)  | "The child answered — is the answer a declared choice?" | `choice`    | one package-owned same-session clarification turn; not configurable                                                    | `WorkflowAgentExecutionError` or an explicit `choiceFallback` |
+| **Transport retry** (`attempts`) | "Did the child get to answer at all?"                   | `attempts`  | exactly what the author declared — explicit only, with no package upper bound; an undeclared `attempts` is one attempt | the call fails closed with the last cause named               |
 
 The value repair is described under [exact choice](agent-results.md#standard-exact-choice--agent-choice)
 in the result contract. It stays inside the same child session — the previous mismatch comes back

@@ -294,3 +294,19 @@ it.each([
   expect(h.widgets.get("workflows")).toContain(reason);
   expect(card(true)).toContain(reason);
 });
+
+it("keeps the saved viewer path in both views of a failed command", async () => {
+  const h = harness();
+  const html = "/tmp/run-escaped/runtime/index.html";
+  const transcript = createWorkflowTranscript(h.ctx, "broken", "command");
+  const completion = transcript.fail(new Error("runner escaped"), "run-escaped", "/tmp/run-escaped", html);
+  await persistCommandWorkflowTranscript(h.pi, h.ctx, completion, () => true);
+  const msg = h.sentMessages.at(-1)!.message;
+  const render = h.messageRenderers.get(WORKFLOW_RUN_CUSTOM_TYPE)!;
+  const theme = { fg: (_: string, t: string) => t, bg: (_: string, t: string) => t, bold: (t: string) => t };
+  for (const expanded of [false, true]) {
+    const card = render(msg, { expanded, outputPad: 0 }, theme)!.render(120).join("\n");
+    expect(card).toContain("runner escaped");
+    expect(card.split(html)).toHaveLength(2);
+  }
+});

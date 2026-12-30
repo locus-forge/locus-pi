@@ -2,10 +2,10 @@
 title: Recovery and operator continuation
 type: guide
 status: active
-updated: "2026-09-29T12:16:18Z"
-source_commit: "35d8e1d2589d"
+updated: "2026-12-15T23:47:09Z"
+source_commit: "7fe82e2cacc2"
 update_event: "user_request"
-context: "changes=XL files=30"
+context: "changes=L files=24"
 description: "Align the documented workflow host floor with Pi 0.84.3."
 ---
 
@@ -93,16 +93,13 @@ its first agent call, plain text included**, reported as `key-mismatch` at that 
 exception is a run that declared each of those budgets explicitly: nothing was inherited,
 the keys are unchanged, and it replays exactly as before.
 
-**The return contract carries a version, and this release is v3.** `workflow_return`
-now carries only one exact declared choice, so the contract a choice call sends is not
-the contract an older record was written under. Resuming such a run does not silently
-reuse the record and does not blame the script for a key mismatch it did not cause: the
-call reports `return-contract-changed`, the journal names the release boundary, and that
-call runs fresh. A resumed source that still declares a removed option — `handoffs`,
-`schema`, `validate`, `output`, `repair` or `returnVia` — fails before the replay lookup
-with the same named error as a fresh run; an old shaped receipt is never reinterpreted. In a mixed run this is the miss an operator sees only
-when the budgets were explicit — otherwise the budget boundary above has already ended
-reuse earlier.
+**Choice replay uses v3 with policy revision 2.** An older v3 success lacks proof
+that the child stopped at submission and that every return was checked. The new
+canonical request changes its replay key (`key-mismatch`). Earlier contract versions
+can report `return-contract-changed`. An ordinary resume may run the changed call
+and its suffix again. Check prior effects before resuming. Recovery that requires
+a confirmed prefix refuses a mismatch. A fallback leaves a failed child record,
+so it cannot replay as a validated choice.
 
 What is not done to old runs. No historical journal, result or replay record is
 rewritten, no historical key is recomputed, and a call recorded as failed never becomes

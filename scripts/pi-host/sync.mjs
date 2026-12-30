@@ -8,9 +8,9 @@ import {
   readJson,
   readPiVersion,
   resolvePiBinary,
-} from "./lib/pi-host-version.mjs";
+} from "./version.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const packageJsonPath = path.join(root, "package.json");
 const packageJson = readJson(packageJsonPath);
 
@@ -28,7 +28,7 @@ const npmBinary = process.env.NPM_BIN || (process.platform === "win32" ? "npm.cm
 const packageSpecs = piPackages.map((packageName) => `${packageName}@${targetVersion}`);
 console.log(`Synchronizing Pi development baseline to CLI ${targetVersion} (${piBinary})...`);
 execFileSync(npmBinary, ["install", "--save-dev", "--save-exact", ...packageSpecs], { cwd: root, stdio: "inherit" });
-execFileSync(process.execPath, [path.join(root, "scripts", "check-pi-host-version.mjs")], {
+execFileSync(process.execPath, [fileURLToPath(new URL("./check.mjs", import.meta.url))], {
   cwd: root,
   env: { ...process.env, PI_BIN: piBinary },
   stdio: "inherit",

@@ -2,11 +2,11 @@
 title: Workflow source contract
 type: guide
 status: active
-updated: "2026-10-07T21:05:26Z"
-source_commit: "f94a891581d1"
+updated: "2026-12-15T19:40:12Z"
+source_commit: "f885c4c869b9"
 update_event: "user_request"
-context: "changes=XL files=32 task=T-149"
-description: "Point source rules to consolidated authoring approaches"
+context: "changes=S files=3"
+description: "Describe checked workflow source and a trusted example with separate agent modules"
 ---
 
 # Workflow source contract
@@ -416,7 +416,7 @@ such as `DONE`, `OK`, or `WRITTEN`.
 
 ## Saved module and identity
 
-A built workflow is one ESM module:
+A checked workflow is one ESM module:
 
 ```js
 export const meta = { name: "<name>", description: "<one line>", profile: "standard" };
@@ -438,6 +438,29 @@ aliases; declare the downgrade honestly.
 Before handoff, run `assessWorkflowSourceIdentity()` against exact source bytes,
 then import the module and require `meta.name` plus a default function. Static
 validation is not evidence that the workflow ran.
+
+### Keep each reviewer in a separate module
+
+The [named-review entry](../../extensions/workflows/references/examples/named-review/named-review.workflow.mjs)
+passes the workflow's `agent` function to [ContractReviewer](../../extensions/workflows/references/examples/named-review/contract-reviewer.mjs)
+and [TestReviewer](../../extensions/workflows/references/examples/named-review/test-reviewer.mjs).
+Each class owns its prompt and call label. Calling `run({ task })` starts an ordinary child.
+The graph runs both reviews in parallel and presents their answers in a fixed order.
+
+Review all three files as trusted JavaScript. Copy the entire
+`extensions/workflows/references/examples/named-review/` folder from the package root
+to `.locus-pi/workflows/named-review/` in your project. The entry and both reviewers
+must stay together. In Pi with model access, run the copied project workflow:
+
+```text
+/workflows run named-review -- Review the latest commit for changes to the parser.
+/workflows result last
+```
+
+With no input, both reviewers inspect current working tree changes. The example
+uses [entry-only coverage](trust.md#source-snapshot-and-identity-coverage) for its
+relative imports. It runs outside the checked profiles and cannot [replay recorded calls](replay.md).
+After editing an imported class, start a fresh Pi process to avoid reusing a cached module.
 
 ### Explicit execution observations
 

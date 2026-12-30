@@ -1,3 +1,4 @@
+import { choiceHooks, submitChoices } from "../../fixtures/workflow-return-acceptance.js";
 import { AgentStartup } from "../../../extensions/_shared/agent-runtime/session/startup.js";
 /**
  * Shared substrate for the agent-failure-cause family.
@@ -242,11 +243,13 @@ export async function runAcceptanceHost(config: {
     choices: ["complete review", "only answer", "first answer", "second answer"],
   });
   const { tool, acceptance } = createWorkflowReturnController(contract);
+  const agent = choiceHooks();
   const exportDir = mkdtempSync(path.join(tmpdir(), "locus-transport-acceptance-"));
   let active = ["read", tool.name];
   let prompts = 0;
   let listener: ((event: SdkAgentSessionEventLike) => void) | undefined;
   const session: SdkAgentSessionLike = {
+    agent,
     sessionId: "sdk-child",
     subscribe(fn) {
       listener = fn;
@@ -260,10 +263,8 @@ export async function runAcceptanceHost(config: {
       for (let i = 0; i < (config.workTurns?.[prompts - 1] ?? 1); i += 1) listener?.({ type: "turn_start" });
       if (submission !== undefined) {
         listener?.({ type: "tool_execution_start", toolName: tool.name, toolCallId: `t${prompts}` });
-        for (const value of submission) {
-          await tool.execute(`t${prompts}`, { value }, new AbortController().signal);
-        }
       }
+      await submitChoices(agent, tool, submission ?? [], "p" + prompts);
       listener?.({ type: "agent_end", willRetry: false });
     },
     getSessionStats: () => ({ sessionId: "sdk-child", toolCalls: prompts, toolResults: prompts }),

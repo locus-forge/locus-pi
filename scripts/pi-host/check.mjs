@@ -8,9 +8,9 @@ import {
   readJson,
   readPiVersion,
   resolvePiBinary,
-} from "./lib/pi-host-version.mjs";
+} from "./version.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const packageJson = readJson(path.join(root, "package.json"));
 
 const installedVersions = new Map();

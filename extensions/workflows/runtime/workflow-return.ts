@@ -1,20 +1,9 @@
-import type { AgentResponseAcceptance } from "../../_shared/agent-runtime/agent-runner.js";
+import type { AgentFailureCause, AgentResponseAcceptance } from "../../_shared/agent-runtime/agent-runner.js";
 import type { ReadOnlyAgentCustomTool } from "../../_shared/agent-runtime/agent-read-only-policy.js";
+import type { AgentTurnContext, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 
-/**
- * The same-session acceptance contract for an `agent({ choice })` call — the ONLY
- * model-return contract a workflow agent has.
- *
- * Version 3 removed every general shaped result: no schema, no handoff list, no string
- * output contract, no author repair block and no author validator. What remains is one
- * declared set of exact strings the child picks from, plus one visible package default
- * of a single same-session correction turn.
- *
- * The version travels into the canonical request and therefore into the replay key,
- * which is exactly the point: a v2 record cannot be silently reused under the v3
- * contract, and `workflow-replay.ts` names that boundary instead of blaming the
- * author's script for a `key-mismatch`.
- */
+/** Choice is still v3. The policy revision changes canonical replay identity independently
+ * of the v4 JSON contract and the retired native format. */
 export type WorkflowReturnContract =
   WorkflowChoiceReturnContract | import("./structured-results/schema.js").WorkflowStructuredContract;
 
@@ -32,6 +21,7 @@ export const DEFAULT_WORKFLOW_RETURN_CLARIFICATIONS = 1;
 
 export interface WorkflowChoiceReturnContract {
   version: typeof WORKFLOW_RETURN_CONTRACT_VERSION;
+  policyRevision: 2;
   choices: readonly string[];
   /** Submissions this contract accepts, counting the first. Always the package default. */
   maxAttempts: number;
@@ -46,6 +36,7 @@ export function normalizeWorkflowReturnContract(input: { choices: readonly strin
     throw new Error("a workflow return contract requires an array of non-empty choice strings");
   return Object.freeze({
     version: WORKFLOW_RETURN_CONTRACT_VERSION,
+    policyRevision: 2,
     choices: Object.freeze([...choices]),
     maxAttempts: DEFAULT_WORKFLOW_RETURN_CLARIFICATIONS + 1,
   });
@@ -78,99 +69,260 @@ export function workflowReturnInstructions(contract: WorkflowChoiceReturnContrac
     "these argument shapes do not recommend a branch, so select the member supported by your evidence. " +
     "Do not wrap the choice in an object, list, explanation, prefix or Markdown. " +
     `After the first submission you get ${String(clarifications)} same-session correction turn(s) to fix the form of the choice. ` +
-    "Do all research before submitting. After submitting, use only workflow_return to correct the choice; do not repeat file " +
-    "writes or other external effects. Finish the turn normally after acceptance."
+    "Finish all work first. Submit workflow_return alone. It ends the turn. If asked to correct the choice, " +
+    "use only workflow_return and do not repeat work."
   );
 }
 
-/** The accepted proposal becomes authoritative ONLY after the enclosing child completes successfully. */
-export function createWorkflowReturnController(contract: WorkflowChoiceReturnContract): {
-  tool: ReadOnlyAgentCustomTool;
-  acceptance: AgentResponseAcceptance;
-} {
+const CHOICE_REJECTIONS = [
+  "missing-return",
+  "invalid-arguments",
+  "nonmember",
+  "mixed-tools",
+  "work-during-repair",
+] as const;
+export interface ChoiceRejection {
+  attempt: number;
+  reason: (typeof CHOICE_REJECTIONS)[number];
+}
+
+export function isChoiceRejection(input: unknown): input is ChoiceRejection {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const keys = Object.keys(input);
+  if (keys.length !== 2 || !keys.includes("attempt") || !keys.includes("reason")) return false;
+  const { attempt, reason } = input as ChoiceRejection;
+  return (attempt === 1 || attempt === 2) && CHOICE_REJECTIONS.includes(reason);
+}
+
+type Inspection = ReturnType<AgentResponseAcceptance["inspect"]>;
+const end = { action: "end" } as const;
+
+function hasValue(input: unknown): input is { value: unknown } {
+  return (
+    input !== null &&
+    typeof input === "object" &&
+    !Array.isArray(input) &&
+    Object.keys(input).length === 1 &&
+    Object.hasOwn(input, "value")
+  );
+}
+
+function toolCalls(message: AgentTurnContext["message"]) {
+  return message.content.filter((block) => block.type === "toolCall");
+}
+
+/** One controller per child. Pi may reject arguments before invoking the tool, run siblings
+ * in parallel and alter the result afterwards. Settle the entire assistant response once. */
+export function createWorkflowReturnController(
+  contract: WorkflowChoiceReturnContract,
+  onReject?: (rejection: ChoiceRejection) => void,
+): { tool: ReadOnlyAgentCustomTool; acceptance: AgentResponseAcceptance } {
+  let phase: "research" | "repair" | "closed" = "research";
+  let requests = 0;
   let attempts = 0;
-  let accepted: string | undefined;
-  let failure: string | undefined;
-  let lastError = "workflow_return was not called";
+  let pending = false;
+  let decision: Inspection | undefined;
   let narrowTools: (() => void) | undefined;
-  const correction = " Submit one exact declared string as value, without an object, list or explanatory text.";
-  const reject = (reason: string): void => {
-    lastError = reason;
-    if (attempts >= contract.maxAttempts) failure = `Output contract exhausted after ${attempts} attempts: ${reason}`;
-  };
+  const correction = "Submit one exact declared string as value, without an object, list or explanatory text.";
+  // Capture normalized choice inputs before inherited hooks can rewrite them in place.
+  const executions = new Map<string, string>();
+  let admission: string | undefined;
+  function submittedBatch(calls: ReturnType<typeof toolCalls>) {
+    return JSON.stringify(calls.map((c) => [c.id, c.name, c.name === "workflow_return" ? c.arguments : undefined]));
+  }
+
+  function fail(reason: string, failureCause: AgentFailureCause = "output-protocol-unknown") {
+    phase = "closed";
+    decision = { status: "failed", reason, failureCause };
+    return end;
+  }
+
+  function reject(reason: ChoiceRejection["reason"], detail: string) {
+    phase = "closed";
+    try {
+      onReject?.({ attempt: attempts, reason });
+    } catch (err) {
+      return fail(`Cannot record choice rejection: ${String(err)}`);
+    }
+    if (attempts >= contract.maxAttempts)
+      return fail(`Output contract exhausted after ${attempts} attempts: ${detail}`, "output-contract-exhausted");
+    narrowTools?.();
+    decision = {
+      status: "retry",
+      prompt: `${detail}. Call workflow_return with the corrected choice only. Reuse your existing evidence; do not perform the task again. ${correction}`,
+    };
+    return end;
+  }
+
   const tool: ReadOnlyAgentCustomTool = {
     name: "workflow_return",
     label: "Return workflow choice",
     description: workflowReturnInstructions(contract),
-    // Membership is checked in execute, not in the parameter schema: the host validates
-    // parameters before execute runs, and a rejection there would neither spend a
-    // correction attempt nor reach the child as this contract's own feedback.
     parameters: { type: "object", properties: { value: {} }, required: ["value"], additionalProperties: false },
-    execute(_toolCallId, input, signal) {
-      if (signal.aborted)
-        return { content: [{ type: "text", text: "Workflow call cancelled; no value accepted." }], isError: true };
-      // Changes apply to the next model turn. Already-dispatched effects are not rolled back.
-      narrowTools?.();
-      if (failure !== undefined) return { content: [{ type: "text", text: failure }], isError: true };
-      const record = typeof input === "object" && input !== null && !Array.isArray(input) ? input : undefined;
-      const value = record === undefined ? undefined : (record as Record<string, unknown>).value;
-      const error =
-        record === undefined || Object.keys(record).length !== 1 || !Object.hasOwn(record, "value")
-          ? "Provide exactly { value: ... }"
-          : workflowReturnValueError(value, contract);
-      if (accepted !== undefined) {
-        if (error === undefined && value === accepted)
-          return { content: [{ type: "text", text: "Identical choice already accepted. Finish normally." }] };
-        failure = "Conflicting workflow_return after an accepted choice";
-        return { content: [{ type: "text", text: failure }], isError: true };
+    execute(id, input, signal) {
+      if (signal.aborted || !pending || executions.has(id) || !hasValue(input)) {
+        fail("Unexpected workflow_return execution", signal.aborted ? "cancelled" : "output-protocol-unknown");
+        return { content: [{ type: "text", text: "No choice accepted." }], isError: true, terminate: true };
       }
-      attempts += 1;
-      if (error !== undefined) {
-        reject(error);
-        return {
-          content: [
-            {
-              type: "text",
-              text: failure ?? `${error}. Correct workflow_return only; do not redo the task.${correction}`,
-            },
-          ],
-          isError: true,
-        };
-      }
-      accepted = value as string;
-      return {
-        content: [
-          {
-            type: "text",
-            text: "Choice accepted. Finish normally; success is committed only after this child completes.",
-          },
-        ],
-        details: { accepted: true, attempts },
-      };
+      const error = workflowReturnValueError(input.value, contract);
+      executions.set(id, JSON.stringify(input));
+      return error === undefined
+        ? {
+            content: [{ type: "text", text: "Choice submitted. Waiting for child completion." }],
+            details: { accepted: true, attempts: attempts + 1 },
+            terminate: true,
+          }
+        : {
+            content: [{ type: "text", text: error + ". Correct workflow_return only. " + correction }],
+            details: { accepted: false, attempts: attempts + 1 },
+            isError: true,
+            terminate: true,
+          };
     },
   };
+
+  function finish({ message, toolResults }: AgentTurnContext) {
+    if (decision?.status === "failed") return end;
+    if (!pending) return fail("Unexpected choice turn completion");
+    pending = false;
+    if (message.stopReason === "aborted") return fail("Choice cancelled", "cancelled");
+    if (message.stopReason === "error") return fail(message.errorMessage ?? "Choice provider failed", "provider-error");
+    if (message.stopReason === "length") return fail("Truncated choice response", "output-incomplete");
+    if (message.stopReason !== "stop" && message.stopReason !== "toolUse") return fail("Unknown choice stop reason");
+    const calls = toolCalls(message);
+    if (admission !== undefined && admission !== submittedBatch(calls))
+      return fail("Host changed the submitted batch", "output-refused");
+    const returns = calls.filter((c) => c.name === tool.name);
+    if (!returns.length && calls.length && phase === "research") {
+      if (executions.size) return fail("Unexpected return outside the submitted batch");
+      return;
+    }
+    attempts++;
+    const results = new Map(toolResults.map((r) => [r.toolCallId, r]));
+    if (
+      results.size !== calls.length ||
+      toolResults.length !== calls.length ||
+      new Set(calls.map((c) => c.id)).size !== calls.length ||
+      calls.some((c) => typeof c.id !== "string" || !c.id.trim() || results.get(c.id)?.toolName !== c.name)
+    )
+      return fail("Missing or ambiguous choice tool identity");
+    if (!returns.length) {
+      if (executions.size || toolResults.some((r) => r.isError !== true))
+        return fail("Unexpected tool execution during choice correction");
+      if (calls.length) return reject("work-during-repair", "Only workflow_return is available during correction");
+      return reject("missing-return", "workflow_return was not called");
+    }
+
+    const first = returns[0]!.arguments;
+    if (
+      returns.length > 1 &&
+      returns.some((c) => !hasValue(c.arguments) || !hasValue(first) || c.arguments.value !== first.value)
+    )
+      return fail("Conflicting workflow_return proposals", "output-contract-conflict");
+    if (returns.length !== calls.length) {
+      if (executions.size || toolResults.some((r) => !r.isError)) return fail("Mixed choice batch was not blocked");
+      return reject("mixed-tools", "Submit workflow_return without work tools");
+    }
+    if (!hasValue(first)) {
+      if (executions.size || toolResults.some((r) => r.isError !== true)) return fail("Malformed return was executed");
+      return reject("invalid-arguments", "Provide exactly { value: ... }");
+    }
+    if (executions.size !== returns.length || returns.some((c) => !executions.has(c.id)))
+      return fail("Return tool was refused or did not execute as requested", "output-refused");
+    if (returns.some((c) => executions.get(c.id) !== JSON.stringify(c.arguments)))
+      return fail("Host changed the submitted choice", "output-refused");
+    const error = workflowReturnValueError(first.value, contract);
+    // Pi turns a thrown result hook into an error too. Only our own intact rejection
+    // can spend an attempt. Treat a missing or altered final disposition as a host failure.
+    for (const result of toolResults) {
+      const details = result.details;
+      if (
+        !details ||
+        typeof details !== "object" ||
+        !("accepted" in details) ||
+        !("attempts" in details) ||
+        details.accepted !== (error === undefined) ||
+        details.attempts !== attempts ||
+        result.isError !== (error !== undefined)
+      )
+        return fail("Return tool failed after submission", "output-refused");
+    }
+    if (error !== undefined) {
+      return reject("nonmember", error);
+    }
+
+    decision = { status: "accepted", text: JSON.stringify(first.value), attempts, toolName: tool.name };
+    phase = "closed";
+    return end;
+  }
+
   const acceptance: AgentResponseAcceptance = {
-    toolNames: ["workflow_return"],
+    toolNames: [tool.name],
     bindToolRestriction(restrict) {
       narrowTools = restrict;
     },
+    choiceTurn: {
+      get repairing() {
+        return phase === "repair";
+      },
+      denied() {
+        fail("Tool execution denied by the host", "output-refused");
+      },
+      observationLost() {
+        fail("Choice tool or admission hooks lost");
+      },
+      beforeRequest(_context, budget) {
+        if (phase === "closed" || pending) {
+          fail("Unexpected continuation after choice submission");
+          throw new Error("Unexpected continuation after choice submission");
+        }
+        if (budget?.maxToolCalls !== undefined && budget.ledger.toolCalls >= budget.maxToolCalls) {
+          fail("No tool calls remain to submit a choice", "tool-call-budget");
+          throw new Error("No tool calls remain to submit a choice");
+        }
+        if (budget?.maxTurns !== undefined && requests >= budget.maxTurns) {
+          fail("Choice exhausted the assistant turn budget", "assistant-turn-budget");
+          throw new Error("Choice exhausted the assistant turn budget");
+        }
+        requests++;
+        pending = true;
+        admission = undefined;
+        executions.clear();
+      },
+      beforeTool(context) {
+        const { assistantMessage, toolCall } = context as BeforeToolCallContext;
+        const batch = toolCalls(assistantMessage);
+        admission ??= submittedBatch(batch);
+        const submitting = batch.some((c) => c.name === tool.name);
+        if (
+          !pending ||
+          phase === "closed" ||
+          ((submitting || phase === "repair") && batch.some((c) => c.name !== tool.name))
+        )
+          return { block: true, reason: "Only workflow_return may run in a choice submission", terminate: true };
+        if (toolCall.name === tool.name && !submitting) {
+          fail("Return call missing from its batch");
+          return { block: true, reason: "Invalid return batch", terminate: true };
+        }
+        return undefined;
+      },
+      finishTurn(context) {
+        return finish(context as AgentTurnContext);
+      },
+      openRepair() {
+        if (decision?.status !== "retry") throw new Error("No choice repair requested");
+        decision = undefined;
+        phase = "repair";
+      },
+    },
     inspect() {
-      if (failure !== undefined)
-        return {
+      return (
+        decision ?? {
           status: "failed",
-          reason: failure,
-          failureCause: accepted === undefined ? "output-contract-exhausted" : "output-contract-conflict",
-        };
-      if (accepted !== undefined)
-        return { status: "accepted", text: JSON.stringify(accepted), attempts, toolName: "workflow_return" };
-      // An invalid tool call has already spent an attempt. A turn with no call spends one here.
-      if (lastError === "workflow_return was not called") attempts += 1;
-      reject(lastError);
-      if (failure !== undefined)
-        return { status: "failed", reason: failure, failureCause: "output-contract-exhausted" };
-      const prompt = `${lastError}. Call workflow_return with the corrected choice only. Reuse your existing evidence; do not perform the task again.${correction}`;
-      lastError = "workflow_return was not called";
-      return { status: "retry", prompt };
+          reason: "Missing completed choice turn",
+          failureCause: "output-protocol-unknown",
+        }
+      );
     },
   };
   return { tool, acceptance };

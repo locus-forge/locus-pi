@@ -4,7 +4,130 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+## [0.16.4-next.1] - 2026-12-26
+
 ### Added
+
+- Ask a follow-up in a separate, temporary chat with `/side`, `/btw` or `/btv`.
+  Use F2 or the Agents menu to switch conversations while replies continue.
+  In the side chat, `/close` discards the chat and returns to main.
+- Inspect a workflow before launch, follow its progress and review agent
+  conversations in the HTML viewer with `/workflows view`.
+
+### Changed
+
+- Development and release checks now use Pi 1.11.0. The minimum supported Pi
+  version remains 1.3.0.
+
+## [0.16.4-next.0] - 2026-12-19
+
+### Added
+
+- Install previews with `npm install @locus-forge/locus-pi@next`. A manual
+  GitHub Actions release packages a specific `dev` commit. The default
+  installation continues to follow the stable `latest` channel.
+
+### Changed
+
+- Automatic GitHub checks for `dev` now focus on branch policy, manifests
+  and release metadata. The local pre-push hook runs the full test suite.
+  The full GitHub checks still run for `main` and stable publication.
+
+## [0.16.3] - 2026-12-19
+
+### Changed
+
+- Stable releases can now publish the tested package directly from GitHub
+  Actions through npm trusted publishing. The release workflow checks the
+  version and annotated tag against `main` and publishes with provenance.
+
+## [0.16.2] - 2026-12-16
+
+### Fixed
+
+- A valid workflow choice ends the turn without a closing model reply.
+  The runtime blocks work submitted alongside `workflow_return` and allows
+  one correction in the same session.
+- After two rejected answers, a choice raises `WorkflowAgentExecutionError`
+  unless the caller set `choiceFallback` to a declared option. Listing
+  `blocked` alone sets no default. Tool failures, conflicting answers,
+  cancellation and exhausted budgets still stop the call.
+- The run journal ties rejections and the final decision to the same
+  `callId`. Check `choiceDecision.source` to distinguish a model choice
+  from a fallback.
+- The development checkout uses `semver` 7.8.6 for the Pi 1.10.0 SDK.
+  Other projects can apply the [root overrides](docs/getting-started.md#development-dependency-graph-and-release-consumer-verification).
+
+### Changed
+
+- Resuming an older run can repeat a choice and the steps that follow it.
+  Review earlier side effects before resuming.
+
+### Added
+
+- The [named-review example](docs/workflows/source-shape.md#keep-each-reviewer-in-a-separate-module)
+  shows how to run two reviewers in parallel, each in its own module.
+- Contributors can explicitly run `npm run test:live` with a replaceable
+  model to check three choice outcomes. Normal checks make no paid calls.
+
+## [0.16.1] - 2026-12-15
+
+### Changed
+
+- Development and release checks now run against Pi 1.10.0. The minimum
+  supported Pi version remains 1.3.0.
+
+### Fixed
+
+- The `live-smoke` workflow asks each child to list files with an available
+  tool. Pi's default tools can complete the check without `find`.
+- The development checkout uses `minimatch` 11.0.13 for the Pi 1.10.0 SDK.
+  Other npm projects need their own [root override](docs/getting-started.md#development-dependency-graph-and-release-consumer-verification).
+
+## [0.16.0] - 2026-12-05
+
+### Added
+
+- Added `/sessions` and a unified `Sessions` tab beside `Agents` in the Command
+  Center to browse, filter, preview, read, and explicitly resume saved native Pi
+  sessions for the current folder (including custom `--session-dir` locations).
+- Added a read-only JSONL branch preview and full transcript viewer
+  (`Enter` with `NativeAgentConversation`) showing first prompt, last prompt,
+  last reply, project/folder context, relative and exact timestamps, model,
+  branch message count, and compaction markers without modifying session files.
+- Added guarded explicit resume (`R`) that releases `AgentTerminalLease` before
+  calling `switchSession`, refuses switching while parent/child/workflow work is
+  active, and confirms before closing idle retained child agents.
+- Added `Shift+Tab`, `[` / `]`, and `1` / `2` tab switching in Command Center
+  while preserving `Tab` for pane focus and keeping `/ps` and `/ps <target>`
+  behavior unchanged.
+
+## [0.15.2] - 2026-12-04
+
+### Changed
+
+- Development and SDK checks now use Pi 1.8.0 (the supported Pi host floor
+  remains `>=1.3.0`), and the obsolete Pi 1.4.0 `undici` and `minimatch` root
+  overrides are removed.
+- Clarified workflow planning, authoring handoff, and failed-run inspection
+  guidance in the packaged documentation and workflow-creation skills.
+
+### Fixed
+
+- Updated custom UI component `render()` signatures to match Pi 1.8.0's
+  `readonly string[]` TUI `Component` contract.
+- Preserved `locus-json-subset-v1` grapheme-cluster string `maxLength`
+  acceptance on Pi 1.8.0's code-point `@earendil-works/pi-schema` tool
+  validator without altering wire schemas, transcripts, or raw evidence.
+
+## [0.15.1] - 2026-11-23
+
+### Added
+
+- Projects can set the per-session `spawn_agent` concurrency limit in
+  `.locus-pi/config.toml`. The default is four. Extra assignments queue.
+- The settings reference lists project files, workflow budgets, and the
+  settings managed by Pi.
 
 - `/clean` starts an empty Pi session with the current model and thinking level.
 - `/workflows doctor` checks, installs, repairs, and removes the packaged
@@ -20,6 +143,8 @@ User-visible changes to the public package.
 
 ### Fixed
 
+- Background `spawn_agent` batches deliver one summary of successful and
+  failed assignments to the main conversation after the queue drains.
 - Skill installation and removal no longer change entries the package did not
   create. A foreign file at a temporary name, a replaced link, or a folder shared
   through an alias between hosts or scopes is preserved and reported.
