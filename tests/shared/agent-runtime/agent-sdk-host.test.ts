@@ -1,3 +1,4 @@
+import { choiceHooks, submitChoices } from "../../fixtures/workflow-return-acceptance.js";
 import { mkdtempSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -22,8 +23,8 @@ import {
   elapsedSinceStart,
   formatDuration,
   formatModelBadge,
-} from "../../../extensions/_shared/agent-runtime/agent-live-panel.js";
-import { buildAgentSystemPrompt } from "../../../extensions/_shared/agent-runtime/agent-system-prompt.js";
+} from "../../../extensions/_shared/agent-runtime/ui/live-panel.js";
+import { buildAgentSystemPrompt } from "../../../extensions/_shared/agent-runtime/prompt/agent-execution-prompt.js";
 import type { AgentRunRequest } from "../../../extensions/_shared/agent-runtime/agent-runner.js";
 import type { AgentDefinition } from "../../../extensions/_shared/agent-runtime/agents.js";
 import type { ThinkingLevel } from "../../../extensions/_shared/host/pi-api.js";
@@ -1176,20 +1177,18 @@ describe("agent SDK session executor (insurance, not proof)", () => {
   });
 
   it("keeps exactly the return tool on a tool-free choice child and accepts its receipt", async () => {
-    // A tool-free child that must return a choice still needs the ONE return tool. The
-    // return tool performs no external effect — it records the declared choice — so keeping
-    // it registered does not make the child able to act, and the readback below still
-    // proves it has nothing else.
-    const { normalizeWorkflowReturnContract } =
-      await import("../../../extensions/workflows/runtime/workflow-return.js");
-    const { createWorkflowReturnController } = await import("../../../extensions/workflows/runtime/workflow-return.js");
+    // The return tool alone lets a tool-free child submit a choice without external effects.
+    const { normalizeWorkflowReturnContract } = await import("../../../extensions/workflows/runtime/dsl/return.js");
+    const { createWorkflowReturnController } = await import("../../../extensions/workflows/runtime/dsl/return.js");
     const contract = normalizeWorkflowReturnContract({ choices: ["the panel verdict", "no verdict"] });
     const { tool, acceptance } = createWorkflowReturnController(contract);
     let active: string[] = [tool.name];
     let prompts = 0;
     let listener: ((event: SdkAgentSessionEventLike) => void) | undefined;
     const exportDir = tmpReportsDir();
+    const agent = choiceHooks();
     const session: SdkAgentSessionLike = {
+      agent,
       sessionId: "sdk-child",
       subscribe(fn) {
         listener = fn;
@@ -1201,7 +1200,7 @@ describe("agent SDK session executor (insurance, not proof)", () => {
         prompts += 1;
         listener?.({ type: "turn_start" });
         listener?.({ type: "tool_execution_start", toolName: tool.name, toolCallId: "t1" });
-        await tool.execute("t1", { value: "the panel verdict" }, new AbortController().signal);
+        await submitChoices(agent, tool, ["the panel verdict"], "p");
         listener?.({ type: "agent_end", willRetry: false });
       },
       getSessionStats: () => ({ sessionId: "sdk-child", toolCalls: 1, toolResults: 1 }),
@@ -1212,7 +1211,7 @@ describe("agent SDK session executor (insurance, not proof)", () => {
       },
       exportToJsonl(outputPath) {
         const target = outputPath ?? path.join(exportDir, "session.jsonl");
-        writeFileSync(target, "{}\n", "utf8");
+        writeFileSync(target, JSON.stringify({ type: "session", id: "sdk-child" }) + "\n", "utf8");
         return target;
       },
       dispose: vi.fn(),

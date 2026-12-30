@@ -17,12 +17,12 @@ import { agentLiveStore } from "../../../../extensions/_shared/agent-runtime/age
 import {
   createWorkflowAgentRunner,
   WorkflowAgentUnavailableError,
-} from "../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
+} from "../../../../extensions/workflows/runtime/agent/bridge.js";
 import {
   createWorkflowJournalSink,
   readWorkflowRunJournalState,
   readWorkflowRunSummary,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import { workflowRunArtifactsDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {
   WorkflowRunDeadlineError,
@@ -31,7 +31,7 @@ import {
   type WorkflowAgentResult,
 } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
-import type { WorkflowReplayController } from "../../../../extensions/workflows/runtime/workflow-replay.js";
+import type { WorkflowReplayController } from "../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { createHarness } from "../../../test-harness.js";
 import {
   bridgeProject,
@@ -123,6 +123,7 @@ describe("agent failure cause — bridge", () => {
       createExecutor: (): AgentExecutor => ({
         async run(request, signal) {
           children += 1;
+          controller.abort({ kind: "operator_stop" }); // after startup; startup cancellation is tested separately
           await new Promise<void>((resolve) => {
             if (signal.aborted) resolve();
             else signal.addEventListener("abort", () => resolve(), { once: true });
@@ -154,7 +155,6 @@ describe("agent failure cause — bridge", () => {
       attempts: 2,
       timeoutMs: 20,
     });
-    setTimeout(() => controller.abort({ kind: "operator_stop" }), 5);
 
     await expect(pending).rejects.toThrow(/run cancelled by operator/u);
     expect(children).toBe(1);
@@ -1024,14 +1024,14 @@ describe("agent attempts — one choice call is one physical child", () => {
     // A transport retry that leaked into a shape budget would re-ask a child that ANSWERED,
     // the one thing the retry must never do. Call, physical attempt and shaped output are
     // separate owners now, so this pins the read to the call module by NAME across all five.
-    const modules = ["workflow-agent-call.ts", "workflow-agent-attempt.ts", "workflow-agent-contract.ts", "workflow-runtime.ts", "workflow-agent-output.ts"]; // prettier-ignore
+    const modules = ["agent/call.ts", "agent/attempt.ts", "agent/contract.ts", "workflow-runtime.ts", "agent/output.ts"]; // prettier-ignore
     const sourceOf = (name: string): string =>
       readFileSync(path.join(process.cwd(), "extensions", "workflows", "runtime", name), "utf8");
     const logicalStart = sourceOf(modules[0]!)
       .split("\n")
       .findIndex((line) => line.includes("async function runAgentAttempt("));
     expect(logicalStart, "expected the logical call to own runAgentAttempt").toBeGreaterThanOrEqual(0);
-    expect(sourceOf("workflow-agent-attempt.ts")).toContain("async function runPhysicalAgentAttempt(");
+    expect(sourceOf("agent/attempt.ts")).toContain("async function runPhysicalAgentAttempt(");
 
     // Read exactly once across every module of the agent call, inside the logical call.
     const optionRead = /\bopts\??\.attempts\b/u;

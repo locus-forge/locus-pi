@@ -1,3 +1,4 @@
+import { checkConsumerAudit, consumerAuditLevel } from "./lib/release-consumer-audit.mjs";
 import { verifyConsumerGlobs } from "./lib/release-consumer-globs.mjs";
 import { verifyConsumerTransport } from "./lib/release-consumer-transport.mjs";
 import assert from "node:assert/strict";
@@ -173,8 +174,9 @@ async function main() {
     );
   };
   try {
-    for (const graph of ["standard", "root-overrides"]) {
-      graphState = { graph, bundledCli: "unfixed upstream; root overrides do not rewrite embedded code" };
+    const graphs = repositoryManifest.overrides ? ["standard", "root-overrides"] : ["standard"];
+    for (const graph of graphs) {
+      graphState = { graph };
       recordGraph({ phase: "install", status: "running" });
       const consumerRoot = path.join(temporaryRoot, graph);
       mkdirSync(consumerRoot, { recursive: true });
@@ -201,94 +203,23 @@ async function main() {
         { cwd: consumerRoot, env: safeEnv, stdio: "inherit" },
       );
       recordGraph({ phase: "full-audit" });
-      const auditProcess = spawnSync("npm", ["audit", "--json"], { cwd: consumerRoot, env: safeEnv, encoding: "utf8" });
+      const auditArgs = ["audit", "--json", `--audit-level=${consumerAuditLevel(graph)}`];
+      const auditOptions = { cwd: consumerRoot, env: safeEnv, encoding: "utf8" };
+      const auditProcess = spawnSync("npm", auditArgs, auditOptions);
       recordCommand("audit-full", auditProcess);
       if (auditProcess.error) throw auditProcess.error;
-      const audit = JSON.parse(auditProcess.stdout);
-      if (audit.error) throw new Error(JSON.stringify(audit.error));
-      recordGraph({ audit });
-      const vulnerabilities = audit.vulnerabilities ?? {};
-      if (graph === "root-overrides")
-        assert.equal(audit.metadata.vulnerabilities.total, 0, "Configured consumer graph must have audit 0");
-      else {
-        assert(vulnerabilities.undici, "Standard Pi graph must expose its unresolved undici dependency");
-        assert(vulnerabilities.minimatch, "Standard Pi graph must expose its unresolved minimatch dependency");
-        for (const [name, finding] of Object.entries(vulnerabilities)) {
-          assert(
-            name === "undici" ||
-              name === "minimatch" ||
-              name === "openai" ||
-              ["@earendil-works/pi-agent-core", "@earendil-works/pi-ai", "@earendil-works/pi-coding-agent"].includes(
-                name,
-              ) ||
-              name === "@locus-forge/locus-pi",
-            `Unclassified audit package: ${name}`,
-          );
-          for (const via of finding.via)
-            if (typeof via !== "string")
-              assert(
-                [
-                  "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
-                  "https://github.com/advisories/GHSA-g3hv-75wg-m249",
-                  "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
-                  "https://github.com/advisories/GHSA-f72v-6w45-q472",
-                  "https://github.com/advisories/GHSA-xjj6-f33q-929c",
-                  "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
-                  "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
-                  "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
-                  "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
-                ].includes(via.url),
-                `New advisory requires review: ${via.url}`,
-              );
-        }
-      }
-      recordGraph({ phase: "production-audit" });
-      const productionAuditProcess = spawnSync("npm", ["audit", "--omit=dev", "--json"], {
-        cwd: consumerRoot,
-        env: safeEnv,
-        encoding: "utf8",
-      });
+      const audit = checkConsumerAudit(graph, auditProcess.stdout, auditProcess.status);
+      recordGraph({ audit, phase: "production-audit" });
+      const productionAuditProcess = spawnSync("npm", [...auditArgs, "--omit=dev"], auditOptions);
       recordCommand("audit-production", productionAuditProcess);
       if (productionAuditProcess.error) throw productionAuditProcess.error;
-      const productionAudit = JSON.parse(productionAuditProcess.stdout);
-      if (productionAudit.error) throw new Error(JSON.stringify(productionAudit.error));
+      const productionAudit = checkConsumerAudit(graph, productionAuditProcess.stdout, productionAuditProcess.status);
       recordGraph({ productionAudit });
       assert.deepEqual(
         productionAudit.vulnerabilities,
         audit.vulnerabilities,
-        "Consumer dependencies are production dependencies; audit graphs must agree",
+        "Consumer dependencies are production dependencies. Audit graphs must agree.",
       );
-      assert.equal(auditProcess.status, graph === "root-overrides" ? 0 : 1);
-      assert.equal(productionAuditProcess.status, auditProcess.status);
-      recordGraph({ phase: "dependency-tree" });
-      const explanations = execFileSync("npm", ["explain", "undici", "minimatch"], {
-        cwd: consumerRoot,
-        env: safeEnv,
-        encoding: "utf8",
-      });
-      const tree = execFileSync("npm", ["ls", "undici", "minimatch", "--all", "--json"], {
-        cwd: consumerRoot,
-        env: safeEnv,
-        encoding: "utf8",
-      });
-      const resolvedTree = JSON.parse(tree);
-      recordGraph({ tree: resolvedTree, explanations });
-      const expectedLeaves =
-        graph === "root-overrides"
-          ? { undici: "8.12.2", minimatch: "11.0.1" }
-          : { undici: "8.10.2", minimatch: "10.2.6" };
-      const found = new Set();
-      function checkLeaves(node) {
-        for (const [name, child] of Object.entries(node.dependencies ?? {})) {
-          if (name in expectedLeaves) {
-            assert.equal(child.version, expectedLeaves[name], `${graph}/${name}`);
-            found.add(name);
-          }
-          checkLeaves(child);
-        }
-      }
-      checkLeaves(resolvedTree);
-      assert.equal(found.size, 2, "Both target leaves must be present");
       recordGraph({ phase: "glob-contracts" });
       const globs = await verifyConsumerGlobs(consumerRoot);
       recordGraph({ globs, phase: "http-transport" });

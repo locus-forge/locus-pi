@@ -1,9 +1,9 @@
 import type { ExtensionContext, ToolResult } from "../../_shared/host/pi-api.js";
 import { errorResult } from "../../_shared/host/pi-api.js";
-import { readWorkflowResumeWorkspaceIdentity } from "../runtime/workflow-run-resume.js";
+import { readWorkflowResumeWorkspaceIdentity } from "../runtime/lifecycle/run-resume.js";
 import { resolveNamedWorkflowWorkspacePath } from "../runtime/workflow-output.js";
 import { WORKFLOW_WORKSPACES_STORAGE_PREFIX } from "../runtime/workflow-run-layout.js";
-import { resolveWorkflowBudget, WORKFLOW_BUDGET_AXES } from "../runtime/workflow-budget.js";
+import { resolveWorkflowBudget, WORKFLOW_BUDGET_AXES } from "../runtime/dsl/budget.js";
 import { canonicalWorkflowJSON } from "../runtime/structured-results/schema.js";
 
 export const WORKFLOW_LAUNCH_CONFIRM_TIMEOUT_MS = 5 * 60 * 1000;

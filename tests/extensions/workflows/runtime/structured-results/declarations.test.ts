@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createWorkflowRuntime } from "../../../../../extensions/workflows/runtime/workflow-runtime.js";
-import { createWorkflowAgentOutput } from "../../../../../extensions/workflows/runtime/workflow-agent-output.js";
+import { createWorkflowAgentOutput } from "../../../../../extensions/workflows/runtime/agent/output.js";
 import type {
   WorkflowAgentAnyOptions,
   WorkflowAgentStructuredOptions,
-} from "../../../../../extensions/workflows/runtime/workflow-agent-contract.js";
+} from "../../../../../extensions/workflows/runtime/agent/contract.js";
 
 function declaration(options: unknown) {
   let calls = 0;

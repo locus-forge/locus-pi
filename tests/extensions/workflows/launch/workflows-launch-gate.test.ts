@@ -7,7 +7,7 @@ import workflows from "../../../../extensions/workflows/index.js";
 import * as runner from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { workflowConfirmationDetails } from "../../../../extensions/workflows/tool/workflow-tool.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import type { ThemeLike } from "../../../../extensions/_shared/host/pi-api.js";
 
 const renderTheme: ThemeLike = {
@@ -749,7 +749,7 @@ describe("/workflows run launch gate", () => {
       expect(result.details).not.toHaveProperty("primaryFile");
       expect(operatorText).not.toContain("legacy native outputs:");
       expect(operatorText).toContain("primary output:");
-      expect(operatorText).toContain("workflow-result.md");
+      expect(operatorText.replace(/\n│ /g, "")).toContain("workflow-result.md");
       expect(operatorText).toContain("UNTRUNCATED_TERMINAL_SENTINEL");
       const sentinelLine = operatorText.split("\n").find((line) => line.includes("UNTRUNCATED_TERMINAL_SENTINEL"));
       expect(sentinelLine).toBeDefined();

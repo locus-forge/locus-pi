@@ -37,7 +37,7 @@ import {
   standardDslBindings,
   standardLexicalBindings,
 } from "../source/workflow-source-bindings.js";
-import { standardBindingModel } from "../source/workflow-source-provenance.js";
+import { standardBindingModel } from "../source/provenance/analysis.js";
 import {
   standardStructuredDeclarations,
   workflowSourceInputSchema,

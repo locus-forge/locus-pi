@@ -1,4 +1,5 @@
 /** Native workspace confinement, fencing, checkpoints and navigation facade. */
+export { workflowRootDir } from "./workflow-run-layout.js";
 export {
   assertWorkflowWorkspaceDirPath,
   assertWorkflowPhysicalWorkspaceIdentity,
@@ -13,13 +14,13 @@ export {
   WORKFLOW_WORKSPACE_DIR_PATTERN,
   WORKFLOW_RUN_NAME_MAX_CHARS,
   WORKFLOW_RUN_NAME_PATTERN,
-} from "./workflow-workspace.js";
+} from "./location-state/workspace.js";
 export type {
   WorkflowWorkspaceDirectory,
   WorkflowWorkspaceDirectoryPath,
   WorkflowPrimaryFileReference,
   WorkflowWorkspaceReuseBinding,
-} from "./workflow-workspace.js";
+} from "./location-state/workspace.js";
 export {
   acquireWorkflowRootLease,
   assertWorkflowRootLease,
@@ -36,5 +37,5 @@ export {
   commitWorkflowCompletedCheckpoint,
   readWorkflowCompletedCheckpoint,
   writeWorkflowWorkspaceRunLink,
-} from "./workflow-workspace-state.js";
-export type { WorkflowCheckpointIdentity, WorkflowCompletedCheckpoint } from "./workflow-workspace-state.js";
+} from "./location-state/workspace-state.js";
+export type { WorkflowCheckpointIdentity, WorkflowCompletedCheckpoint } from "./location-state/workspace-state.js";

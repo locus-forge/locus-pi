@@ -21,7 +21,7 @@ import {
   type AppliedModelRoleState,
   type ModelRoleSelection,
 } from "./model-role-selector.js";
-import { currentModelRoleState, updateModelRoleStatus } from "./operator-surface.js";
+import { currentModelRoleState } from "./operator-surface.js";
 import { appendModelRoleEntry, recordModelRoleRuntimeEvent } from "./role-evidence.js";
 
 export async function applyModelRole(
@@ -149,7 +149,7 @@ export async function applyModelRole(
   });
 
   const succeeded = rolePersisted && hostApplySucceeded;
-  const appliedState = await updateModelRoleStatus(ctx, currentSelector, pi);
+  const appliedState = await currentModelRoleState(pi, ctx, currentSelector);
   const evidenceWarnings = [
     ...(lockReleaseError === undefined ? [] : [lockReleaseError]),
     ...(!customEntryAppended ? ["session evidence unavailable"] : []),

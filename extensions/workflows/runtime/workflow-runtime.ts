@@ -1,16 +1,16 @@
-import { snapshotWorkflowInput, prepareWorkflowTypedInput, type WorkflowInputValue } from "./workflow-input.js";
+import { snapshotWorkflowInput, prepareWorkflowTypedInput, type WorkflowInputValue } from "./dsl/input.js";
 import { immutableJSON } from "./structured-results/schema.js";
 /**
  * workflow-runtime.ts — DSL core (agent/fusion/phase/log) + journal mirror. The two
  * scheduling owners it composes sit beside it: the run's ONE execution budget — counter,
- * leaf-agent gate, deadline — in `workflow-execution-state.ts`, and `parallel()`/`pipeline()`
- * with their own per-group scheduler in `workflow-groups.ts`. Both moved out whole; every
+ * leaf-agent gate, deadline — in `dsl/execution-state.ts`, and `parallel()`/`pipeline()`
+ * with their own per-group scheduler in `dsl/groups.ts`. Both moved out whole; every
  * public name they took is re-exported below under the identifier it has always had. The
  * RESULT-MODE half of `agent()` — declaration dispatch, removed-option refusals and choice
- * acceptance from the confirmed `workflow_return` receipt — is `workflow-agent-output.ts`,
+ * acceptance from the confirmed `workflow_return` receipt — is `agent/output.ts`,
  * composed the same way, and
  * `fusion()` — the panel's declaration, its member and judge prompts, and the order its
- * legs run in — is `workflow-fusion.ts`, which composes the `agent()` below rather than
+ * legs run in — is `dsl/fusion.ts`, which composes the `agent()` below rather than
  * running anything of its own.
  *
  * Pure host-agnostic core. Talks to agents ONLY through an injected WorkflowAgentRunner.
@@ -21,53 +21,39 @@ import { immutableJSON } from "./structured-results/schema.js";
 // Public types
 // ---------------------------------------------------------------------------
 
-import { formatWorkflowBudgetRaise, formatWorkflowBudgetStop, type WorkflowBudget } from "./workflow-budget.js";
-import type { WorkflowRunSummary } from "./workflow-journal-format.js";
-import type { WorkflowReplayController } from "./workflow-replay.js";
-import type { WorkflowResourceLoader } from "./workflow-resources.js";
-import type { WorkflowWorkspaceManager } from "./workflow-worktree.js";
+import { formatWorkflowBudgetRaise, formatWorkflowBudgetStop, type WorkflowBudget } from "./dsl/budget.js";
+import type { WorkflowReplayController } from "./lifecycle/replay.js";
+import type { WorkflowResourceLoader } from "./scripts/resources.js";
+import type { WorkflowWorkspaceManager } from "./location-state/worktree.js";
 import type {
   WorkflowArtifactPorts,
   WorkflowArtifactRef,
   WorkflowBoundContinuation,
   WorkflowConsumedTextArtifact,
   WorkflowContinuationArtifact,
-  WorkflowContinuationJournal,
-} from "./workflow-artifacts.js";
+} from "./records/artifacts.js";
 import {
   normalizeWorkflowAwaitOperatorDeclaration,
   type WorkflowAwaitOperatorDeclaration,
-  type WorkflowOperatorHandoffDeclaration,
-  type WorkflowOperatorQuestion,
-} from "./workflow-handoff-contract.js";
-import type { PermissionMode } from "../../_shared/agent-runtime/agents.js";
+} from "./outcome/handoff-contract.js";
 // Every value this core reaches for a CONTRACT is the fs-free half of a pair, never its
-// durable counterpart: operator handoff declarations come from `workflow-handoff-contract.ts`
-// and not `workflow-handoff.ts`, the returned-outcome classification `workflow-groups.ts`
-// performs comes from `workflow-outcome.ts` and not `workflow-result.ts`, and the closed
-// agent failure-cause list is read inside `workflow-agent-contract.ts`, whose own source has
+// durable counterpart: operator handoff declarations come from `outcome/handoff-contract.ts`
+// and not `outcome/handoff.ts`, the returned-outcome classification `dsl/groups.ts`
+// performs comes from `outcome/disposition.ts` and not `records/result.ts`, and the closed
+// agent failure-cause list is read inside `agent/contract.ts`, whose own source has
 // no imports at all. Rule 7 of `scripts/check-extension-layers.ts` verifies transitively, so
 // every module extracted below stays inside the same `node:fs`-free proof.
 export type { PermissionMode } from "../../_shared/agent-runtime/agents.js";
 
 // The journal EVENT CONTRACT — the line shape, every payload type it carries, and the
-// strict codec that reads one back — is owned by `workflow-journal-format.ts`, the same
-// lower-half split `workflow-artifact-format.ts` makes for the artifact index. This core
+// strict codec that reads one back — is owned by `records/journal-format.ts`, the same
+// lower-half split `records/artifact-format.ts` makes for the artifact index. This core
 // writes lines against those types, so the edge is type-only in both directions: the
 // format module never imports this one, and nothing it reaches enters this module's value
 // closure, which rule 7 of `scripts/check-extension-layers.ts` still holds to `node:fs`-free.
 // The names are re-exported one by one under the identifiers callers have always imported
 // from here, so the move is invisible to every importer.
-import type {
-  WorkflowAgentChildTrace,
-  WorkflowAgentFailureCause,
-  WorkflowFusionMode,
-  WorkflowJournalLine,
-  WorkflowJournalSink,
-  WorkflowSchemaValidation,
-  WorkflowUsage,
-  WorkspaceMode,
-} from "./workflow-journal-format.js";
+import type { WorkflowJournalLine, WorkflowJournalSink } from "./records/journal-format.js";
 export type {
   WorkflowAgentChildTrace,
   WorkflowAgentFailureCause,
@@ -79,33 +65,33 @@ export type {
   WorkflowSchemaValidation,
   WorkflowUsage,
   WorkspaceMode,
-} from "./workflow-journal-format.js";
+} from "./records/journal-format.js";
 
 export type {
   WorkflowAwaitOperatorDeclaration,
   WorkflowOperatorHandoffDeclaration,
   WorkflowOperatorQuestion,
-} from "./workflow-handoff-contract.js";
+} from "./outcome/handoff-contract.js";
 
 // The RUN-level execution budget — the one fresh-invocation counter, the one leaf-agent
 // concurrency gate, the one deadline, and the two typed refusals those axes raise — is owned
-// by `workflow-execution-state.ts`. `workflow-runner.ts` creates exactly ONE of those objects
+// by `dsl/execution-state.ts`. `workflow-runner.ts` creates exactly ONE of those objects
 // per root run and hands the same object to this core and to every saved-child runtime.
 import {
   createWorkflowSharedExecutionState,
   WorkflowInvocationCapError,
   WorkflowRunDeadlineError,
   type WorkflowSharedExecutionState,
-} from "./workflow-execution-state.js";
+} from "./dsl/execution-state.js";
 export {
   createWorkflowSharedExecutionState,
   WorkflowInvocationCapError,
   WorkflowRunDeadlineError,
-} from "./workflow-execution-state.js";
-export type { WorkflowSharedExecutionState } from "./workflow-execution-state.js";
+} from "./dsl/execution-state.js";
+export type { WorkflowSharedExecutionState } from "./dsl/execution-state.js";
 
 // `parallel()` / `pipeline()` — branch identity, the PER-GROUP scheduler, the fail-closed
-// barrier and the typed partial result it raises — are owned by `workflow-groups.ts`. That
+// barrier and the typed partial result it raises — are owned by `dsl/groups.ts`. That
 // scheduler is NOT the leaf gate above: it bounds the width of one group operation, which is
 // exactly why a nested `dsl.agent()` inside a wrapper cannot deadlock against leaf slots.
 // This core keeps the DSL assembly and hands the agent call a read-only view of branch identity.
@@ -114,8 +100,8 @@ import {
   type WorkflowGroupExecution,
   type WorkflowParallelOptions,
   type WorkflowStage,
-} from "./workflow-groups.js";
-export { WORKFLOW_GROUP_FAILURE, WorkflowGroupFailureError, workflowGroupFailureEnvelope } from "./workflow-groups.js";
+} from "./dsl/groups.js";
+export { WORKFLOW_GROUP_FAILURE, WorkflowGroupFailureError, workflowGroupFailureEnvelope } from "./dsl/groups.js";
 export type {
   WorkflowBranchFailure,
   WorkflowGroupEnvelopeSlot,
@@ -124,26 +110,26 @@ export type {
   WorkflowGroupSlot,
   WorkflowParallelOptions,
   WorkflowStage,
-} from "./workflow-groups.js";
+} from "./dsl/groups.js";
 
 // ONE agent call is two owners, and this core composes them rather than containing them.
 //
-// `workflow-agent-contract.ts` holds the shared vocabulary — request, result, callsite
+// `agent/contract.ts` holds the shared vocabulary — request, result, callsite
 // options, the closed failure-cause reading, every typed refusal and the pure identity
-// projections — so the two owners and `workflow-agent-bridge.ts` agree on one definition of
+// projections — so the two owners and `agent/bridge.ts` agree on one definition of
 // each without importing this composition root.
 //
-// `workflow-agent-call.ts` owns the LOGICAL call: the per-run ordinal, the `(phase,label)`
+// `agent/call.ts` owns the LOGICAL call: the per-run ordinal, the `(phase,label)`
 // occurrence map, the live-row slot claim, the canonical request key, the replay envelope
-// and the transport-retry loop. `workflow-agent-attempt.ts` owns ONE PHYSICAL child: the
+// and the transport-retry loop. `agent/attempt.ts` owns ONE PHYSICAL child: the
 // invocation charge, its `callId`, the leaf permit, the journal pair and evidence adoption.
 // The split is what keeps a retry of one call from ever reading as two calls.
 //
 // Every public name they took is re-exported below under the identifier it has always had,
 // and both are value-imported here, so rule 7 of `scripts/check-extension-layers.ts` holds
 // them to this core's `node:fs`-free proof transitively.
-import { createWorkflowAgentAttempt } from "./workflow-agent-attempt.js";
-import { createWorkflowAgentCall } from "./workflow-agent-call.js";
+import { createWorkflowAgentAttempt } from "./agent/attempt.js";
+import { createWorkflowAgentCall } from "./agent/call.js";
 import {
   normalizeMaxToolCalls,
   normalizeMaxTurns,
@@ -155,10 +141,8 @@ import {
   type WorkflowAgentOptions,
   type WorkflowAgentPreflight,
   type WorkflowAgentReportOptions,
-  type WorkflowAgentRequest,
-  type WorkflowAgentResult,
   type WorkflowAgentRunner,
-} from "./workflow-agent-contract.js";
+} from "./agent/contract.js";
 import type { WorkflowReadonlyJSONValue, WorkflowSchemaResult } from "./structured-results/types.js";
 export {
   SchemaValidationError,
@@ -167,7 +151,7 @@ export {
   WorkflowAgentSlotConflictError,
   WorkflowOutputCapabilityError,
   workflowSlotKey,
-} from "./workflow-agent-contract.js";
+} from "./agent/contract.js";
 export type {
   WorkflowAgentStructuredOptions,
   WorkflowJSONSchema,
@@ -180,12 +164,12 @@ export type {
   WorkflowAgentRequest,
   WorkflowAgentResult,
   WorkflowAgentRunner,
-} from "./workflow-agent-contract.js";
+} from "./agent/contract.js";
 export type { WorkflowReadonlyJSONValue, WorkflowSchemaResult } from "./structured-results/types.js";
 
-// Result declaration and receipt acceptance belong to workflow-agent-output.ts;
-// logical identity and physical retries belong to workflow-agent-call.ts.
-import { createWorkflowAgentOutput } from "./workflow-agent-output.js";
+// Result declaration and receipt acceptance belong to agent/output.ts;
+// logical identity and physical retries belong to agent/call.ts.
+import { createWorkflowAgentOutput } from "./agent/output.js";
 
 export class WorkflowRunWorkspaceRemovedError extends Error {
   readonly code = "WORKFLOW_RUN_WORKSPACE_REMOVED";
@@ -219,7 +203,7 @@ export function workflowOperatorInputForbiddenError(reason: string): string {
 }
 
 // Fusion — the panel's declaration, its member and judge prompts, and the order its legs
-// run in — is owned by `workflow-fusion.ts`. It is a COMPOSITION of calls this DSL already
+// run in — is owned by `dsl/fusion.ts`. It is a COMPOSITION of calls this DSL already
 // makes rather than a second execution path, so it reaches the run only through named
 // ports this root hands it: the same `agent()`, the same group scheduler, the same
 // reservation and the same journal. It never imports this composition root and creates no
@@ -228,8 +212,8 @@ export function workflowOperatorInputForbiddenError(reason: string): string {
 // transitively. Every public name it took is re-exported below under the identifier it has
 // always had, so `fusion/runner.ts`, `fusion/config.ts` and every script importer are
 // unaffected by the move.
-import { createWorkflowFusion, type WorkflowFusionOptions } from "./workflow-fusion.js";
-export { WORKFLOW_FUSION_MIN_MEMBERS } from "./workflow-fusion.js";
+import { createWorkflowFusion, type WorkflowFusionOptions } from "./dsl/fusion.js";
+export { WORKFLOW_FUSION_MIN_MEMBERS } from "./dsl/fusion.js";
 export type {
   WorkflowFusionCallLimits,
   WorkflowFusionContext,
@@ -237,7 +221,7 @@ export type {
   WorkflowFusionMember,
   WorkflowFusionModelSelector,
   WorkflowFusionOptions,
-} from "./workflow-fusion.js";
+} from "./dsl/fusion.js";
 
 export interface WorkflowDsl {
   agent<const Schema extends WorkflowJSONSchema>(
@@ -470,7 +454,6 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
 
-  let totalFusionCalls = 0;
   const journal = options.journal;
   const nowFn = options.now ?? (() => new Date().toISOString());
   const onEvent = options.onEvent;
@@ -490,18 +473,22 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
   });
   const currentPhase = (): string | undefined => groups.currentPhase();
 
-  function emit(line: WorkflowJournalLine): void {
+  function emit(line: WorkflowJournalLine, required = false): void {
+    // Saved choices require an acknowledged append. Other telemetry stays best effort.
+    const deciding = line.choiceDecision !== undefined;
+    if (deciding) options.signal?.throwIfAborted();
+    try {
+      journal?.write(line, required);
+    } catch (error) {
+      if (required) throw error;
+    }
     journalMirror.push(line);
     try {
-      journal?.write(line);
+      onEvent?.(required ? structuredClone(line) : line);
     } catch {
-      // never throw into the DSL
+      // A progress observer cannot replace the execution outcome.
     }
-    try {
-      onEvent?.(line);
-    } catch {
-      // never throw into the DSL
-    }
+    if (deciding) options.signal?.throwIfAborted();
   }
 
   /**
@@ -655,7 +642,7 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
   function agentDsl(prompt: string, opts?: WorkflowAgentOptions): Promise<string>;
   async function agentDsl(prompt: string, opts?: WorkflowAgentAnyOptions): Promise<string | WorkflowReadonlyJSONValue> {
     // Declaration dispatch, every refusal it fires, and the whole choice acceptance belong
-    // to `workflow-agent-output.ts`. This root only routes the declared result modes, so the
+    // to `agent/output.ts`. This root only routes the declared result modes, so the
     // plain call keeps returning the child's exact full text through the logical call.
     const mode = resultMode.dispatchWorkflowAgentShape(opts);
     if (mode === "structured") return resultMode.runStructuredAgent(prompt, opts as WorkflowAgentStructuredOptions);

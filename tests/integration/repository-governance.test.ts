@@ -6,9 +6,9 @@ import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { evaluatePullRequestPolicy } from "../../scripts/check-pull-request-policy.js";
-import { candidateFiles, repositoryProblems } from "../../scripts/check-repository.js";
-import { evaluateReleaseMetadata } from "../../scripts/check-release-metadata.js";
+import { evaluatePullRequestPolicy } from "../../scripts/checks/pull-request-policy.js";
+import { candidateFiles, repositoryProblems } from "../../scripts/checks/repository.js";
+import { evaluateReleaseMetadata } from "../../scripts/checks/release-metadata.js";
 
 const execFileAsync = promisify(execFile);
 const fixtureRoots: string[] = [];
@@ -177,3 +177,87 @@ async function gitFixture(files: Record<string, string>): Promise<string> {
   await execFileAsync("git", ["add", "--force", "."], { cwd: root });
   return root;
 }
+
+describe("directory topology", () => {
+  async function fixture(count: number) {
+    const files = Array.from({ length: count }, (_, i) => [`tests/file ${i}.ts`, "export {};\n"]);
+    const root = await gitFixture({
+      ...Object.fromEntries(files),
+      "tests/guide.Md": "Guide",
+      "tests/empty.ts": "",
+      "tests/subfolder/nested.ts": "nested",
+      ".locus-topology.toml": 'schema = "locus.topology.v1"\nexclude_paths = [".locus/**"]\n',
+    });
+    const git = (...args: string[]) => execFileAsync("git", args, { cwd: root });
+    await git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "base",
+    );
+    const bin = path.join(root, "bin");
+    await mkdir(bin);
+    const { stdout } = await execFileAsync("which", ["git"]);
+    await symlink(stdout.trim(), path.join(bin, "git"));
+    const script = path.resolve("scripts/checks/topology.mjs");
+    const run = (base = "HEAD") =>
+      execFileAsync(process.execPath, [script], {
+        cwd: root,
+        env: { ...process.env, LOCUS_TOPOLOGY_BASE: base, PATH: bin },
+      });
+    return { root, git, run, cli: path.join(bin, "locus") };
+  }
+
+  it("blocks the eighth meaningful file with or without Locus, including visible untracked paths", async () => {
+    const { root, git, run, cli } = await fixture(7);
+    await mkdir(path.join(root, ".locus/.state"), { recursive: true });
+    for (let i = 0; i < 8; i++) await writeFile(path.join(root, ".locus/.state", String(i)), "local");
+    await symlink("file 0.ts", path.join(root, "tests", "alias.ts"));
+    await run();
+    const eighth = path.join(root, "tests", "new\nfile.json");
+    await writeFile(eighth, "{}");
+    await expect(run()).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/tests.*8/) });
+    await git("add", "tests");
+    await symlink(process.execPath, cli);
+    await writeFile(path.join(root, "topology"), "process.exit(0)");
+    await expect(run()).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/tests.*8/) });
+    await unlink(path.join(root, "tests/file 0.ts"));
+    await run();
+  });
+
+  it("allows reductions and replacements in existing debt but rejects further growth", async () => {
+    const { root, run } = await fixture(9);
+    await run();
+    await unlink(path.join(root, "tests/file 1.ts"));
+    await run();
+    await writeFile(path.join(root, "tests/a.ts"), "a");
+    await run();
+    await writeFile(path.join(root, "tests/b.ts"), "b");
+    await expect(run()).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/tests.*10/) });
+  });
+
+  it("rejects a missing base and propagates an installed checker's failure", async () => {
+    const { root, run, cli } = await fixture(7);
+    await expect(run("--octopus")).rejects.toThrow();
+    await expect(run("")).rejects.toThrow();
+    await expect(run("no-such-base")).rejects.toThrow();
+    await writeFile(cli, "not executable");
+    await expect(run()).rejects.toMatchObject({ stderr: expect.stringContaining("EACCES") });
+    await unlink(cli);
+    await symlink("absent-locus", cli);
+    await expect(run()).rejects.toMatchObject({ stderr: expect.stringContaining("ENOENT") });
+    await unlink(cli);
+    // Node runs the first argument as a script, so the stub checks the complete command.
+    await symlink(process.execPath, cli);
+    await writeFile(
+      path.join(root, "topology"),
+      'process.exit(process.argv.slice(2).join(" ") === "check --base HEAD" ? 19 : 0)',
+    );
+    await expect(run()).rejects.toMatchObject({ code: 19 });
+  });
+});

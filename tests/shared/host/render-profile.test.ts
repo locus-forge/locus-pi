@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coerceTheme, resolveRenderProfile } from "../../../extensions/_shared/host/render-profile.js";
+import { coerceTheme, resolveRenderProfile } from "../../../extensions/_shared/host/render/profile.js";
 
 describe("resolveRenderProfile", () => {
   it("defaults calm off in a plain Linux environment", () => {

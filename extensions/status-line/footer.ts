@@ -1,23 +1,23 @@
 import { activityStore, renderActivityStrip } from "../_shared/agent-runtime/activity-store.js";
 import {
+  SIDE_CHAT_STATUS,
   renderStatusLines,
   paintStatusLines,
   formatStatusCwd,
   defaultControlHints,
   type CompactionDisplayState,
   type StatusLineSnapshot,
-} from "../_shared/agent-runtime/status-line-render.js";
+} from "../_shared/agent-runtime/ui/status-line-render.js";
 export {
   renderStatusLines,
   defaultControlHints,
   type CompactionDisplayState,
   type StatusLineSnapshot,
-} from "../_shared/agent-runtime/status-line-render.js";
+} from "../_shared/agent-runtime/ui/status-line-render.js";
 import type {
   CustomUiComponent,
   ExtensionContext,
   FooterDataProviderLike,
-  ThemeLike,
   WidgetFactoryTui,
 } from "../_shared/host/pi-api.js";
 import { clearViewerExternalRows, setViewerExternalRows } from "../_shared/operator/viewer-geometry.js";
@@ -33,7 +33,6 @@ export class LocusFooterComponent implements CustomUiComponent {
 
   constructor(
     private readonly tui: WidgetFactoryTui,
-    private readonly theme: ThemeLike,
     private readonly ctx: ExtensionContext,
     private readonly footerData: FooterDataProviderLike,
   ) {
@@ -89,12 +88,13 @@ export function snapshotStatusLine(
   const context = ctx.getContextUsage?.();
   const modelName = ctx.model?.id ?? "no-model";
   const branch = footerData.getGitBranch();
+  const side = footerData.getExtensionStatuses().get(SIDE_CHAT_STATUS);
   return {
     model: modelName,
     effort: ctx.thinkingLevel ?? "off",
     cwd: formatStatusCwd(cwd),
     ...(branch === null ? {} : { branch }),
-    controls: `${defaultControlHints()} · ← agents (empty editor)`,
+    controls: `${side ? side + " · " : ""}${defaultControlHints()} · ← agents (empty editor)`,
     contextTokens: context?.tokens ?? null,
     contextWindow: context?.contextWindow ?? numericField(ctx.model, "contextWindow") ?? 0,
     contextPercent: context?.percent ?? null,

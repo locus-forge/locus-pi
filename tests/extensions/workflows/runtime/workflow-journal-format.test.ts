@@ -10,7 +10,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { workflowJournalLineProblem } from "../../../../extensions/workflows/runtime/workflow-journal-format.js";
+import { workflowJournalLineProblem } from "../../../../extensions/workflows/runtime/records/journal-format.js";
 
 const RUN_ID = "20260728-190000-ab12";
 const TS = "2026-07-28T19:00:00.000Z";

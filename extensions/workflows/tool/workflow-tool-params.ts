@@ -7,8 +7,8 @@ import {
   WORKFLOW_SAFE_COMPONENT_PATTERN,
   WORKFLOW_WORKSPACES_STORAGE_PREFIX,
 } from "../runtime/workflow-run-layout.js";
-import { WORKFLOW_AGENT_MAX_TURNS } from "../runtime/workflow-budget.js";
-import { WORKFLOW_SAVED_NAME_MAX_CHARS, WORKFLOW_SAVED_NAME_PATTERN } from "../runtime/workflow-saved-name.js";
+import { WORKFLOW_AGENT_MAX_TURNS } from "../runtime/dsl/budget.js";
+import { WORKFLOW_SAVED_NAME_MAX_CHARS, WORKFLOW_SAVED_NAME_PATTERN } from "../runtime/scripts/saved-name.js";
 import { WORKFLOW_RUN_NAME_MAX_CHARS, WORKFLOW_RUN_NAME_PATTERN } from "../runtime/workflow-output.js";
 
 const WorkflowBudgetParams = Type.Object(

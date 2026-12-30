@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { prepareWorkflowTypedInput as admit } from "../../../../../extensions/workflows/runtime/workflow-input.js";
+import { prepareWorkflowTypedInput as admit } from "../../../../../extensions/workflows/runtime/dsl/input.js";
 
 const objectSchema = {
   type: "object",

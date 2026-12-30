@@ -18,11 +18,11 @@ import {
   workflowArtifactRef,
   WORKFLOW_ARTIFACT_INDEX_VERSION,
   type WorkflowArtifactRecord,
-} from "../../../../extensions/workflows/runtime/workflow-artifact-format.js";
+} from "../../../../extensions/workflows/runtime/records/artifact-format.js";
 import {
   createWorkflowArtifactStore,
   readWorkflowArtifactIndex,
-} from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+} from "../../../../extensions/workflows/runtime/records/artifacts.js";
 
 const roots: string[] = [];
 

@@ -6,7 +6,7 @@ import {
   assembleParentContext,
   createAgentExecutionPromptCapsule,
   formatAgentKickoffPrompt,
-} from "../../../extensions/_shared/agent-runtime/agent-execution-prompt.js";
+} from "../../../extensions/_shared/agent-runtime/prompt/agent-execution-prompt.js";
 import {
   createAgentRunRequest,
   executeAgentRunBoundary,

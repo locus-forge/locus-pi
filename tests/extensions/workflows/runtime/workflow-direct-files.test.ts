@@ -7,7 +7,7 @@ import { createReadTool, createWriteTool } from "@earendil-works/pi-coding-agent
 import { afterEach, describe, it } from "vitest";
 import type { AgentExecutor, AgentRunRequest } from "../../../../extensions/_shared/agent-runtime/agent-runner.js";
 import workflows from "../../../../extensions/workflows/index.js";
-import { readWorkflowRunResult } from "../../../../extensions/workflows/runtime/workflow-journal.js";
+import { readWorkflowRunResult } from "../../../../extensions/workflows/runtime/records/journal.js";
 import {
   workflowRunOutputsDir,
   workflowRunRuntimeDir,

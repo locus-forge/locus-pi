@@ -13,7 +13,7 @@ on:
   workflow_call:
     inputs:
       upload-candidate:
-        description: Upload the verified npm tarball for same-run staging.
+        description: Upload the verified npm tarball for same-run staging or release.
         type: boolean
         default: false
 
@@ -29,6 +29,16 @@ jobs:
     name: Node 22 package contract
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+
+    # Only automatic dev checks are short. Dispatches and release candidates
+    # always run the complete package contract.
+    env:
+      QUICK_DEV: >-
+        ${{ inputs.upload-candidate != true &&
+            ((github.event_name == 'pull_request' && github.base_ref == 'dev') ||
+             (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
 
     steps:
       - name: Check out source
@@ -49,6 +59,7 @@ jobs:
       # one retry for a transient failure, and a step timeout so a mirror that
       # hangs anyway cannot consume the whole job (it twice did, at 20 minutes).
       - name: Install workflow system dependency
+        if: &full-checks env.QUICK_DEV != 'true'
         timeout-minutes: 5
         run: |
           if command -v rg >/dev/null 2>&1; then
@@ -77,32 +88,50 @@ jobs:
           GITHUB_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: npm run check:pull-request
 
+      - name: Check directory growth against the pull request base
+        if: github.event_name == 'pull_request'
+        env:
+          LOCUS_TOPOLOGY_BASE: ${{ github.event.pull_request.base.sha }}
+        run: npm run check:topology
+
+      - name: Check dev manifests and release metadata
+        if: env.QUICK_DEV == 'true'
+        run: npm run check:manifests && npm run check:release
+
       # The one deterministic gate: formatting, manifests, layers, workflow
       # source shape, types, Pi host coherence, tests, published
       # links, repository inventory, and release metadata. Anything CI runs
       # beyond this step needs the network or the runner environment, which is
       # exactly why it is not inside `check`.
       - name: Run the canonical gate
+        if: *full-checks
         run: npm run check
 
       - name: Audit production dependencies
+        if: *full-checks
         run: npm audit --omit=dev
 
       - name: Confirm the installed Pi peer
+        if: *full-checks
         run: ./node_modules/.bin/pi --version
 
       - name: Pin npm CLI for candidate packing
+        if: *full-checks
+        env:
+          NPM_CONFIG_USERCONFIG: /dev/null
         run: |
-          npm install --global npm@11.19.1
+          npm install --global --ignore-scripts --registry=https://registry.npmjs.org/ npm@11.19.1
           test "$(npm --version)" = "11.19.1"
 
       - name: Build and verify the real npm candidate
+        if: *full-checks
         run: node scripts/release-candidate.mjs pack "$RUNNER_TEMP/candidate"
 
       - name: Test clean external Pi installs from the candidate
+        if: *full-checks
         run: node scripts/release-consumer-smoke.mjs "$RUNNER_TEMP/candidate"
 
-      - name: Upload verified candidate for same-run staging
+      - name: Upload verified candidate for same-run staging or release
         if: inputs.upload-candidate == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -110,3 +139,36 @@ jobs:
           path: ${{ runner.temp }}/candidate/
           if-no-files-found: error
           retention-days: 7
+
+  # A completed manual run can disappear from the PR's check summary.
+  # Keep the result on the commit without giving validation a write token.
+  report-status:
+    name: Record CI result
+    needs: validate
+    if: >-
+      always() && inputs.upload-candidate != true &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login != 'dependabot[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Report locus-pi/ci on the tested commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RESULT: ${{ needs.validate.result }}
+        run: |
+          case "$RESULT" in
+            success|failure) state="$RESULT" ;;
+            *) state=error ;;
+          esac
+          gh api --silent --method POST "repos/$GITHUB_REPOSITORY/statuses/$TARGET_SHA" \
+            -f context=locus-pi/ci -f state="$state" \
+            -f description="Node 22 package contract ($RESULT)" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

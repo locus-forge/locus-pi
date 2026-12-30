@@ -18,14 +18,14 @@ import {
   workflowContinuationForHandoff,
   type WorkflowHandoffClaimOptions,
   type WorkflowOperatorHandoffEnvelope,
-} from "../../../../extensions/workflows/runtime/workflow-handoff.js";
+} from "../../../../extensions/workflows/runtime/outcome/handoff.js";
 import {
   ensureWorkflowRunDir,
   workflowJournalFile,
   workflowRunDir,
   workflowRunRuntimeDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import {
   readWorkflowResumeWorkspaceIdentity,
   runWorkflowScript,
@@ -875,7 +875,7 @@ function claimInChildProcess(
   projectRoot: string,
   handoff: WorkflowOperatorHandoffEnvelope,
 ): Promise<ReturnType<typeof claimWorkflowOperatorHandoff>> {
-  const moduleUrl = pathToFileURL(path.resolve("extensions/workflows/runtime/workflow-handoff.ts")).href;
+  const moduleUrl = pathToFileURL(path.resolve("extensions/workflows/runtime/outcome/handoff.ts")).href;
   const script = [
     `import { claimWorkflowOperatorHandoff } from ${JSON.stringify(moduleUrl)};`,
     "const input = JSON.parse(process.env.WORKFLOW_HANDOFF_TEST_INPUT);",

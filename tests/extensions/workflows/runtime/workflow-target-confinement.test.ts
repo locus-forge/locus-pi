@@ -13,7 +13,7 @@ import {
   isPostCodeReviewTargetIdentity,
   isPostCodeReviewTargetProjection,
   workflowTargetIdentityKey,
-} from "../../../../extensions/workflows/runtime/workflow-saved-name.js";
+} from "../../../../extensions/workflows/runtime/scripts/saved-name.js";
 import { createHarness } from "../../../test-harness.js";
 
 describe("workflow target physical confinement", () => {

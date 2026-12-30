@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { initTheme } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { WorkflowCatalogViewer } from "../../../../extensions/workflows/catalog/catalog-viewer.js";
 import {
@@ -14,6 +15,7 @@ import { workflowCatalogLaunchSelection } from "../../../../extensions/workflows
 const roots: string[] = [];
 const previousHome = process.env.HOME;
 const CATALOG_SELECTION_ID = "00000000-0000-4000-8000-000000000001";
+initTheme(undefined, false);
 
 afterEach(() => {
   if (previousHome === undefined) delete process.env.HOME;

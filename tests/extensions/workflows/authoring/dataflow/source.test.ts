@@ -10,7 +10,7 @@ import {
 } from "../../../../../extensions/workflows/source/workflow-source-bindings.js";
 import { checkWorkflowSourceText } from "../../../../../extensions/workflows/tool/workflow-source-check-tool.js";
 import { staticWorkflowMeta } from "../../../../../extensions/workflows/catalog/workflow-meta.js";
-import { assessWorkflowStructuredReplayCoverage } from "../../../../../extensions/workflows/runtime/workflow-script-identity.js";
+import { assessWorkflowStructuredReplayCoverage } from "../../../../../extensions/workflows/runtime/scripts/script-identity.js";
 import { loadWorkflowScript } from "../../../../../extensions/workflows/runtime/workflow-runner.js";
 
 const doc = readFileSync("docs/workflows/source-shape.md", "utf8").split("## Checked dataflow-v1")[1]!;

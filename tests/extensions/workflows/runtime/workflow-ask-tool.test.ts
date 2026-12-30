@@ -4,7 +4,7 @@ import { SupersededInlineOperatorInteractionError } from "../../../../extensions
 import type {
   OperatorQuestionResult,
   OperatorQuestionSpec,
-} from "../../../../extensions/_shared/operator/operator-question.js";
+} from "../../../../extensions/_shared/operator/input/operator-question.js";
 import {
   createWorkflowAskTool,
   WORKFLOW_ASK_EVIDENCE_PERSISTENCE_PREFIX,
@@ -13,7 +13,7 @@ import {
   type WorkflowAskFailureCause,
   type WorkflowAskEvidenceRecord,
   type WorkflowAskToolDeps,
-} from "../../../../extensions/workflows/runtime/workflow-ask-tool.js";
+} from "../../../../extensions/workflows/runtime/agent/ask-tool.js";
 
 /**
  * T-167 — the live child-agent question tool, unit level.

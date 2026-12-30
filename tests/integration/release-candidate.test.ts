@@ -8,6 +8,60 @@ import { describe, expect, it } from "vitest";
 const script = path.resolve("scripts/release-candidate.mjs");
 
 describe("npm release candidate", () => {
+  it.each(["1.2.3", "1.2.4-next.0", "1.2.4-next.12"])("verifies %s and keeps staging stable-only", (version) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "locus-pi-version-"));
+    try {
+      const dest = path.join(directory, "candidate");
+      writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name: "@locus-forge/locus-pi", version }));
+      const invoke = (...args: string[]) =>
+        execFileSync(process.execPath, [script, ...args], { cwd: directory, stdio: "pipe" });
+      invoke("pack", dest);
+      invoke("verify", dest);
+      const stage = () => invoke("verify", dest, "--stable-only");
+      if (version.includes("-")) expect(stage).toThrow(/expected a stable candidate/);
+      else expect(stage).not.toThrow();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([{ tag: "next" }, { publishConfig: { tag: "next" } }])(
+    "refuses a stable archive that overrides the requested tag via %j",
+    (override) => {
+      const directory = mkdtempSync(path.join(tmpdir(), "locus-pi-dist-tag-"));
+      try {
+        const dest = path.join(directory, "candidate");
+        writeFileSync(
+          path.join(directory, "package.json"),
+          JSON.stringify({ name: "@locus-forge/locus-pi", version: "1.2.3", ...override }),
+        );
+        const run = (command: string) =>
+          execFileSync(process.execPath, [script, command, dest, "--stable-only"], { cwd: directory, stdio: "pipe" });
+        expect(() => run("pack")).toThrow(/override the npm dist-tag/);
+        expect(() => run("verify")).toThrow(/override the npm dist-tag/);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("rejects other channels and malformed preview versions before accepting an archive", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "locus-pi-bad-version-"));
+    try {
+      for (const version of ["1.2.3-rc.0", "1.2.3-next", "01.2.3-next.0", "1.2.3-next.00", "1.2.3-next.0+foo"]) {
+        writeFileSync(
+          path.join(directory, "candidate.json"),
+          JSON.stringify({ name: "@locus-forge/locus-pi", version }),
+        );
+        expect(() => execFileSync(process.execPath, [script, "verify", directory], { stdio: "pipe" })).toThrow(
+          /candidate identity is invalid/,
+        );
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("binds the staged filename, package identity, and bytes to pack evidence", () => {
     const directory = mkdtempSync(path.join(tmpdir(), "locus-pi-candidate-test-"));
     try {
@@ -126,5 +180,46 @@ describe("installed Pi glob consumers", () => {
       "negative",
     ]);
     expect(result.modelCases).toEqual(["wildcard", "globstar", "nocase", "literal", "negative"]);
+  });
+});
+
+describe("release consumer audit", () => {
+  const audit = async (graph: string, severity?: string, status: number | null = 0) => {
+    const { checkConsumerAudit } = await import("../../scripts/lib/release-consumer-audit.mjs");
+    const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: severity ? 1 : 0 };
+    const report = {
+      auditReportVersion: 2,
+      vulnerabilities: severity ? { dependency: { severity } } : {},
+      metadata: { vulnerabilities: severity ? { ...counts, [severity]: 1 } : counts },
+    };
+    return checkConsumerAudit(graph, JSON.stringify(report), status);
+  };
+
+  it("uses the npm threshold for each install and keeps both clean reports valid", async () => {
+    const { consumerAuditLevel } = await import("../../scripts/lib/release-consumer-audit.mjs");
+    expect(consumerAuditLevel("standard")).toBe("high");
+    expect(consumerAuditLevel("root-overrides")).toBe("info");
+    for (const graph of ["standard", "root-overrides"]) {
+      expect((await audit(graph)).metadata.vulnerabilities.total).toBe(0);
+    }
+  });
+
+  it.each(["info", "low", "moderate"])("retains %s reports and requires a clean override install", async (severity) => {
+    expect((await audit("standard", severity)).vulnerabilities.dependency.severity).toBe(severity);
+    await expect(audit("root-overrides", severity)).rejects.toThrow(/clean npm audit/);
+  });
+
+  it.each(["high", "critical", "unknown"])("rejects %s findings even with exit code zero", async (severity) => {
+    await expect(audit("standard", severity)).rejects.toThrow(/severity/i);
+  });
+
+  it("rejects failed commands, registry errors and incomplete results", async () => {
+    const { checkConsumerAudit } = await import("../../scripts/lib/release-consumer-audit.mjs");
+    await expect(audit("standard", undefined, 1)).rejects.toThrow(/npm audit failed/);
+    await expect(audit("standard", undefined, null)).rejects.toThrow(/npm audit failed/);
+    expect(() => checkConsumerAudit("standard", '{"error":"unavailable"}', 1)).toThrow(/unavailable/);
+    expect(() => checkConsumerAudit("standard", '{"auditReportVersion":2,"vulnerabilities":{}}', 0)).toThrow(
+      /Incomplete/,
+    );
   });
 });

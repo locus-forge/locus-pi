@@ -10,7 +10,7 @@ import {
   createExecutionState,
   type ExecutionIdentity,
   type ExecutionLease,
-} from "../../../extensions/_shared/runtime/execution-state.js";
+} from "../../../extensions/_shared/runtime/execution/execution-state.js";
 
 /** Tests the internal scheduling seam with real SDK sessions and synthetic streams.
  * fixture_delegate is test-only; no published child tool exclusion is changed. */

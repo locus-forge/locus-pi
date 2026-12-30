@@ -1,12 +1,12 @@
 import {
   createWorkflowJournalSink,
   readWorkflowRunJournalState,
-} from "../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../extensions/workflows/runtime/records/journal.js";
 import { zstdDecompressSync } from "node:zlib";
 import {
   createWorkflowReplayController,
   readWorkflowReplayLog,
-} from "../../../extensions/workflows/runtime/workflow-replay.js";
+} from "../../../extensions/workflows/runtime/lifecycle/replay.js";
 import type { ReadOnlyAgentCustomTool } from "../../../extensions/_shared/agent-runtime/agent-read-only-policy.js";
 /** Real SDK, Agent loop and Codex adapter; only fetch bytes are synthetic. Never inference. */
 import * as sdk from "@earendil-works/pi-coding-agent";
@@ -22,9 +22,9 @@ import {
 import {
   createWorkflowAgentRunner,
   type WorkflowAgentBridgeOptions,
-} from "../../../extensions/workflows/runtime/workflow-agent-bridge.js";
+} from "../../../extensions/workflows/runtime/agent/bridge.js";
 import { createWorkflowRuntime } from "../../../extensions/workflows/runtime/workflow-runtime.js";
-import { createWorkflowArtifactStore } from "../../../extensions/workflows/runtime/workflow-artifacts.js";
+import { createWorkflowArtifactStore } from "../../../extensions/workflows/runtime/records/artifacts.js";
 import { agentLiveStore } from "../../../extensions/_shared/agent-runtime/agent-live-store.js";
 import { createHarness } from "../../test-harness.js";
 import type {
@@ -32,7 +32,7 @@ import type {
   WorkflowAgentAnyOptions,
   WorkflowAgentRequest,
   WorkflowAgentResult,
-} from "../../../extensions/workflows/runtime/workflow-agent-contract.js";
+} from "../../../extensions/workflows/runtime/agent/contract.js";
 import type { AgentOutputAcceptance } from "../../../extensions/_shared/agent-runtime/agent-runner.js";
 
 let turnSerial = 0;
@@ -302,7 +302,6 @@ export async function structuredCause(kind: "refusal" | "incomplete" | "unknown"
           kind === "incomplete" ? "incomplete" : kind === "unknown" ? "disconnect" : "completed",
         );
   const result = await structuredSdk({ schema: { type: "null" } }, [events]);
-  return (
-    result.error as import("../../../extensions/workflows/runtime/workflow-agent-contract.js").WorkflowAgentExecutionError
-  )?.result.failureCause;
+  return (result.error as import("../../../extensions/workflows/runtime/agent/contract.js").WorkflowAgentExecutionError)
+    ?.result.failureCause;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, expect, it } from "vitest";
-import { runScheduled } from "../../../../extensions/workflows/runtime/workflow-groups.js";
+import { runScheduled } from "../../../../extensions/workflows/runtime/dsl/groups.js";
 import {
   createWorkflowRuntime,
   type WorkflowAgentRequest,
@@ -8,7 +8,7 @@ import {
 import {
   createWorkflowJournalSink,
   readWorkflowRunJournalState,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import {
   applyWorkflowJournalLineToAgentLiveStore,
   resetWorkflowLiveExecutions,

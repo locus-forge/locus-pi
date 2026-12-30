@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { WorkflowAgentRequest } from "../../../../../extensions/workflows/runtime/workflow-agent-contract.js";
+import type { WorkflowAgentRequest } from "../../../../../extensions/workflows/runtime/agent/contract.js";
 import { rawTurn, structuredSdk } from "../../../../fixtures/agent-runtime/structured-sdk.js";
 
 afterEach(() => vi.useRealTimers());

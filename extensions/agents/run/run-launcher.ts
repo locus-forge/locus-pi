@@ -15,7 +15,7 @@ import { agentLiveStore, type AgentLiveExecutionHandle } from "../../_shared/age
 import {
   formatAgentFinishedEventLine,
   formatAgentStartedEventLine,
-} from "../../_shared/agent-runtime/agent-live-panel.js";
+} from "../../_shared/agent-runtime/ui/live-panel.js";
 import { pinTransientUiKey, unpinTransientUiKey } from "../../_shared/operator/command-ui.js";
 import { resolveLiveModelDisplay } from "../../_shared/model/live-model-display.js";
 import {

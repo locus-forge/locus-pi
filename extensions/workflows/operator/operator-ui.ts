@@ -1,3 +1,4 @@
+import { describeError } from "../../_shared/host/error-text.js";
 /**
  * extensions/workflows/operator/operator-ui.ts — Pure operator presentation for the
  * workflows extension.
@@ -10,13 +11,13 @@
 
 import path from "node:path";
 import type { OperatorBlock, OperatorTone } from "../../_shared/operator/operator-ui.js";
-import { formatWorkflowFailureDiagnosticLines } from "../runtime/workflow-failure.js";
-import type { WorkflowRunStatus } from "../runtime/workflow-journal.js";
+import { formatWorkflowFailureDiagnosticLines } from "../runtime/outcome/failure.js";
+import type { WorkflowRunStatus } from "../runtime/records/journal.js";
 import {
   projectWorkflowDisposition,
   type WorkflowDispositionProjection,
   type WorkflowProjectedStatus,
-} from "../runtime/workflow-outcome.js";
+} from "../runtime/outcome/disposition.js";
 import { packagedWorkflowNames } from "../runtime/workflow-discovery.js";
 import type { RunWorkflowScriptResult } from "../runtime/workflow-runner.js";
 import type { WorkflowBackgroundStopResult } from "../run/background-run-registry.js";
@@ -34,21 +35,24 @@ export function workflowHelpBlock(): OperatorBlock {
   return {
     type: "VIEW",
     subject: "Workflow commands",
-    primary: "Choose a workflow command directly; the interactive menu is available in a Pi TUI.",
+    primary: "The interactive menu is available in a Pi TUI.",
     body: [
-      "Dashboard: /workflows dashboard",
-      "Catalog: /workflows list [query]",
-      "Info: /workflows info [exact-name]",
+      "Dashboard: /workflows dashboard · Catalog: /workflows list [query]",
       "History: /workflows status [runId]",
+      "View: /workflows view source <name|path> | /workflows view [live|snapshot] [runId|last]",
       "Result: /workflows result [runId|last]",
       `Run: ${workflowRunUsage()}`,
       "Continue: /workflows continue <runId> [--answer <text>]",
       "Stop: /workflows stop [runId|last]",
-      "External agent skills: /workflows skills <sync|status|remove> [--host codex|claude|all] [--scope user|project]",
     ],
     metadata: [
-      "Emergency compatibility alias: /workflow-stop. Use /workflows <subcommand> for every other operation.",
+      "Info: /workflows info [exact-name] · Emergency alias: /workflow-stop",
       "A command starts execution only when the Pi session is provably idle.",
+    ],
+    controls: [
+      "Check external skills: /workflows doctor check",
+      "Read the last incomplete rollback: /workflows doctor recovery",
+      "/workflows doctor [check|install|remove] [--host codex|claude|all] [--scope user|project]",
     ],
   };
 }
@@ -60,7 +64,7 @@ export function workflowUnknownCommandBlock(text: string, available: string[]): 
     primary: `Unknown workflow command: ${text}`,
     body: available.length === 0 ? [] : [`Available curated Package workflows: ${available.join(", ")}`],
     controls: [
-      `Usage: /workflows | list [query] | dashboard | info [name] | status [runId] | result [runId|last] | ${workflowRunUsage("<name|path>", "run")} | continue <runId> [--answer <text>] | stop [runId|last] | skills <sync|status|remove> [--host codex|claude|all] [--scope user|project]`,
+      `Usage: /workflows | list [query] | dashboard | info [name] | status [runId] | result [runId|last] | ${workflowRunUsage("<name|path>", "run")} | continue <runId> [--answer <text>] | stop [runId|last] | doctor [check|install|remove] [--host codex|claude|all] [--scope user|project] | doctor recovery`,
     ],
   };
 }
@@ -117,7 +121,7 @@ export function workflowBackgroundFailureBlock(error: unknown): OperatorBlock {
   return {
     type: "ERROR",
     subject: "Workflow run",
-    primary: `Workflow background runner rejected: ${errorMessage(error)}.`,
+    primary: `Workflow background runner rejected: ${describeError(error)}.`,
     metadata: ["The rejection was observed by the workflow run registry."],
     controls: ["Inspect durable evidence: /workflows status"],
   };
@@ -294,8 +298,4 @@ export function safeOperatorSourceRef(sourceRef: string | undefined): string {
   if (sourceRef === undefined || sourceRef === "") return "workflow";
   if (!path.isAbsolute(sourceRef)) return sourceRef;
   return path.basename(sourceRef) || "workflow";
-}
-
-export function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message.trim() !== "" ? error.message : String(error);
 }

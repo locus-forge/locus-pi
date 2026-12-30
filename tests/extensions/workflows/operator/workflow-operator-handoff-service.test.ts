@@ -8,12 +8,12 @@ import {
   readWorkflowHandoffClaim,
   readPersistedWorkflowOperatorHandoff,
   type WorkflowOperatorHandoffEnvelope,
-} from "../../../../extensions/workflows/runtime/workflow-handoff.js";
+} from "../../../../extensions/workflows/runtime/outcome/handoff.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import { workflowRunRuntimeDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
-import { workflowLaunchBindingFile } from "../../../../extensions/workflows/runtime/workflow-launch-binding.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
+import { workflowLaunchBindingFile } from "../../../../extensions/workflows/runtime/scripts/launch-binding.js";
 import { WorkflowOperatorHandoffController } from "../../../../extensions/workflows/operator/operator-handoff-controller.js";
 import { createWorkflowOperatorHandoffService } from "../../../../extensions/workflows/operator/operator-handoff-service.js";
 import type { WorkflowCommandLaunchResult } from "../../../../extensions/workflows/launch/workflow-command-launcher.js";

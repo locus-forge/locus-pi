@@ -1,7 +1,7 @@
 /**
  * Three owners read a workflow source statically and decide different things
  * about it: `catalog/workflow-meta.ts` scans a bounded prefix tolerantly,
- * `runtime/workflow-script-identity.ts` assesses identity, and
+ * `runtime/scripts/script-identity.ts` assesses identity, and
  * `tool/workflow-source-shape.ts` validates the published standard grammar.
  * They disagree about failure on purpose, but they share one lexical layer in
  * `source/workflow-source-literals.ts` and must never disagree about what a
@@ -14,7 +14,7 @@ import { runInNewContext } from "node:vm";
 import { Lang, parse } from "@ast-grep/napi";
 import { describe, expect, it } from "vitest";
 import { staticWorkflowMeta } from "../../../../extensions/workflows/catalog/workflow-meta.js";
-import { assessWorkflowSourceIdentity } from "../../../../extensions/workflows/runtime/workflow-script-identity.js";
+import { assessWorkflowSourceIdentity } from "../../../../extensions/workflows/runtime/scripts/script-identity.js";
 import { staticStringValue } from "../../../../extensions/workflows/source/workflow-source-literals.js";
 import { standardWorkflowSourceShapeDiagnostics } from "../../../../extensions/workflows/tool/workflow-source-shape.js";
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AgentScreen } from "../../../../../extensions/agents/fleet/agent-screen.js";
+import { AgentScreen } from "../../../../../extensions/agents/fleet/screens/agent-screen.js";
 import { agentLiveStore } from "../../../../../extensions/_shared/agent-runtime/agent-live-store.js";
 import {
   getKeybindings,
@@ -10,7 +10,7 @@ import {
   type Component,
 } from "@earendil-works/pi-tui";
 import { activityStore, renderActivityStrip } from "../../../../../extensions/_shared/agent-runtime/activity-store.js";
-import { NativeAgentConversation } from "../../../../../extensions/agents/fleet/native-conversation.js";
+import { NativeAgentConversation } from "../../../../../extensions/agents/fleet/screens/native-conversation.js";
 
 const originalKeybindings = getKeybindings();
 beforeEach(() =>
@@ -67,7 +67,7 @@ it.each(["\u0003", "\u001b[99;5u"])("cancels only the selected agent with encodi
 });
 
 it("lists workflow executor once, not its journal slot projection", async () => {
-  const { isAgentScreenRow } = await import("../../../../../extensions/agents/fleet/agent-screen.js");
+  const { isAgentScreenRow } = await import("../../../../../extensions/agents/fleet/screens/agent-screen.js");
   agentLiveStore.beginExecution({ id: "workflow:run:slot", label: "projection" });
   agentLiveStore.beginExecution({ id: "workflow-agent:run:slot", label: "runtime", parentRowId: "workflow:run:slot" });
   agentLiveStore.beginExecution({ id: "a", label: "A" });
@@ -102,6 +102,36 @@ it("fullscreen center dismissal restores the exact child editor draft and layout
   input!.handleInput("\u007f");
   expect(input!.getText()).toBe("unfinished draft");
   expect(main).not.toHaveBeenCalled();
+  screen.dispose();
+});
+
+it("returns to main from the center's Main conversation row without stopping the child", async () => {
+  let focused: { handleInput?(data: string): void; selectedKey?: string } | undefined;
+  const main = vi.fn();
+  const tui = {
+    terminal: { rows: 24, columns: 160 },
+    requestRender() {},
+    setLayoutRoot() {},
+    setFocus(component: object) {
+      focused = component as typeof focused;
+    },
+  } as unknown as TUI & { setLayoutRoot(component: Component): void };
+  activityStore.agents.clear();
+  activityStore.workflows.clear();
+  const execution = agentLiveStore.beginExecution({ id: "a", label: "A" });
+  agentLiveStore.patchExecution(execution, { status: "working" });
+  const cancel = vi.fn();
+  agentLiveStore.registerCancelForExecution(execution, cancel);
+  const screen = new AgentScreen(tui, main);
+  await screen.select("a");
+  focused!.handleInput!("\x1b[D");
+  expect(focused?.selectedKey).toBeDefined();
+  for (let i = 0; i < 8 && focused!.selectedKey !== "main"; i += 1) focused!.handleInput!("\x1b[A");
+  expect(focused?.selectedKey).toBe("main");
+  focused!.handleInput!("\r");
+  expect(main).toHaveBeenCalledOnce();
+  expect(cancel).not.toHaveBeenCalled();
+  expect(agentLiveStore.rowForExecution(execution)!.status).toBe("working");
   screen.dispose();
 });
 

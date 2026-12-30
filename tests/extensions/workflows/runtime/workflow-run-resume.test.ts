@@ -2,24 +2,24 @@ import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "no
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentRunRequest } from "../../../../extensions/_shared/agent-runtime/agent-runner.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
-import { workflowReplayFile } from "../../../../extensions/workflows/runtime/workflow-replay.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
+import { workflowReplayFile } from "../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { createHarness } from "../../../test-harness.js";
 import { chmodSync, mkdirSync } from "node:fs";
 import { vi } from "vitest";
 import { workflowWorkspaceStateDir } from "../../../../extensions/workflows/runtime/workflow-output.js";
-import * as workflowJournal from "../../../../extensions/workflows/runtime/workflow-journal.js";
+import * as workflowJournal from "../../../../extensions/workflows/runtime/records/journal.js";
 import * as workflowRunLayout from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {
   readWorkflowRunResult,
   readWorkflowRunResultText,
   readWorkflowRunSummary,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import {
   readWorkflowLaunchBinding,
   workflowLaunchBindingFile,
-} from "../../../../extensions/workflows/runtime/workflow-launch-binding.js";
+} from "../../../../extensions/workflows/runtime/scripts/launch-binding.js";
 import { executor, project, writeWorkflowTree, CHILD, PARENT } from "../../../fixtures/workflow-durable-project.js";
 import {
   cleanupReplayProjects,
@@ -31,7 +31,7 @@ import {
 } from "../../../fixtures/workflow-replay-project.js";
 
 /**
- * T-218 W13 — the resume authority (`workflow-run-resume.ts`) decides what a
+ * T-218 W13 — the resume authority (`lifecycle/run-resume.ts`) decides what a
  * stopped run proves about itself: target identity, workspace identity, semantic
  * input, retained-snapshot usability, and whether a recorded prefix may be
  * replayed at all. Every case here is a VERDICT case: it asserts a refusal or an

@@ -1,12 +1,13 @@
+import { describeError } from "../../_shared/host/error-text.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { readWorkflowRunScriptSnapshot, type WorkflowRunScriptSnapshot } from "../runtime/workflow-journal.js";
+import { readWorkflowRunScriptSnapshot, type WorkflowRunScriptSnapshot } from "../runtime/records/journal.js";
 import {
   listWorkflowCatalogTargets,
   safeWorkflowSourceLocator,
   type ResolvedWorkflowTarget,
 } from "../runtime/workflow-discovery.js";
-import { sha256WorkflowBytes } from "../runtime/workflow-script-identity.js";
+import { sha256WorkflowBytes } from "../runtime/scripts/script-identity.js";
 import type { WorkflowCatalogCurrentRow, WorkflowCatalogHistoryRow } from "./workflow-catalog.js";
 
 export type WorkflowSourceReadState =
@@ -59,7 +60,7 @@ export function readSelectedWorkflowSource(
     return {
       kind: "unreadable",
       row: selected,
-      message: `Selected workflow could not be read: ${errorMessage(error)}. Fix access or return to the catalog.`,
+      message: `Selected workflow could not be read: ${describeError(error)}. Fix access or return to the catalog.`,
     };
   }
 }
@@ -116,8 +117,4 @@ function samePersistedTarget(
 ): boolean {
   if (left === undefined || right === undefined) return left === right;
   return left.kind === right.kind && left.ref === right.ref && left.source === right.source;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message.trim() !== "" ? error.message : String(error);
 }

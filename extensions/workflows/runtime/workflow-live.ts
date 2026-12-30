@@ -2,7 +2,7 @@
  * workflow-live.ts — the process-global live-executions registry and the
  * journal-line → AgentLiveStore projection for workflow runs.
  *
- * Durable truth stays in workflow-journal.ts; this file owns only what lives for
+ * Durable truth stays in records/journal.ts; this file owns only what lives for
  * the length of the process: live row identity, replay hydration, terminal
  * finalization and the live-row retention bound. Code outside `extensions/workflows/`
  * reaches live row ids only through run/run-read.ts. One journal event is handled
@@ -16,18 +16,20 @@ import {
   type AgentLiveRow,
   type AgentLiveStatus,
 } from "../../_shared/agent-runtime/agent-live-store.js";
-import { readWorkflowArtifactRecord } from "./workflow-artifacts.js";
+import type { AgentSessionDisplay } from "../../_shared/agent-runtime/session/state.js";
+import { readWorkflowArtifactRecord } from "./records/artifacts.js";
 import type { WorkflowJournalLine } from "./workflow-runtime.js";
 
 const RETAINED_COMPLETED_WORKFLOW_RUNS = 5;
 const WORKFLOW_LIVE_EXECUTIONS_KEY = Symbol.for("locus-pi.workflow-live-executions.v1");
+const WORKFLOW_SDK_EXECUTIONS_KEY = Symbol.for("locus-pi.workflow-sdk-executions.v1");
 
-function workflowLiveExecutions(): Map<string, AgentLiveExecutionHandle> {
+function globalExecutionMap(key: symbol): Map<string, AgentLiveExecutionHandle> {
   const runtimeGlobal = globalThis as unknown as Record<symbol, unknown>;
-  const existing = runtimeGlobal[WORKFLOW_LIVE_EXECUTIONS_KEY];
+  const existing = runtimeGlobal[key];
   if (existing instanceof Map) return existing as Map<string, AgentLiveExecutionHandle>;
   const executions = new Map<string, AgentLiveExecutionHandle>();
-  Object.defineProperty(runtimeGlobal, WORKFLOW_LIVE_EXECUTIONS_KEY, {
+  Object.defineProperty(runtimeGlobal, key, {
     value: executions,
     enumerable: false,
     configurable: false,
@@ -36,14 +38,45 @@ function workflowLiveExecutions(): Map<string, AgentLiveExecutionHandle> {
   return executions;
 }
 
+function workflowLiveExecutions(): Map<string, AgentLiveExecutionHandle> {
+  return globalExecutionMap(WORKFLOW_LIVE_EXECUTIONS_KEY);
+}
+
+function workflowSdkExecutions(): Map<string, AgentLiveExecutionHandle> {
+  return globalExecutionMap(WORKFLOW_SDK_EXECUTIONS_KEY);
+}
+
 /** Active journal writers only; independent from retained live rows. */
 export function workflowLiveExecutionCount(): number {
   return workflowLiveExecutions().size;
 }
 
+/** Bind one active SDK child execution handle strictly to its `(runId, callId)` pair. */
+export function trackWorkflowCallExecution(
+  runId: string,
+  callId: string,
+  execution: AgentLiveExecutionHandle,
+): () => void {
+  const key = `${runId}\u0000${callId}`;
+  const sdkExecutions = workflowSdkExecutions();
+  sdkExecutions.set(key, execution);
+  return () => {
+    if (sdkExecutions.get(key) === execution) sdkExecutions.delete(key);
+  };
+}
+
+/** Read live SDK session display metrics by `(runId, callId)` without label collisions. */
+export function workflowCallSessionDisplay(runId: string, callId: string): AgentSessionDisplay | undefined {
+  const execution = workflowSdkExecutions().get(`${runId}\u0000${callId}`);
+  if (execution === undefined || !agentLiveStore.isExecutionAuthorityCurrent(execution)) return undefined;
+  const display = agentLiveStore.sessionDisplay(execution);
+  return Object.keys(display).length === 0 ? undefined : display;
+}
+
 /** Drop process-shared writer authority at a workflow session boundary. */
 export function resetWorkflowLiveExecutions(): void {
   workflowLiveExecutions().clear();
+  workflowSdkExecutions().clear();
 }
 
 /**
@@ -332,6 +365,10 @@ export function clearWorkflowRunLiveRows(runId: string): number {
   const prefix = `${runId}\u0000`;
   for (const key of workflowLiveExecutions().keys()) {
     if (key.startsWith(prefix)) workflowLiveExecutions().delete(key);
+  }
+  const sdkExecutions = workflowSdkExecutions();
+  for (const key of sdkExecutions.keys()) {
+    if (key.startsWith(prefix)) sdkExecutions.delete(key);
   }
   return agentLiveStore.removeRows(workflowRunLiveRowIds(runId));
 }

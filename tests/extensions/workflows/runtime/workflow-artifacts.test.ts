@@ -26,14 +26,14 @@ import {
   readWorkflowArtifactRecord,
   type WorkflowArtifactIndex,
   type WorkflowArtifactPorts,
-} from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+} from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import {
   workflowRunArtifactsDir,
   workflowRunRuntimeDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import * as workflowRunLayout from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import { parseWorkflowPersistedBinding } from "../../../../extensions/workflows/runtime/workflow-persisted-binding.js";
 import {
   createWorkflowRuntime,

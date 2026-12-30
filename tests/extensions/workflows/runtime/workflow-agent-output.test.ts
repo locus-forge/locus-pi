@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   createWorkflowAgentOutput,
   type WorkflowAgentOutputDeps,
-} from "../../../../extensions/workflows/runtime/workflow-agent-output.js";
+} from "../../../../extensions/workflows/runtime/agent/output.js";
 import { createWorkflowRuntime } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
-import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import { completed, tempRun, temporary } from "../../../fixtures/scripted-agent-runtime.js";
 import {
   SchemaValidationError,
@@ -13,8 +13,8 @@ import {
   type AgentAttemptOutcome,
   type WorkflowAgentAnyOptions,
   type WorkflowAgentChoiceOptions,
-} from "../../../../extensions/workflows/runtime/workflow-agent-contract.js";
-import type { WorkflowJournalLine } from "../../../../extensions/workflows/runtime/workflow-journal-format.js";
+} from "../../../../extensions/workflows/runtime/agent/contract.js";
+import type { WorkflowJournalLine } from "../../../../extensions/workflows/runtime/records/journal-format.js";
 
 /**
  * The result-mode owner on its own, without the DSL around it.
@@ -36,7 +36,10 @@ function outputOwner(runAgentAttempt: WorkflowAgentOutputDeps["runAgentAttempt"]
     currentPhase: () => undefined,
     branchContext: () => undefined,
     activeGroupFields: () => ({}),
-    runAgentAttempt,
+    runAgentAttempt: async (prompt, opts, choice) => {
+      const result = await runAgentAttempt(prompt, opts, choice);
+      return choice ? { ...result, text: choice.commit(result) } : result;
+    },
   });
   return { owner, journal };
 }
@@ -173,27 +176,24 @@ describe("workflow agent output — acceptance comes from the receipt", () => {
     );
   });
 
-  it("spends the declared fallback only when the package correction is exhausted", async () => {
-    const exhausted = new WorkflowAgentExecutionError({
-      ok: false,
-      status: "failed",
-      failureCause: "output-contract-exhausted",
-      summary: "Output contract exhausted after 2 attempts",
-      diagnostics: [],
-    });
+  it("does not convert a propagated exhaustion exception into a decision", async () => {
+    const exhausted = new WorkflowAgentExecutionError(
+      {
+        ok: false,
+        status: "failed",
+        failureCause: "output-contract-exhausted",
+        summary: "Output contract exhausted after 2 attempts",
+        diagnostics: [],
+      },
+      "call-0001",
+    );
     const { owner, journal } = outputOwner(async () => {
       throw exhausted;
     });
     await expect(
       owner.runChoiceAgent("decide", { choice: ["accept", "revise"], choiceFallback: "revise", label: "gate" }),
-    ).resolves.toBe("revise");
-    expect(journal.find((line) => line.message === "[workflow:choice]")?.choiceDecision).toEqual({
-      value: "revise",
-      source: "fallback",
-      returnVia: "tool",
-      attempts: 2,
-      reason: "output-contract-exhausted",
-    });
+    ).rejects.toBe(exhausted);
+    expect(journal.some((line) => line.choiceDecision)).toBe(false);
   });
 });
 
@@ -260,10 +260,11 @@ describe("workflow agent output — through the DSL", () => {
           // These bytes are the replay key of every recorded choice under contract v3.
           assert.equal(
             JSON.stringify(req.returnContract),
-            '{"version":3,"choices":["accept","revise"],"maxAttempts":2}',
+            '{"version":3,"policyRevision":2,"choices":["accept","revise"],"maxAttempts":2}',
           );
           assert.ok(req.prompt.startsWith("Choose the next action.\n\nReturn your choice using workflow_return"));
-          assert.ok(req.prompt.endsWith("Finish the turn normally after acceptance."));
+          assert.ok(req.prompt.endsWith("use only workflow_return and do not repeat work."));
+          req.onChoiceRejection?.({ attempt: 1, reason: "nonmember" });
           return {
             ...completed(req, '"revise"'),
             outputAcceptance: { source: "tool", attempts: 2, toolName: "workflow_return" },

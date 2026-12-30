@@ -19,20 +19,20 @@ import {
 import {
   readWorkflowArtifactIndex,
   readWorkflowArtifactRecord,
-} from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+} from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import * as workflowRunLayout from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {
   readWorkflowRunResult,
   readWorkflowRunResultText,
   readWorkflowRunScriptSnapshot,
   readWorkflowRunSummary,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
-import * as workflowJournal from "../../../../extensions/workflows/runtime/workflow-journal.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
+import * as workflowJournal from "../../../../extensions/workflows/runtime/records/journal.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import {
   readWorkflowLaunchBinding,
   workflowLaunchBindingFile,
-} from "../../../../extensions/workflows/runtime/workflow-launch-binding.js";
+} from "../../../../extensions/workflows/runtime/scripts/launch-binding.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { createHarness } from "../../../test-harness.js";
 import {

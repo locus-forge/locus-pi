@@ -68,8 +68,12 @@ record_path.write_text(json.dumps(record, indent=2) + "\n")
 The example only establishes process ownership. Read back the pane PID/start,
 actual working directory and open stream paths, then the native typed
 `workflow_start` or `workflow_rejected` receipt. Save its real run ID and journal
-paths beside this launch. A failed client call is not proof no process started:
-inspect its recorded unique socket before retrying.
+paths beside this launch. If `workflow_start` carries `details.viewerUrl`, relay
+that complete URL immediately while the workflow is running rather than waiting
+for settlement; return finalized `details.viewerHtmlPath` from `workflow_end`
+once settled. Viewer bind or shutdown errors never affect workflow truth. A
+failed client call is not proof no process started: inspect its recorded unique
+socket before retrying.
 
 Query the recorded socket and pane using an argv array:
 `tmux -L <socket> display-message -p -t <pane> '#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_dead_time}'`.

@@ -9,14 +9,14 @@ import type {
   SdkAgentSessionLike,
 } from "../../../../extensions/_shared/agent-runtime/agent-sdk-host.js";
 import type { ThinkingLevel } from "../../../../extensions/_shared/host/pi-api.js";
-import { createWorkflowAgentRunner } from "../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
+import { createWorkflowAgentRunner } from "../../../../extensions/workflows/runtime/agent/bridge.js";
 import {
   createWorkflowRuntime,
   type WorkflowAgentRequest,
   type WorkflowAgentResult,
   type WorkflowJournalLine,
 } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
-import type { EvidenceEvaluation } from "../../../../extensions/_shared/agent-runtime/agent-evidence-evaluator.js";
+import type { EvidenceEvaluation } from "../../../../extensions/_shared/agent-runtime/outcomes/agent-evidence-evaluator.js";
 import { WorkflowProgressComponent } from "../../../../extensions/workflows/operator/progress-widget.js";
 import { createHarness } from "../../../test-harness.js";
 

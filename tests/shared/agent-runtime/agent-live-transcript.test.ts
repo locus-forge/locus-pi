@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AgentLiveTranscript,
   latestVisibleAssistantText,
-} from "../../../extensions/_shared/agent-runtime/agent-live-transcript.js";
+} from "../../../extensions/_shared/agent-runtime/ui/live-transcript.js";
 
 describe("AgentLiveTranscript", () => {
   it("keeps interleaved tools in stable start order and updates structured lifecycle state", () => {

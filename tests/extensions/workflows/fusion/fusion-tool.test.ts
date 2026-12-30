@@ -7,7 +7,7 @@ import { fusionConfigPath, loadFusionConfig } from "../../../../extensions/workf
 import { runDirectFusion, type DirectFusionRunOptions } from "../../../../extensions/workflows/fusion/runner.js";
 import { registerFusionSurface } from "../../../../extensions/workflows/fusion/surface.js";
 import type { DirectFusionRunResult } from "../../../../extensions/workflows/fusion/runner.js";
-import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/workflow-journal.js";
+import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/records/journal.js";
 import workflows from "../../../../extensions/workflows/index.js";
 import { readExtensionManifest } from "../../../contracts/helpers/package-contract.js";
 import { createHarness, emit, runTool } from "../../../test-harness.js";

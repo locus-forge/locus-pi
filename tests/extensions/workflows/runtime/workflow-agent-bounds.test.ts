@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentExecutor } from "../../../../extensions/_shared/agent-runtime/agent-runner.js";
-import { createWorkflowAgentRunner } from "../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
+import { createWorkflowAgentRunner } from "../../../../extensions/workflows/runtime/agent/bridge.js";
 import {
   createWorkflowRuntime,
   type WorkflowAgentRequest,

@@ -15,6 +15,19 @@ afterEach(async () => {
 });
 
 describe("extension layer checker negative rules", () => {
+  it.each(["skills-fs", "skills-destinations"])("keeps %s internal to the workflows feature", async (module) => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, CROSS_FEATURE_READER),
+      `\nimport "../workflows/command/skill-doctor/${module}.js";\n`,
+    );
+    await expectRule(root, "rule 6 (feature-internal facade)");
+  });
+  it("keeps the side chat SDK session internal to agents", async () => {
+    const root = await extensionFixture();
+    await appendFile(path.join(root, "extensions/model/index.ts"), '\nimport "../agents/side-chat/session.js";\n');
+    await expectRule(root, "rule 6 (feature-internal facade)");
+  });
   it("keeps Command Center row and repository projection behind the agents facade", async () => {
     const root = await extensionFixture();
     await appendFile(
@@ -49,27 +62,41 @@ describe("extension layer checker negative rules", () => {
   });
   it("keeps typed input admission inside the workflow facade and free of filesystem I/O", async () => {
     const root = await extensionFixture();
-    await appendFile(
-      path.join(root, CROSS_FEATURE_READER),
-      '\nimport "../workflows/runtime/workflow-input.js";\n',
-      "utf8",
-    );
+    await appendFile(path.join(root, CROSS_FEATURE_READER), '\nimport "../workflows/runtime/dsl/input.js";\n', "utf8");
     await expectRule(root, "rule 6 (feature-internal facade)");
-    await appendFile(
-      path.join(root, "extensions/workflows/runtime/workflow-input.ts"),
-      '\nimport "node:fs";\n',
-      "utf8",
-    );
+    await appendFile(path.join(root, "extensions/workflows/runtime/dsl/input.ts"), '\nimport "node:fs";\n', "utf8");
     await expectRule(root, "rule 7 (pure modules)");
   });
-  it.each(["source/profiles/workflow-source-dataflow", "source/profiles/workflow-source-profile"])(
-    "rejects cross-feature imports of %s",
-    async (owner) => {
-      const root = await extensionFixture();
-      await appendFile(path.join(root, CROSS_FEATURE_READER), `\nimport "../workflows/${owner}.js";\n`, "utf8");
-      await expectRule(root, "rule 6 (feature-internal facade)");
-    },
-  );
+  it.each([
+    "visualizer/sessions",
+    "visualizer/graph",
+    "visualizer/render/scene",
+    "visualizer/analysis/annotations",
+    "visualizer/browser/dialogue",
+    "visualizer/browser/inspector-structure",
+    "visualizer/browser/markdown",
+    "visualizer/browser/run-path",
+    "visualizer/pi/export",
+    "visualizer/render/diagram",
+    "visualizer/render/run-scene",
+    "visualizer/render/text",
+    "visualizer/analysis/decisions",
+    "visualizer/analysis/iterations",
+    "visualizer/render/routes",
+    "visualizer/render/geometry",
+    "visualizer/render/control",
+    "visualizer/browser/canvas",
+    "visualizer/browser/inspector",
+    "visualizer/server",
+    "visualizer/run/lifecycle",
+    "visualizer/pi/surface",
+    "source/profiles/workflow-source-dataflow",
+    "source/profiles/workflow-source-profile",
+  ])("rejects cross-feature imports of %s", async (owner) => {
+    const root = await extensionFixture();
+    await appendFile(path.join(root, CROSS_FEATURE_READER), `\nimport "../workflows/${owner}.js";\n`, "utf8");
+    await expectRule(root, "rule 6 (feature-internal facade)");
+  });
   it.each(["agent-output-admission", "agent-output-contract"])(
     "rejects feature imports from nested output owner %s",
     async (name) => {
@@ -88,6 +115,15 @@ describe("extension layer checker negative rules", () => {
     await rm(path.join(root, owner));
     await expectRule(root, "rule 3 (complete ownership)");
   });
+  it.each(["startup", "startup-format"])("keeps %s below feature policy", async (owner) => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, `extensions/_shared/agent-runtime/session/${owner}.ts`),
+      '\nimport "../../../workflows/index.js";\n',
+    );
+    await expectRule(root, "rule 1 (no upward import)");
+  });
+
   it("rejects a shared module importing feature code", async () => {
     const root = await extensionFixture();
     await appendFile(
@@ -102,8 +138,8 @@ describe("extension layer checker negative rules", () => {
   it("keeps shared execution ownership below workflow feature policy", async () => {
     const root = await extensionFixture();
     await appendFile(
-      path.join(root, "extensions/_shared/runtime/execution-state.ts"),
-      '\nimport "../../workflows/runtime/workflow-budget.js";\n',
+      path.join(root, "extensions/_shared/runtime/execution/execution-state.ts"),
+      '\nimport "../../../workflows/runtime/dsl/budget.js";\n',
       "utf8",
     );
     await expectRule(root, "rule 1 (no upward import)");
@@ -112,7 +148,7 @@ describe("extension layer checker negative rules", () => {
   it("keeps shared execution ownership host-agnostic through the DSL closure", async () => {
     const root = await extensionFixture();
     await appendFile(
-      path.join(root, "extensions/_shared/runtime/execution-scheduler.ts"),
+      path.join(root, "extensions/_shared/runtime/execution/execution-scheduler.ts"),
       '\nimport { readFileSync } from "node:fs";\nvoid readFileSync;\n',
       "utf8",
     );
@@ -128,6 +164,15 @@ describe("extension layer checker negative rules", () => {
     );
 
     await expectRule(root, "rule 2 (layer order)");
+  });
+
+  it("keeps command admission independent of feature policy", async () => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, "extensions/_shared/operator/command-ui/admission.ts"),
+      '\nimport "../../../workflows/index.js";\n',
+    );
+    await expectRule(root, "rule 1 (no upward import)");
   });
 
   it("rejects an unowned shared module", async () => {
@@ -171,7 +216,7 @@ describe("extension layer checker negative rules", () => {
   it.each([
     "source/workflow-source-structured",
     "source/workflow-source-structured-rules",
-    "source/workflow-source-provenance-query",
+    "source/provenance/query",
     "runtime/structured-results/types",
   ])("rejects a cross-feature import of structured authoring owner %s", async (owner) => {
     const root = await extensionFixture();
@@ -192,7 +237,7 @@ describe("extension layer checker negative rules", () => {
     const root = await extensionFixture();
     await appendFile(
       path.join(root, CROSS_FEATURE_READER),
-      '\nimport "../workflows/runtime/workflow-journal.js";\n',
+      '\nimport "../workflows/runtime/records/journal.js";\n',
       "utf8",
     );
 
@@ -217,7 +262,7 @@ describe("extension layer checker negative rules", () => {
     const root = await extensionFixture();
     await appendFile(
       path.join(root, CROSS_FEATURE_READER),
-      '\nimport "../workflows/runtime/workflow-workspace-state.js";\n',
+      '\nimport "../workflows/runtime/location-state/workspace-state.js";\n',
       "utf8",
     );
 
@@ -228,7 +273,7 @@ describe("extension layer checker negative rules", () => {
     const root = await extensionFixture();
     await appendFile(
       path.join(root, CROSS_FEATURE_READER),
-      '\nimport "../workflows/runtime/workflow-journal-format.js";\n',
+      '\nimport "../workflows/runtime/records/journal-format.js";\n',
       "utf8",
     );
 
@@ -239,7 +284,7 @@ describe("extension layer checker negative rules", () => {
     const root = await extensionFixture();
     await appendFile(
       path.join(root, CROSS_FEATURE_READER),
-      '\nimport "../workflows/runtime/workflow-result.js";\n',
+      '\nimport "../workflows/runtime/records/result.js";\n',
       "utf8",
     );
 
@@ -250,7 +295,7 @@ describe("extension layer checker negative rules", () => {
     const root = await extensionFixture();
     await appendFile(
       path.join(root, CROSS_FEATURE_READER),
-      '\nimport "../workflows/runtime/workflow-run-snapshot.js";\n',
+      '\nimport "../workflows/runtime/lifecycle/run-snapshot.js";\n',
       "utf8",
     );
 
@@ -261,7 +306,7 @@ describe("extension layer checker negative rules", () => {
     const root = await extensionFixture();
     await appendFile(
       path.join(root, CROSS_FEATURE_READER),
-      '\nimport "../workflows/runtime/workflow-run-resume.js";\n',
+      '\nimport "../workflows/runtime/lifecycle/run-resume.js";\n',
       "utf8",
     );
 
@@ -272,7 +317,7 @@ describe("extension layer checker negative rules", () => {
     const root = await extensionFixture();
     await appendFile(
       path.join(root, CROSS_FEATURE_READER),
-      '\nimport "../workflows/runtime/workflow-run-admission.js";\n',
+      '\nimport "../workflows/runtime/lifecycle/run-admission.js";\n',
       "utf8",
     );
 
@@ -293,7 +338,7 @@ describe("extension layer checker negative rules", () => {
   it("rejects a declared pure module that value-imports a host-bound builtin", async () => {
     const root = await extensionFixture();
     await appendFile(
-      path.join(root, "extensions/workflows/runtime/workflow-outcome.ts"),
+      path.join(root, "extensions/workflows/runtime/outcome/disposition.ts"),
       '\nimport { readFileSync } from "node:fs";\nvoid readFileSync;\n',
       "utf8",
     );
@@ -304,15 +349,22 @@ describe("extension layer checker negative rules", () => {
   it("accepts a per-specifier type-only edge from a pure module into a host-bound module", async () => {
     const root = await extensionFixture();
     // No `type` on the clause: only the specifier is type-only, so the edge
-    // erases at compile time and rule 7 must not follow it into workflow-result.ts,
+    // erases at compile time and rule 7 must not follow it into records/result.ts,
     // which reaches node:fs through the run layout.
     await appendFile(
-      path.join(root, "extensions/workflows/runtime/workflow-outcome.ts"),
-      '\nimport { type WorkflowResultPersistence } from "./workflow-result.js";\nexport type PersistenceEcho = WorkflowResultPersistence;\n',
+      path.join(root, "extensions/workflows/runtime/outcome/disposition.ts"),
+      '\nimport { type WorkflowResultPersistence } from "../records/result.js";\nexport type PersistenceEcho = WorkflowResultPersistence;\n',
       "utf8",
     );
 
     await expectClean(root);
+  });
+
+  it("keeps the sessions pure presentation model free of host filesystem builtins", async () => {
+    const root = await extensionFixture();
+    await appendFile(path.join(root, "extensions/agents/sessions/model.ts"), '\nimport "node:fs";\n', "utf8");
+
+    await expectRule(root, "rule 7 (pure modules)");
   });
 });
 

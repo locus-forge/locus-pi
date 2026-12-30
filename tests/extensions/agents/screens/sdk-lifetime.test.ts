@@ -1,3 +1,4 @@
+import { choiceHooks, submitChoices } from "../../../fixtures/workflow-return-acceptance.js";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,7 +19,9 @@ function fixture(slow = false, abortTimeoutMs = 10, displayTask?: string) {
     for (const fn of listeners) fn({ type });
   };
   let count = 0;
+  const agent = choiceHooks();
   const session: SdkAgentSessionLike = {
+    agent,
     sessionId: "same-session",
     isStreaming: false,
     subscribe: (fn) => {
@@ -137,11 +140,19 @@ describe("SDK assignment and agent lifetimes", () => {
   });
   it("ends workflow return protocol without widening tools or changing its accepted result", async () => {
     const { createWorkflowReturnController, normalizeWorkflowReturnContract } =
-      await import("../../../../extensions/workflows/runtime/workflow-return.js");
+      await import("../../../../extensions/workflows/runtime/dsl/return.js");
     const { tool, acceptance } = createWorkflowReturnController(normalizeWorkflowReturnContract({ choices: ["ok"] }));
     const { executor, session, request, createSession } = fixture();
-    session.getActiveToolNames = () => ["read", tool.name];
-    await tool.execute("return-1", { value: "ok" }, new AbortController().signal);
+    let active = ["read", tool.name];
+    session.getActiveToolNames = () => active;
+    session.setActiveToolsByName = vi.fn((names) => {
+      active = names;
+    });
+    const original = session.prompt;
+    session.prompt = async (...args) => {
+      await submitChoices(session.agent!, tool, ["ok"], "p");
+      await original(...args);
+    };
     const result = await executor.run(
       { ...request, customTools: [tool], responseAcceptance: acceptance },
       new AbortController().signal,

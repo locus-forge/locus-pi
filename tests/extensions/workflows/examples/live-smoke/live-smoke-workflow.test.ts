@@ -25,21 +25,33 @@ async function loadWorkflow(): Promise<(dsl: unknown, input?: unknown) => Promis
 
 describe("workflow example: live-smoke.workflow.mjs", () => {
   it("uses ordinary full-tool children without capability options", async () => {
+    const events: string[] = [];
     const calls: AgentCall[] = [];
     const runWorkflow = await loadWorkflow();
 
     const result = await runWorkflow(
       {
-        phase: () => undefined,
-        log: () => undefined,
+        phase: (name: string) => events.push(`phase:${name}`),
+        log: (message: string) => events.push(`log:${message}`),
         async agent(prompt: string, options: AgentCall["options"]) {
+          events.push(`start:${options.label}`);
           calls.push({ prompt, options });
+          await Promise.resolve();
+          events.push(`end:${options.label}`);
           return `${options.label} inspected the directory`;
         },
       },
       "external install",
     );
 
+    expect(events).toEqual([
+      "phase:smoke",
+      "log:Live smoke for: external install",
+      "start:list cwd entries 1",
+      "end:list cwd entries 1",
+      "start:list cwd entries 2",
+      "end:list cwd entries 2",
+    ]);
     expect(calls.map((call) => call.options.agent)).toEqual([undefined, undefined]);
     for (const call of calls) {
       expect(call.options).toMatchObject({
@@ -48,8 +60,12 @@ describe("workflow example: live-smoke.workflow.mjs", () => {
       expect(call.options).not.toHaveProperty("tools");
       expect(call.options).not.toHaveProperty("readOnly");
       expect(call.options).not.toHaveProperty("permissionMode");
-      expect(call.prompt).toContain("Use your find tool");
-      expect(call.prompt).not.toContain("bash");
+      expect(call.prompt).toMatch(/\buse an available tool\b/i);
+      expect(call.prompt).toMatch(/\bread-only\b/i);
+      expect(call.prompt).toMatch(/\blisting\b/i);
+      expect(call.prompt).toMatch(/\bcurrent working directory\b/i);
+      expect(call.prompt).not.toMatch(/\b(?:find|ls|glob|bash|sh|shell|powershell)\b/i);
+      expect(call.prompt.endsWith("Topic: external install.")).toBe(true);
     }
     expect(result).toEqual({
       topic: "external install",

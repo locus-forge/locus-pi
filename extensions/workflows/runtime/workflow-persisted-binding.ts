@@ -1,3 +1,4 @@
+import { describeError } from "../../_shared/host/error-text.js";
 /** Canonical read-side contract for persisted workflow target/script binding. */
 
 import os from "node:os";
@@ -5,14 +6,14 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { WorkflowExecutionSource, WorkflowIdentityCoverage } from "./workflow-script-identity.js";
+import type { WorkflowExecutionSource, WorkflowIdentityCoverage } from "./scripts/script-identity.js";
 import {
   parseWorkflowTargetIdentity,
   workflowSavedNameParts,
   type WorkflowTargetIdentity,
-} from "./workflow-saved-name.js";
+} from "./scripts/saved-name.js";
 import { isWorkflowPathWithinRoot } from "./workflow-output.js";
-import { projectWorkflowDisposition } from "./workflow-outcome.js";
+import { projectWorkflowDisposition } from "./outcome/disposition.js";
 import {
   assertWorkflowRunId,
   readWorkflowRunFile,
@@ -71,7 +72,7 @@ export function parseWorkflowPersistedBinding(
         targetPath = validatePersistedWorkflowPath(rawPath, projectRoot, target, "target.path");
       }
     } catch (error) {
-      targetInvalid = errorMessage(error);
+      targetInvalid = describeError(error);
     }
   }
 
@@ -81,7 +82,7 @@ export function parseWorkflowPersistedBinding(
     try {
       scriptIdentity = parsePersistedWorkflowScriptIdentity(record.scriptIdentity);
     } catch (error) {
-      scriptIdentityInvalid = errorMessage(error);
+      scriptIdentityInvalid = describeError(error);
     }
   }
   if (
@@ -107,7 +108,7 @@ export function parseWorkflowPersistedBinding(
         throw new Error("target.path does not identify the same workflow source as scriptIdentity.sourcePath");
       }
     } catch (error) {
-      scriptIdentityInvalid = errorMessage(error);
+      scriptIdentityInvalid = describeError(error);
       scriptIdentity = undefined;
     }
   }
@@ -121,7 +122,7 @@ export function parseWorkflowPersistedBinding(
         options.runDir,
       );
     } catch (error) {
-      scriptIdentityInvalid = errorMessage(error);
+      scriptIdentityInvalid = describeError(error);
       scriptIdentity = undefined;
     }
   }
@@ -176,7 +177,7 @@ function validatePersistedSnapshotBinding(
   try {
     bytes = readWorkflowRunFile(runDir, expectedPath);
   } catch (error) {
-    throw new Error(`Workflow script identity snapshot is unavailable: ${errorMessage(error)}.`);
+    throw new Error(`Workflow script identity snapshot is unavailable: ${describeError(error)}.`);
   }
   const actualSha256 = createHash("sha256").update(bytes).digest("hex");
   if (actualSha256 !== identity.scriptSha256) {
@@ -339,7 +340,7 @@ function validatePersistedWorkflowPath(
   try {
     stat = lstatSync(lexicalPath, { throwIfNoEntry: false });
   } catch (error) {
-    throw new Error(`${label} is unavailable: ${errorMessage(error)}.`);
+    throw new Error(`${label} is unavailable: ${describeError(error)}.`);
   }
   const basename = path.basename(lexicalPath);
   if (target.kind === "name") {
@@ -460,8 +461,4 @@ function tryRealpath(value: string): string | undefined {
 
 function isMissingFileError(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT";
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message.trim() !== "" ? error.message : String(error);
 }

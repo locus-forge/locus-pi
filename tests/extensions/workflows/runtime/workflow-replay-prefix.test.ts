@@ -10,12 +10,12 @@
  */
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { resolveWorkflowBudget } from "../../../../extensions/workflows/runtime/workflow-budget.js";
+import { resolveWorkflowBudget } from "../../../../extensions/workflows/runtime/dsl/budget.js";
 import { createWorkflowRuntime } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
 import {
   createWorkflowReplayController,
   readWorkflowReplayLog,
-} from "../../../../extensions/workflows/runtime/workflow-replay.js";
+} from "../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { completed, tempRun, temporary } from "../../../fixtures/scripted-agent-runtime.js";
 
 it("recorded adaptive prefix replays without repeating confirmed worker side effects", async () =>

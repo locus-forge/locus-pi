@@ -1,17 +1,17 @@
-import { snapshotWorkflowInput, type WorkflowInputValue } from "../runtime/workflow-input.js";
+import { snapshotWorkflowInput, type WorkflowInputValue } from "../runtime/dsl/input.js";
 import { errorMessage } from "../../_shared/host/error-text.js";
 import type { ExtensionAPI, ExtensionContext } from "../../_shared/host/pi-api.js";
 import { getProjectRoot, getSessionId } from "../../_shared/host/pi-api.js";
 import { notifyOperator } from "../../_shared/operator/operator-notify.js";
-import type { WorkflowContinuation } from "../runtime/workflow-artifacts.js";
-import type { WorkflowHandoffClaimLease } from "../runtime/workflow-handoff.js";
+import type { WorkflowContinuation } from "../runtime/records/artifacts.js";
+import type { WorkflowHandoffClaimLease } from "../runtime/outcome/handoff.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
 import {
   runWorkflowScript,
   type RunWorkflowScriptOptions,
   type RunWorkflowScriptResult,
 } from "../runtime/workflow-runner.js";
-import type { WorkflowHandoffWorkspaceReuseBinding } from "../runtime/workflow-run-resume.js";
+import type { WorkflowHandoffWorkspaceReuseBinding } from "../runtime/lifecycle/run-resume.js";
 import type { ResolvedWorkflowTarget } from "../runtime/workflow-discovery.js";
 import {
   workflowBackgroundRunRegistry,
@@ -83,6 +83,7 @@ export interface WorkflowCommandLauncher {
   currentLease(ctx: ExtensionContext): WorkflowSessionLease | undefined;
   isCurrent(lease: WorkflowSessionLease): boolean;
   hasActiveCommandRun(): boolean;
+  hasActiveRun(): boolean;
   launch(request: WorkflowCommandLaunchRequest): WorkflowCommandLaunchResult;
   /**
    * Resolve once the most recently launched command run has settled AND its
@@ -120,15 +121,22 @@ export function createWorkflowCommandLauncher(options: WorkflowCommandLauncherOp
     return sessionLease;
   };
 
+  const hasActiveCommandRun = (): boolean =>
+    sessionLease !== undefined &&
+    backgroundRuns.isCurrent(sessionLease) &&
+    ((callbackLease !== undefined && backgroundRuns.isCurrent(callbackLease)) ||
+      backgroundRuns.active(sessionLease) !== undefined);
+
   return {
     startSession,
     currentLease,
     isCurrent: (lease) => backgroundRuns.isCurrent(lease),
-    hasActiveCommandRun: () =>
-      sessionLease !== undefined &&
-      backgroundRuns.isCurrent(sessionLease) &&
-      ((callbackLease !== undefined && backgroundRuns.isCurrent(callbackLease)) ||
-        backgroundRuns.active(sessionLease) !== undefined),
+    hasActiveCommandRun,
+    hasActiveRun: () =>
+      hasActiveCommandRun() ||
+      (sessionLease !== undefined &&
+        backgroundRuns.isCurrent(sessionLease) &&
+        backgroundRuns.hasActiveSession(sessionLease.projectRoot, sessionLease.sessionId)),
     launch(request) {
       const inputSnapshot = snapshotWorkflowInput(request);
       request = { ...request, ...inputSnapshot };

@@ -24,7 +24,7 @@ import {
   type AgentLiveRow,
 } from "../../../../extensions/_shared/agent-runtime/agent-live-store.js";
 import type { AgentExecutor } from "../../../../extensions/_shared/agent-runtime/agent-runner.js";
-import { createWorkflowAgentRunner } from "../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
+import { createWorkflowAgentRunner } from "../../../../extensions/workflows/runtime/agent/bridge.js";
 import {
   ensureWorkflowRunDir,
   workflowJournalFile,
@@ -39,13 +39,13 @@ import {
   listWorkflowRoundsForSlot,
   readWorkflowRoundBody,
   readWorkflowSlotPhase,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import { applyWorkflowJournalLineToAgentLiveStore } from "../../../../extensions/workflows/runtime/workflow-live.js";
 import {
   formatAgentLiveRowLine,
   formatRoundBadge,
   orderAgentLiveRows,
-} from "../../../../extensions/_shared/agent-runtime/agent-live-panel.js";
+} from "../../../../extensions/_shared/agent-runtime/ui/live-panel.js";
 
 afterEach(() => {
   agentLiveStore.reset();

@@ -12,13 +12,14 @@ import {
   formatDuration,
   formatDurationCoarse,
   orderAgentLiveRows,
-} from "../../_shared/agent-runtime/agent-live-panel.js";
-import { defaultRenderProfile } from "../../_shared/host/render-profile.js";
+} from "../../_shared/agent-runtime/ui/live-panel.js";
+import { defaultRenderProfile } from "../../_shared/host/render/profile.js";
 import {
   agentLiveStore,
   type AgentLiveRow,
   type AgentLiveStatus,
 } from "../../_shared/agent-runtime/agent-live-store.js";
+import { formatTerminalViewerLines } from "../visualizer/index.js";
 
 const SPINNER_FRAMES = ["⠿", "⠻", "⠽", "⠾"] as const;
 /**
@@ -60,6 +61,8 @@ export interface WorkflowToolCardAgent {
 export interface WorkflowToolCardModel {
   workflowName: string;
   status: WorkflowToolCardStatus;
+  /** Complete loopback viewer URL shown untruncated while running (collapsed and expanded). */
+  viewerUrl?: string;
   /** The operator-facing task the workflow is working on (its semantic input). */
   taskTitle?: string;
   /** Bounded canonical typed input from this call; never copied into persisted result details. */
@@ -152,6 +155,13 @@ export class WorkflowToolCardComponent implements CustomUiComponent {
     const technicalWidth = Math.max(1, safeWidth - 2);
     const lines = [
       this.#rail(this.#renderHeader(technicalWidth), safeWidth),
+      ...(this.#model.status === "running" && this.#model.viewerUrl !== undefined
+        ? formatTerminalViewerLines("Live view", this.#model.viewerUrl, technicalWidth).map((line) =>
+            safeWidth >= 3
+              ? `${this.#fg(TECHNICAL_TONE, "│")} ${line}`
+              : truncateToWidth(`${this.#fg(TECHNICAL_TONE, "│")} ${line}`, safeWidth),
+          )
+        : []),
       ...this.#renderInputJSON(technicalWidth, safeWidth),
       ...this.#renderTaskTitle(technicalWidth, safeWidth),
       ...this.#renderAgentRows(technicalWidth, safeWidth),
