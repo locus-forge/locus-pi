@@ -106,8 +106,10 @@ export function createDecisionReader(
     if (!node) return;
     if (node.kind() === "identifier") {
       const decl = declaration(node);
-      if (decl?.parent()?.children()[0]?.kind() !== "const" || (fields.length && !readOnly(decl))) return;
-      return subject(decl.field("value"), fields);
+      if (decl?.parent()?.children()[0]?.kind() !== "const") return;
+      const route = subject(decl.field("value"), fields);
+      if (fields.length && route?.field && !readOnly(decl)) return;
+      return route;
     }
     if (node.kind() === "member_expression") {
       const key = node.field("property");
@@ -118,6 +120,11 @@ export function createDecisionReader(
     const call = unwrap(node.children().find((n) => n.isNamed() && n.kind() !== "comment"));
     const agent = call && agents.get(call.id());
     if (!agent) return;
+    // A frozen decision record exposes the same route as a plain choice, even when forwarded whole.
+    if (agent.options?.result === "decision") {
+      if (fields.length !== 1 || fields[0] !== "decision") return;
+      fields = [];
+    }
     let schema = agent.options?.schema as WorkflowJSONSchema | undefined;
     for (const key of fields) {
       if (!schema) return;

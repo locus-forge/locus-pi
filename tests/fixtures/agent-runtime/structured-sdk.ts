@@ -75,6 +75,23 @@ export function rawTurn(values: string[], terminal = "completed", extra: object[
   ];
 }
 
+export const plainTurn = (text: string) => {
+  const item = {
+    type: "message",
+    id: "verifier-answer",
+    role: "assistant",
+    status: "completed",
+    content: [{ type: "output_text", text, annotations: [] }],
+  };
+  return [
+    { type: "response.created", response: { id: "verifier-response", status: "in_progress" } },
+    { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
+    { type: "response.output_text.delta", output_index: 0, item_id: item.id, content_index: 0, delta: text },
+    { type: "response.output_item.done", output_index: 0, item },
+    { type: "response.completed", response: { id: "verifier-response", status: "completed", output: [item] } },
+  ];
+};
+
 /** Shared synthetic transport factory; source-run tests use the real runner/identity owner. */
 export async function createStructuredSdkExecutor(
   root: string,

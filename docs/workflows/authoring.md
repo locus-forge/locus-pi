@@ -2,11 +2,11 @@
 title: Workflow file format
 type: guide
 status: active
-updated: "2026-10-07T21:05:25Z"
-source_commit: "f94a891581d1"
+updated: "2026-12-30T21:45:49Z"
+source_commit: "a3368629e591"
 update_event: "user_request"
-context: "changes=XL files=32 task=T-149"
-description: "Describe text, choice and opt-in schema results from the current runtime"
+context: "changes=XL files=31"
+description: "Author workflows with text, exact choices, optional feedback and structured results."
 ---
 
 # Workflow file format
@@ -142,9 +142,10 @@ Notes:
   the browser.
 - `agent()` returns the child's exact non-empty final text by default. It never
   exposes child status fields as a model-controlled result or parses narrative text.
-  `choice` returns one exact declared string; literal `schema` opts into immutable JSON
-  with bounded, schema-proven consumption. Both use the runtime-owned return tool;
-  see [agent results](agent-results.md). Technical metadata is written to the workflow journal.
+  `choice` returns one exact declared string by default. Add [`result: "decision"`](dsl.md#agent)
+  for a decision with optional feedback. Literal `schema` opts into immutable JSON
+  with bounded, schema-proven consumption. Both use the runtime-owned return tool
+  described in [agent results](agent-results.md). Technical metadata is written to the workflow journal.
 - Write a stage's prompt inline in the script by default: a shared `COMMON`
   contract constant plus a per-stage template literal that interpolates the
   previous stage's exact text between `--- BEGIN <NAME> ---` / `--- END <NAME> ---`

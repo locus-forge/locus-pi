@@ -89,6 +89,17 @@ it("binds only unmodified required enum fields", () => {
   expect(preview(source.replace('required:["route"]', "required:[]")).routes).toEqual([]);
   expect(preview(source.replace("if(", 'const alias=v;alias.route="z";if(')).routes).toEqual([]);
 });
+it("routes a detailed choice through decision alone, including a forwarded record", () => {
+  const source = `const review=await dsl.agent("judge",{label:"judge",choice:["accept","revise"],result:"decision"});
+    if(review.decision==="revise"){await dsl.agent(review.reason ?? "Check again",{label:"fix"});}
+    return review;`;
+  const v = preview(source);
+  expect(v.route("revise")?.toId).toBe(v.id("fix"));
+  expect(v.route("accept")?.fromId).toBe(v.id("judge"));
+  for (const other of ["review", "review.reason", "review.value", "review.decision.value"])
+    expect(preview(source.replace("review.decision", other)).routes).toEqual([]);
+  expect(preview(source.replace(',result:"decision"', "")).routes).toEqual([]);
+});
 it.each([
   ["&&", "accept"],
   ["||", "revise"],

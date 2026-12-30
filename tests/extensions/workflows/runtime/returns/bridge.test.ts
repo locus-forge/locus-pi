@@ -247,7 +247,9 @@ test("choice repair accepts only an exact tool value within the declared attempt
     assert.deepEqual(first.counters, { sessions: 1, prompts: 2, disposals: 1 });
     assert.match(first.promptTexts[0]!, /Your final message is not the result/u);
     assert.doesNotMatch(first.promptTexts[0]!, /Your exact final non-empty message is the result/u);
-    assert.match(first.promptTexts[0]!, /Valid tool arguments are/u);
+    assert.match(first.promptTexts[0]!, /Examples without a reason are/u);
+    assert.match(first.promptTexts[0]!, /For any choice you may include reason alongside value/u);
+    assert.doesNotMatch(first.promptTexts[0]!, /Do not wrap the choice|Valid tool arguments are/u);
     assert.ok(first.promptTexts[0]!.includes(JSON.stringify(JSON.stringify({ value: "accept" })).slice(1, -1)));
     assert.ok(first.promptTexts[0]!.includes(JSON.stringify(JSON.stringify({ value: "fix" })).slice(1, -1)));
     assert.match(first.feedback[0]!, /without an object, list or explanatory text/u);

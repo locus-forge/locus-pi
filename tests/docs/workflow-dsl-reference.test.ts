@@ -64,7 +64,7 @@ for (const referenceFile of ["docs/workflows/dsl.md", "skills/locus-pi-workflow-
       }
     });
 
-    it.each(["orchestration-only", "structured-literal", "structured-record", "structured-array"])(
+    it.each(["orchestration-only", "choice-decision", "structured-literal", "structured-record", "structured-array"])(
       "admits the documented %s example in both checker modes",
       (name) => {
         const source = example(name);

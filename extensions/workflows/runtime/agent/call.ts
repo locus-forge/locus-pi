@@ -159,11 +159,11 @@ function workflowNodeName(
 }
 
 /** Resolved semantic request identity; omit v4-only fields from legacy requests. */
-function canonicalAgentRequest(req: WorkflowAgentRequest): string {
+function canonicalAgentRequest(req: WorkflowAgentRequest, prompt = req.prompt): string {
   // `workflowSlot` is live-row identity only. Including its generated group id here would
   // make an unchanged mapped call miss replay whenever surrounding group numbering moved.
   return JSON.stringify({
-    prompt: req.prompt,
+    prompt,
     ...(req.returnContract === undefined ? {} : { returnContract: req.returnContract }),
     ...(req.structuredCall === undefined ? {} : { structuredSourceIdentity: req.structuredCall.sourceIdentity }),
     ...(req.structuredCall === undefined ? {} : { structuredInputIdentity: req.structuredCall.inputIdentity }),
@@ -321,7 +321,7 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
         const refusal = transportRetryRefusal(req, replayable);
         if (refusal !== undefined) throw new Error(refusal);
       }
-      const canonicalRequest = canonicalAgentRequest(req);
+      const canonicalRequest = canonicalAgentRequest(req, choice?.replayPrompt);
       // Allocated once per logical call, and only where one ordinal is opened: it is the name
       // the physical attempts below share, and the only field a report can group them by.
       totalLogicalAgentCalls += 1;

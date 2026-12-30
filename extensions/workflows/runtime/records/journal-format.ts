@@ -17,7 +17,7 @@
  * New fields are admitted only on their owning event kinds below.
  */
 
-import { isChoiceRejection, type ChoiceRejection } from "../dsl/return.js";
+import { isChoiceReason, isChoiceRejection, type ChoiceRejection } from "../dsl/return.js";
 import {
   agentStartupMarkProblem,
   type AgentStartupMark,
@@ -134,13 +134,14 @@ export interface WorkflowJournalSink {
   write(line: WorkflowJournalLine, required?: boolean): void; // required appends propagate failure
 }
 
-export interface WorkflowChoiceDecision {
+export type WorkflowChoiceDecision = {
   value: string;
-  source: "validated" | "fallback";
   returnVia: "text" | "tool";
   attempts?: number;
-  reason?: "output-contract-exhausted";
-}
+} & (
+  | { source: "validated"; agentReason?: string; reason?: never }
+  | { source: "fallback"; agentReason?: never; reason: "output-contract-exhausted" }
+);
 
 export interface WorkflowJournalLine {
   startup?: AgentStartupMark; // Child-launch measurements on runtime log lines.
@@ -530,11 +531,13 @@ export function workflowJournalLineProblem(value: unknown, expectedRunId: string
     )
       return "Field choiceDecision requires a canonical runtime choice log.";
     if (
-      Object.keys(decision).some((key) => !["value", "source", "returnVia", "attempts", "reason"].includes(key)) ||
+      Object.keys(decision).some(
+        (key) => !["value", "source", "returnVia", "attempts", "reason", "agentReason"].includes(key),
+      ) ||
       typeof decision.value !== "string" ||
       decision.value.trim() === "" ||
-      !["validated", "fallback"].includes(String(decision.source)) ||
-      !["text", "tool"].includes(String(decision.returnVia))
+      (decision.source !== "validated" && decision.source !== "fallback") ||
+      (decision.returnVia !== "text" && decision.returnVia !== "tool")
     )
       return "Field choiceDecision is invalid.";
     if (
@@ -546,6 +549,15 @@ export function workflowJournalLineProblem(value: unknown, expectedRunId: string
       decision.source === "fallback" ? decision.reason !== "output-contract-exhausted" : decision.reason !== undefined
     )
       return "Choice source/reason disagree.";
+    if (
+      decision.agentReason !== undefined &&
+      (decision.source !== "validated" ||
+        decision.returnVia !== "tool" ||
+        typeof value.callId !== "string" ||
+        !value.callId.trim() ||
+        !isChoiceReason(decision.agentReason))
+    )
+      return "Choice explanation requires a validated tool decision with a call ID and a nonblank reason.";
   } else if (value.message === "[workflow:choice]" && value.source === "runtime")
     return "Canonical choice log requires choiceDecision.";
   if (value.continuation !== undefined) {

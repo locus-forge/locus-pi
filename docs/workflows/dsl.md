@@ -2,11 +2,11 @@
 title: Workflow DSL reference
 type: guide
 status: active
-updated: "2026-12-15T23:47:09Z"
-source_commit: "7fe82e2cacc2"
+updated: "2026-12-30T21:45:48Z"
+source_commit: "a3368629e591"
 update_event: "user_request"
-context: "changes=L files=23"
-description: "Workflow DSL with optional schema-checked parameters for source-owned control flow"
+context: "changes=XL files=31"
+description: "Workflow DSL, choice decisions and checked routing from typed input and agent results."
 ---
 
 # Workflow DSL reference
@@ -104,21 +104,48 @@ Entries describe ordinary runtime behavior; a custom host that omits a required 
 
 ### agent
 
-**Signature:** `agent(prompt: string, options?) -> Promise<string>`; the `choice` overload narrows the result to one exact declared member; `schema` calls return `Promise<WorkflowSchemaResult<Schema>>`, inferred as deeply readonly JSON from literal schemas. Run a clean child by default, or select a catalog persona with `agent`. Prompt must be nonblank task text; no implicit answer length limit exists. Ordinary success returns the exact non-empty final answer. Execution failures throw `WorkflowAgentExecutionError`; invalid declarations fail before a child starts.
+**Signature:** `agent(prompt: string, options?) -> Promise<string>` by default. A `choice` call returns one declared member or, with `result: "decision"`, a readonly record containing that member and an optional explanation. A `schema` call returns `Promise<WorkflowSchemaResult<Schema>>`, inferred as deeply readonly JSON from literal schemas. Run a clean child by default, or select a catalog persona with `agent`. Prompt must be nonblank task text. Ordinary success returns the exact non-empty final answer with no implicit length limit. Execution failures throw `WorkflowAgentExecutionError`. Invalid declarations fail before a child starts.
 
 | Result mode / options                    | Result and defaults                                                                                                | Availability and important constraints                                                             |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | Omit result options                      | Exact final text, `Promise<string>`                                                                                | All three modes; no parsing or truncation                                                          |
 | `choice: ["accept", "revise"]`           | One exact member; a TypeScript readonly tuple infers its member union, dynamic lists return `string`               | All three; at least two unique nonblank strings; no option-count or text-length ceiling            |
+| `result: "decision"` with `choice`       | `{ decision, reason? }` with the same member type and optional string                                              | All three modes. Only the chosen member controls routing in standard source.                       |
 | `choiceFallback: "revise"` with `choice` | Declared member after the one same-session correction is exhausted                                                 | Must belong to `choice`; never substitutes for transport or host failure                           |
 | `result: "report"`                       | Opaque host-rendered observation, `Promise<string>`                                                                | All three; accepted answer or eligible terminal failure, not semantic approval                     |
 | `schema: literalOrTopLevelConst`         | Immutable finite JSON, v4; initial plus one package-owned correction; literal schemas infer deeply readonly values | Both checkers admit bounded schema-proven uses; Pi >=1.0.0 openai-codex with verified capabilities |
 
-A choice child submits `workflow_return` on its own. A valid submission ends the model turn.
+A choice child submits `workflow_return({ value })` or `workflow_return({ value, reason })`.
+For any member, the same agent can give a short public explanation in a separate nonblank string.
+The selected call shows it in **Final result** even when the workflow takes the default string.
+A valid submission ends the model turn.
 The host allows one correction in the same session. **Omit `choiceFallback` to throw
 `WorkflowAgentExecutionError` on exhaustion.** Set it to a declared member only when the workflow
 has a meaningful branch for an unresolved decision. Declaring `blocked` alone never selects it.
 A tool or host failure still throws. See [choice lifecycle and evidence](agent-results.md#choice-v3-same-session-lifecycle).
+
+**Example — a decision with optional feedback.** Use `review.decision` for the branch.
+Pass the explanation whole to the editor and supply a literal default if it is missing.
+Returning `review` preserves the absence of `reason`, including for a workflow fallback.
+
+<!-- dsl-example: choice-decision -->
+
+```js
+export const meta = { name: "review-draft", profile: "standard" };
+export default async function run({ agent }, input) {
+  const review = await agent(
+    `Accept a clear draft or request revisions. Give a brief public reason for either choice if useful.\n${input}`,
+    { label: "review", choice: ["accept", "revise"], result: "decision" },
+  );
+  if (review.decision === "revise") {
+    const draft = await agent(`Revise this draft:\n${input}\nFeedback: ${review.reason ?? "Improve clarity."}`, {
+      label: "edit",
+    });
+    return { review, draft };
+  }
+  return { review, draft: input };
+}
+```
 
 `handoffs`, `output` and `returnVia` remain removed. Standard compatibility and orchestration-only admit a literal `schema` or one unshadowed top-level literal schema `const` in direct options with distinct explicit properties. They reject options spreads, shorthand and computed keys on structured calls, and still refuse `validate`, `repair` and `outputTransport`. The [structured v4 contract](agent-results.md#structured-results-v4) preserves the standard return tool carrying the actual schema and Pi strict sampling where conversion preserves its semantics. `validate`, `repair` and `outputTransport` are removed runtime options, refused before work or replay. Use a schema only when source consumes proven fields or arrays; exact caller-assigned files remain useful for richer handoffs, and [`items()`](#items) carries caller-owned units.
 
@@ -137,7 +164,7 @@ export default async function run({ agent, items, parallel, publishPrimaryArtifa
     choiceFallback: "revise",
   });
   if (decision === "revise") {
-    return agent(`Explain the required corrections:\n${reports.join("\n\n")}`, { label: "corrections" });
+    return agent(`Correct the reports:\n${reports.join("\n\n")}`, { label: "corrections" });
   }
   const summary = await agent(`Write the final review:\n${reports.join("\n\n")}`, { label: "summarize" });
   publishPrimaryArtifact("review.md", summary);

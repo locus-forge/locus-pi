@@ -284,6 +284,18 @@ function renderAttemptTop(top, cardMeta, calls, a) {
   if (model) element(strip, "span", model);
 }
 
+function choiceReason(a) {
+  const choice = a.choiceDecision;
+  if (choice.source !== "validated") return;
+  if (!a.choiceReasonDeferred) return choice.agentReason;
+  if (!a.resultDeferred || a.resultPartial || !a.resultText) return;
+  // Only a journalled explanation may be recovered from the selected call's verified answer.
+  try {
+    const answer = JSON.parse(a.resultText);
+    if (answer?.value === choice.value && typeof answer.reason === "string") return answer.reason;
+  } catch { /* Leave an unavailable explanation explicit. */ }
+}
+
 function renderExchange(parent, session) {
   const a = displayedAttempt(session);
   parent.replaceChildren();
@@ -300,9 +312,17 @@ function renderExchange(parent, session) {
   sectionHeading(answerHeading, "answer", a.resultPartial ? "Partial output" : "Final result");
   if (a.error || a.failureCause) element(parent, "pre", a.error || a.failureCause, "failure-box");
   if (a.choiceDecision) {
-    const decision = element(parent, "div", null, "result-box verdict");
+    const box = element(parent, "div", null, "result-box");
+    const decision = element(box, "div", null, "verdict");
     element(decision, "strong", a.choiceDecision.value);
     element(decision, "span", decisionLabel(a.choiceDecision), "muted");
+    const reason = choiceReason(a);
+    if (reason) {
+      element(box, "h3", "Reason");
+      element(box, "pre", reason, "choice-reason").style.whiteSpace = "break-spaces";
+    } else if (a.choiceReasonDeferred) {
+      element(box, "p", loading ? "Loading reason…" : "Verified reason is unavailable.", "muted");
+    }
   } else if (a.resultText !== undefined) {
     const box = element(parent, "div", null, a.resultPartial ? "result-box partial md-body" : "result-box md-body");
     const paint = () => {

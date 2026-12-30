@@ -1,9 +1,9 @@
 ---
-updated: "2026-10-06T12:27:00Z"
-source_commit: "fee5f591caaf"
+updated: "2026-12-30T21:45:49Z"
+source_commit: "a3368629e591"
 update_event: "user_request"
-context: "bounded schema authoring on the standard-tool contract"
-description: "Keep opaque text and schema-proven results within checked workflow source boundaries."
+context: "changes=XL files=31"
+description: "Choose a workflow result and forward opaque text within the checked source rules."
 ---
 
 # Author-facing source boundary
@@ -17,7 +17,8 @@ before Build. Exact grammar diagnostics belong to the runtime-owned
 Choose the smallest result contract its consumer needs:
 
 - Plain `agent()` returns exact whole text for narrative and full documents
-- `choice` returns one exact declared string for a single branch
+- `choice` returns one exact declared string by default. Add [`result: "decision"`](dsl.md#agent)
+  for `{ decision, reason? }` from the same call. Route on `.decision` and forward the optional explanation whole.
 - A literal `schema` returns immutable JSON when source needs proven fields or arrays
 - Exact caller-assigned files carry shared artifacts and revisable queues that later agents read
 

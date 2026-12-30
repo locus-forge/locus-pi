@@ -5,7 +5,7 @@ import { rawTurn, structuredSdk } from "../../../../fixtures/agent-runtime/struc
 
 const options = { label: "gate", choice: ["accept", "revise", "blocked"] };
 const fallback = { ...options, choiceFallback: "blocked" };
-const submit = (value: string) => rawTurn([JSON.stringify({ value })]);
+const submit = (value: string, reason?: unknown) => rawTurn([JSON.stringify({ value, reason })]);
 const malformed = () => rawTurn(["{}"]);
 const work = () => rawTurn(["{}"], "completed", [], ["fixture_work"]);
 const control = (events: object[][], tweak?: Parameters<typeof structuredSdk>[2]) =>
@@ -19,6 +19,92 @@ it("ends a valid submission without asking for prose, even at the turn limit", a
     callId: "call-0001",
     choiceDecision: { source: "validated", value: "accept", attempts: 1 },
   });
+});
+
+it.each(["accept", "revise", "check later"])("returns a public reason for %s in the same turn", async (value) => {
+  const reason = "  Evidence from the report.\n<details> & other text.  ";
+  const r = await structuredSdk(
+    { label: "review", choice: ["accept", "revise", "check later"], result: "decision", maxTurns: 1 },
+    [submit(value, reason)],
+  );
+  expect(r.error).toBeUndefined();
+  expect(r.value).toEqual({ decision: value, reason });
+  expect(Object.isFrozen(r.value)).toBe(true);
+  expect(r.counters).toMatchObject({ sessions: 1, physical: 1, prompts: 1, generations: 1, tools: 1 });
+  expect(r.journal.at(-1)?.choiceDecision).toEqual({
+    value,
+    agentReason: reason,
+    source: "validated",
+    returnVia: "tool",
+    attempts: 1,
+  });
+  expect(r.replayRecord).toMatchObject([{ ok: true, text: JSON.stringify({ value, reason }) }]);
+  const payload = r.payloads[0] as { input: { type?: string; tools?: { name: string }[] }[] };
+  const tools = payload.input.find((item) => item.type === "additional_tools")?.tools;
+  expect(tools?.find((tool) => tool.name === "workflow_return")).toMatchObject({
+    description: expect.stringContaining("reason alongside value"),
+    parameters: {
+      properties: { reason: { type: "string" } },
+      required: ["value"],
+      additionalProperties: false,
+    },
+  });
+});
+
+it("keeps a string for existing callers and leaves omitted reasons absent from detailed results", async () => {
+  const ordinary = await control([submit("accept", "Checks passed.")]);
+  expect(ordinary.value).toBe("accept");
+  expect(ordinary.journal.at(-1)?.choiceDecision?.agentReason).toBe("Checks passed.");
+  const terse = await structuredSdk({ ...options, result: "decision" }, [submit("revise")]);
+  expect(terse.value).toStrictEqual({ decision: "revise" });
+  expect(terse.journal.at(-1)?.choiceDecision).not.toHaveProperty("agentReason");
+  expect(terse.replayRecord).toMatchObject([{ ok: true, text: '"revise"' }]);
+});
+
+it.each([null, 1, false, "", "  \n", {}, ["text"]])(
+  "rejects an invalid reason (%j) without coercion",
+  async (reason) => {
+    const r = await structuredSdk({ ...options, result: "decision" }, [
+      submit("accept", reason),
+      submit("revise", "Missing tests."),
+    ]);
+    expect(r.value).toEqual({ decision: "revise", reason: "Missing tests." });
+    expect(r.counters).toMatchObject({ sessions: 1, generations: 2 });
+    expect(r.journal.find((l) => l.choiceRejection)?.choiceRejection).toEqual({
+      attempt: 1,
+      reason: "invalid-arguments",
+    });
+    expect(r.journal.at(-1)?.choiceDecision).toMatchObject({ agentReason: "Missing tests.", attempts: 2 });
+  },
+);
+
+it("discards reasons from rejected proposals on repair and on fallback", async () => {
+  for (const exhausted of [false, true]) {
+    const r = await structuredSdk({ ...fallback, result: "decision" }, [
+      submit("accept ", "Rejected explanation"),
+      exhausted ? rawTurn(['{"value":"accept","reason":"Rejected explanation","extra":1}']) : submit("accept"),
+    ]);
+    expect(r.value).toStrictEqual({ decision: exhausted ? "blocked" : "accept" });
+    expect(JSON.stringify([r.journal, r.replayRecord])).not.toContain("Rejected explanation");
+    const decision = r.journal.at(-1)?.choiceDecision;
+    expect(decision).not.toHaveProperty("agentReason");
+    if (exhausted) {
+      expect(decision).toMatchObject({ source: "fallback", reason: "output-contract-exhausted" });
+      expect(r.replayRecord).toMatchObject([{ ok: false }]);
+    } else expect(decision).toMatchObject({ source: "validated", attempts: 2 });
+  }
+});
+
+it("requires duplicate submissions to agree on the optional reason too", async () => {
+  const first = '{"value":"accept","reason":"All checks passed."}';
+  const same = await control([rawTurn([first, '{"reason":"All checks passed.","value":"accept"}'])]);
+  expect(same.value).toBe("accept");
+  expect(same.journal.at(-1)?.choiceDecision?.agentReason).toBe("All checks passed.");
+  for (const other of ['{"value":"accept"}', '{"value":"accept","reason":"Different."}']) {
+    const r = await control([rawTurn([first, other])]);
+    expect(r.error).toMatchObject({ result: { failureCause: "output-contract-conflict" } });
+    expect(r.journal.some((l) => l.choiceDecision)).toBe(false);
+  }
 });
 
 it("keeps ordinary work before the submission and enforces the turn cap before the next request", async () => {
@@ -150,7 +236,7 @@ it.each([false, true])(
   "operator cancellation during export wins over a choice or fallback (exhausted=%s)",
   async (exhausted) => {
     let cancelled = false;
-    const r = await control(exhausted ? [malformed(), malformed()] : [submit("accept")], (s) => {
+    const r = await control(exhausted ? [malformed(), malformed()] : [submit("accept", "Cancelled result")], (s) => {
       const original = s.exportToJsonl.bind(s);
       s.exportToJsonl = (...args) => {
         const path = original(...args);
