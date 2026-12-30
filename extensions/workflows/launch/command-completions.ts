@@ -8,7 +8,7 @@
  */
 
 import type { CommandArgumentCompletion } from "../../_shared/host/pi-api.js";
-import { listWorkflowRootRunIds, listWorkflowRunIds } from "../runtime/workflow-journal.js";
+import { listWorkflowRootRunIds, listWorkflowRunIds } from "../runtime/records/journal.js";
 import {
   formatWorkflowCommandToken,
   parseWorkflowCommandToken,

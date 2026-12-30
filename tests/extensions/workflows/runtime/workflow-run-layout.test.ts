@@ -16,10 +16,10 @@ import { afterEach, describe, it, vi } from "vitest";
 import type { AgentExecutor, AgentRunRequest } from "../../../../extensions/_shared/agent-runtime/agent-runner.js";
 import { buildRunDetailBlock } from "../../../../extensions/workflows/run/run-evidence.js";
 import { WorkflowRunViewer } from "../../../../extensions/workflows/run/run-viewer.js";
-import { composeWorkflowChildTask } from "../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
-import * as workflowArtifacts from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
-import { readWorkflowArtifactRecord } from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
-import * as workflowJournal from "../../../../extensions/workflows/runtime/workflow-journal.js";
+import { composeWorkflowChildTask } from "../../../../extensions/workflows/runtime/agent/bridge.js";
+import * as workflowArtifacts from "../../../../extensions/workflows/runtime/records/artifacts.js";
+import { readWorkflowArtifactRecord } from "../../../../extensions/workflows/runtime/records/artifacts.js";
+import * as workflowJournal from "../../../../extensions/workflows/runtime/records/journal.js";
 import {
   listWorkflowRunIds,
   listWorkflowRootRunIds,
@@ -32,7 +32,7 @@ import {
   readWorkflowRunSummary,
   resolveWorkflowRunId,
   workflowPersistedResultInvalidity,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import * as workflowRunLayout from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {
   assertWorkflowRunId,
@@ -48,8 +48,8 @@ import {
   workflowRunsRootDir,
   workflowLegacyRunMigrationMessage,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { readWorkflowReplayLog } from "../../../../extensions/workflows/runtime/workflow-replay.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { readWorkflowReplayLog } from "../../../../extensions/workflows/runtime/lifecycle/replay.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import {
   readWorkflowResumeWorkspaceIdentity,
   runWorkflowScript,

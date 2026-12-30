@@ -6,12 +6,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   readWorkflowRunResultText,
   resolveWorkflowRunId,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import {
   workflowResultFile,
   workflowResultTextFile,
   writeWorkflowResultText,
-} from "../../../../extensions/workflows/runtime/workflow-result.js";
+} from "../../../../extensions/workflows/runtime/records/result.js";
 import {
   ensureWorkflowRunDir,
   workflowJournalFile,
@@ -446,4 +446,22 @@ it("ignores D and d when only another run has an active notice", async () => {
   expect(h.customRenderFrames[1]?.join("\n")).toContain(`${first} · failed · stages`);
   expect(h.customInputQueue).toHaveLength(0);
   expect(notices.reason(second)).toBe("other failure");
+});
+
+it.each(["\x1b", "d"])("keeps session failure visible after %j when only a phase remains on disk", async (key) => {
+  const root = makeRoot();
+  const h = createHarness(root, { mode: "tui" });
+  h.ctx.hasUI = true;
+  const dir = ensureWorkflowRunDir(root, first);
+  writeFileSync(
+    workflowJournalFile(dir),
+    JSON.stringify({ kind: "phase", phase: "loading", runId: first, ts: "2026-11-20T00:00:01Z" }) + "\n",
+  );
+  const notices = new WorkflowFailureNotices();
+  notices.publish(h.ctx, first, "observed failure");
+  h.customInputQueue.push(key, "\x1b", "\x1b");
+  await openWorkflowRunViewer(h.ctx, root, first, notices);
+  expect(h.customRenderFrames[1]?.join("\n")).toContain(`${first} · failed (session) · stages`);
+  expect(h.customRenderFrames[2]?.join("\n")).toContain(`${first} · failed (session) · phase=loading`);
+  expect(notices.reason(first)).toBe(key === "d" ? undefined : "observed failure");
 });

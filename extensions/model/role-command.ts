@@ -1,19 +1,17 @@
-import { getProjectRoot } from "../_shared/host/pi-api.js";
-/**
- * extensions/model/role-command.ts — the `/model-roles` command: read what the
- * host registry actually offers, open the inline selector when Pi can host one,
- * and fall back to the typed read-only block (`operator-ui.ts`) when it cannot.
- * A superseded inline surface ends the command benignly rather than as a
- * failure. Applying a chosen route is `role-apply.ts`.
- */
-
-import { loadModelRolesState } from "../_shared/model/model-settings.js";
+import {
+  getProjectRoot,
+  type ExtensionAPI,
+  type ExtensionContext,
+  type ModelLike,
+  type ThinkingLevel,
+} from "../_shared/host/pi-api.js";
+import { formatAssignment, loadModelRolesState } from "../_shared/model/model-settings.js";
+import type { OperatorBlock } from "../_shared/operator/operator-ui.js";
 import {
   isStaleInlineOperatorInteractionError,
   isSupersededInlineOperatorInteractionError,
   requestInlineOperatorInteraction,
 } from "../_shared/operator/operator-interaction.js";
-import type { ExtensionAPI, ExtensionContext, ModelLike } from "../_shared/host/pi-api.js";
 import { setOperatorWidget } from "../_shared/operator/widget-render.js";
 import {
   buildModelRows,
@@ -21,30 +19,10 @@ import {
   modelSelector,
   ModelRoleSelectorComponent,
   roleSummaries,
+  type RoleSummary,
 } from "./model-role-selector.js";
 import { notifyBenignInteractionEnd } from "./operator-surface.js";
-import { modelRoleFallbackBlock, type ModelRoleSessionFacts } from "./operator-ui.js";
 import { applyModelRole } from "./role-apply.js";
-
-export async function runModelUi(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
-  const models = await availableModels(ctx);
-  if (models.length === 0) {
-    const state = await loadModelRolesState(getProjectRoot(ctx));
-    const summaries = roleSummaries(state);
-    setOperatorWidget(
-      ctx,
-      "model-roles",
-      modelRoleFallbackBlock(summaries, "No configured models are available; the selector was not opened.", {
-        ...sessionFacts(pi, ctx),
-        configPath: state.path,
-        configExists: state.exists,
-      }),
-    );
-    return;
-  }
-
-  await showModelRoleSelector(pi, ctx, models);
-}
 
 async function availableModels(ctx: ExtensionContext): Promise<ModelLike[]> {
   const registry = ctx.modelRegistry;
@@ -53,22 +31,28 @@ async function availableModels(ctx: ExtensionContext): Promise<ModelLike[]> {
   return models.filter((model) => modelSelector(model) !== "");
 }
 
-async function showModelRoleSelector(pi: ExtensionAPI, ctx: ExtensionContext, models: ModelLike[]): Promise<void> {
+export async function runModelUi(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
+  const models = await availableModels(ctx);
   const state = await loadModelRolesState(getProjectRoot(ctx));
   const summaries = roleSummaries(state);
-  if (ctx.mode !== "tui" || ctx.hasUI === false || !ctx.ui.custom) {
+  const currentSelector = ctx.model ? modelSelector(ctx.model) : undefined;
+  if (models.length === 0 || ctx.mode !== "tui" || ctx.hasUI === false || !ctx.ui.custom) {
+    const reason =
+      models.length === 0
+        ? "No configured models are available; the selector was not opened."
+        : "Interactive model-role selection requires Pi custom UI; no route was changed.";
     setOperatorWidget(
       ctx,
       "model-roles",
-      modelRoleFallbackBlock(
-        summaries,
-        "Interactive model-role selection requires Pi custom UI; no route was changed.",
-        { ...sessionFacts(pi, ctx), configPath: state.path, configExists: state.exists },
-      ),
+      modelRoleFallbackBlock(summaries, reason, {
+        selector: currentSelector,
+        thinking: pi.getThinkingLevel?.(),
+        configPath: state.path,
+        configExists: state.exists,
+      }),
     );
     return;
   }
-  const currentSelector = ctx.model ? modelSelector(ctx.model) : undefined;
   const rows = buildModelRows(models, state, currentSelector);
   if (rows.length === 0) return;
   try {
@@ -101,10 +85,32 @@ async function showModelRoleSelector(pi: ExtensionAPI, ctx: ExtensionContext, mo
   }
 }
 
-/** The two session facts the read-only fallback block reports verbatim. */
-function sessionFacts(pi: ExtensionAPI, ctx: ExtensionContext): ModelRoleSessionFacts {
+interface ModelRoleSessionFacts {
+  configPath?: string;
+  configExists?: boolean;
+  selector: string | undefined;
+  thinking: ThinkingLevel | undefined;
+}
+
+function modelRoleFallbackBlock(
+  summaries: readonly RoleSummary[],
+  primary: string,
+  session: ModelRoleSessionFacts,
+): OperatorBlock {
+  const defaultRoute = summaries.find((summary) => summary.role === "default");
+  const assigned = summaries.filter((summary) => summary.role !== "default" && summary.assignment !== undefined);
   return {
-    selector: ctx.model ? modelSelector(ctx.model) : undefined,
-    thinking: pi.getThinkingLevel?.(),
+    type: "WARN",
+    subject: "Model roles",
+    primary,
+    metadata: [
+      `Current session model: ${session.selector ?? "unset"}`,
+      `Current session effort: ${session.thinking ?? "unknown"}`,
+      `default route: ${defaultRoute?.assignment === undefined ? "unset" : formatAssignment(defaultRoute.assignment)}`,
+      `Other routes: ${assigned.length === 0 ? "none" : assigned.map((summary) => `${summary.tag}=${formatAssignment(summary.assignment!)}`).join(" · ")}`,
+      `File: ${session.configPath ?? "unavailable"}${session.configExists === false ? " (not created)" : ""}`,
+    ],
+    hint: ["This fallback is read-only; routing state remains unchanged."],
+    controls: ["Open /model-roles in an interactive Pi TUI to assign roles."],
   };
 }

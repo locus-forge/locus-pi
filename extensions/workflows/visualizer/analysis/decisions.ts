@@ -1,4 +1,4 @@
-import { isWorkflowResultExplicitFailure } from "../../runtime/workflow-outcome.js";
+import { isWorkflowResultExplicitFailure } from "../../runtime/outcome/disposition.js";
 import type { SgNode } from "@ast-grep/napi";
 import {
   ownedStandardDslCall,

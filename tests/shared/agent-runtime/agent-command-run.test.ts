@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentLivePanel } from "../../../extensions/_shared/agent-runtime/agent-live-panel.js";
+import { AgentLivePanel } from "../../../extensions/_shared/agent-runtime/ui/live-panel.js";
 import type { SdkAgentSessionEventLike } from "../../../extensions/_shared/agent-runtime/agent-sdk-host.js";
 import type { AgentLiveRow } from "../../../extensions/_shared/agent-runtime/agent-live-store.js";
 import type { ExtensionCommandContext } from "../../../extensions/_shared/host/pi-api.js";

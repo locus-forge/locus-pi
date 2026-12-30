@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { renameSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { workflowRootDir } from "../workflow-run-layout.js";
-import { ensureDirectoryWithoutSymlinks, isNodeError, type WorkflowWorkspaceDirectory } from "../workflow-workspace.js";
+import { ensureDirectoryWithoutSymlinks, isNodeError, type WorkflowWorkspaceDirectory } from "./workspace.js";
 import { inspectLeaseOwner, leaseMayBeReclaimed, workflowLeaseOwnershipError } from "./workflow-lease-evidence.js";
 import {
   assertWorkflowStatePath,

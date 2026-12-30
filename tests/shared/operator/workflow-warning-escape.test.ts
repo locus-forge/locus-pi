@@ -8,7 +8,7 @@ import {
   setCommandWidgetPresented,
 } from "../../../extensions/_shared/operator/command-ui.js";
 import { setOperatorWidget } from "../../../extensions/_shared/operator/widget-render.js";
-import { installAgentInterruptGuard } from "../../../extensions/agents/fleet/interrupt-guard.js";
+import { installAgentInterruptGuard } from "../../../extensions/agents/fleet/screens/interrupt-guard.js";
 import { createHarness } from "../../test-harness.js";
 
 const presses = ["\x1b", "\x1b[27u"] as const;

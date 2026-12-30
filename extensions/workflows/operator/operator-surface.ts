@@ -9,7 +9,7 @@
  */
 
 import { setViewerExternalRows } from "../../_shared/operator/viewer-geometry.js";
-import { coerceTheme } from "../../_shared/host/render-profile.js";
+import { coerceTheme } from "../../_shared/host/render/profile.js";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { setCommandWidget } from "../../_shared/operator/command-ui.js";
 import { shortWorkflowRunId } from "../command/completion-presentation.js";

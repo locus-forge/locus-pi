@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lstatSync, watch, type FSWatcher } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { WorkflowDispositionStatus } from "../runtime/workflow-result.js";
+import type { WorkflowDispositionStatus } from "../runtime/records/result.js";
 import { assertWorkflowRunId } from "../runtime/workflow-run-layout.js";
 import { renderLiveBootstrapDocument } from "./document.js";
 import { createPiSessionExporter, PI_EXPORT_CSP } from "./pi/export.js";

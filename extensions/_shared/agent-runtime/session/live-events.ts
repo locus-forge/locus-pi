@@ -3,10 +3,6 @@ const MAX_AGENT_LIVE_EVENT_LINES = 200;
 const MAX_AGENT_LIVE_EVENT_LINE_LENGTH = 300;
 const MAX_AGENT_LIVE_REQUEST_LENGTH = 32_000;
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

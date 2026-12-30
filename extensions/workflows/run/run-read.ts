@@ -56,9 +56,9 @@ export {
   readWorkflowRunSummary,
   readWorkflowSlotPhase,
   resolveWorkflowRunId,
-} from "../runtime/workflow-journal.js";
+} from "../runtime/records/journal.js";
 export { workflowRunIdFromRowId } from "../runtime/workflow-live.js";
-export type { WorkflowRunSummary } from "../runtime/workflow-journal.js";
+export type { WorkflowRunSummary } from "../runtime/records/journal.js";
 export {
   WORKFLOW_NESTED_RUN_STORAGE_PATTERN,
   WORKFLOW_RUN_GROUP_STORAGE_PATTERN,
@@ -66,4 +66,4 @@ export {
   workflowJournalFile,
   workflowRunsRootDir,
 } from "../runtime/workflow-run-layout.js";
-export { workflowResultFile } from "../runtime/workflow-result.js";
+export { workflowResultFile } from "../runtime/records/result.js";

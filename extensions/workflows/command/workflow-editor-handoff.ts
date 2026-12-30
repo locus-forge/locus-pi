@@ -2,6 +2,7 @@ import { requestInlineOperatorInteraction } from "../../_shared/operator/operato
 import { WorkflowRunViewer } from "../run/run-viewer.js";
 import { buildRunDetailBlock, buildRunsListBlock, RUNS_IN_STATUS_LIST } from "../run/run-evidence.js";
 import type { WorkflowFailureNotices } from "../operator/operator-surface.js";
+import { describeError } from "../../_shared/host/error-text.js";
 import { randomUUID } from "node:crypto";
 import type { ExtensionCommandContext } from "../../_shared/host/pi-api.js";
 import { setOperatorWidget } from "../../_shared/operator/widget-render.js";
@@ -12,7 +13,7 @@ import {
   type WorkflowCatalogCurrentRow,
 } from "../catalog/workflow-catalog.js";
 import { workflowCatalogLaunchSelection } from "../catalog/workflow-action-prompt.js";
-import { errorMessage, workflowWarningBlock } from "../operator/operator-ui.js";
+import { workflowWarningBlock } from "../operator/operator-ui.js";
 
 const WORKFLOW_EDITOR_PREFILL_RENDER_STATUS_KEY = "workflows:editor-prefill-render";
 
@@ -38,7 +39,7 @@ export function fillWorkflowEditor(ctx: ExtensionCommandContext, command: string
       ctx,
       "workflows",
       workflowWarningBlock(
-        `Workflow action could not fill the editor: ${errorMessage(error)}.`,
+        `Workflow action could not fill the editor: ${describeError(error)}.`,
         "Nothing was started or stopped.",
       ),
     );
@@ -91,7 +92,7 @@ function reportWorkflowEditorHandoffFailure(ctx: ExtensionCommandContext, error:
     ctx,
     "workflows",
     workflowWarningBlock(
-      `Workflow action could not be prepared: ${errorMessage(error)}.`,
+      `Workflow action could not be prepared: ${describeError(error)}.`,
       "No editor text was changed and no workflow was started.",
     ),
   );
@@ -130,7 +131,7 @@ export async function openWorkflowRunViewer(
     setOperatorWidget(ctx, "workflows", {
       ...fallback,
       metadata: [
-        `Interactive evidence viewer failed: ${errorMessage(error)}. Bounded static evidence is shown instead.`,
+        `Interactive evidence viewer failed: ${describeError(error)}. Bounded static evidence is shown instead.`,
         ...(fallback.metadata ?? []),
       ],
     });

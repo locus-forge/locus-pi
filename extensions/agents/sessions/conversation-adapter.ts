@@ -9,8 +9,8 @@ import {
   type Component,
   type TUI,
 } from "@earendil-works/pi-tui";
-import type { ThemeLike } from "../../_shared/host/render-profile.js";
-import { NativeAgentConversation } from "../fleet/native-conversation.js";
+import type { ThemeLike } from "../../_shared/host/render/profile.js";
+import { NativeAgentConversation } from "../fleet/screens/native-conversation.js";
 import {
   formatByteCount,
   formatRelativeSessionTime,

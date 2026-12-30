@@ -1,7 +1,7 @@
 import { workflowSourceDeclaresDataflow } from "../../source/profiles/workflow-source-profile.js";
 import type { SgNode } from "@ast-grep/napi";
 import type { WorkflowJSONSchema } from "./schema.js";
-import { standardBindingModel } from "../../source/workflow-source-provenance.js";
+import { standardBindingModel } from "../../source/provenance/analysis.js";
 import { validateStructuredMapResults } from "../../source/workflow-source-structured-rules.js";
 import {
   standardStructuredDeclarations,

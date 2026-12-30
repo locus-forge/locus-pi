@@ -5,14 +5,14 @@ import {
   readWorkflowRunScriptSnapshot,
   type WorkflowRunResultEnvelope,
   type WorkflowRunScriptSnapshot,
-} from "../runtime/workflow-journal.js";
+} from "../runtime/records/journal.js";
 import {
   listWorkflowDefinitions,
   safeWorkflowSourceLocator,
   workflowTargetComposition,
   type ResolvedWorkflowTarget,
 } from "../runtime/workflow-discovery.js";
-import { isWorkflowSavedName } from "../runtime/workflow-saved-name.js";
+import { isWorkflowSavedName } from "../runtime/scripts/saved-name.js";
 import { WORKFLOW_SAVED_SOURCE_RELATIVE_ROOT } from "../runtime/workflow-run-layout.js";
 import type { OperatorBlock } from "../../_shared/operator/operator-ui.js";
 import { formatWorkflowCommandToken, workflowRunUsage } from "../command/command-parser.js";

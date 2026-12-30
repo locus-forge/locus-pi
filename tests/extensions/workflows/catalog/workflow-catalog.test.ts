@@ -23,14 +23,14 @@ import {
   resolveWorkflowTarget,
   WorkflowGroupOnlyError,
 } from "../../../../extensions/workflows/runtime/workflow-discovery.js";
-import { isPostCodeReviewTargetIdentity } from "../../../../extensions/workflows/runtime/workflow-saved-name.js";
+import { isPostCodeReviewTargetIdentity } from "../../../../extensions/workflows/runtime/scripts/saved-name.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import { preflightWorkflowCommandTarget } from "../../../../extensions/workflows/launch/launch-guard.js";
 import {
   workflowJournalFile,
   workflowRunRuntimeDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import { createHarness } from "../../../test-harness.js";
 
 describe("workflow operator catalog", () => {

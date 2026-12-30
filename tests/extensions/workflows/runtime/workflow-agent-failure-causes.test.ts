@@ -14,16 +14,16 @@ import {
   createAgentSdkSessionExecutor,
 } from "../../../../extensions/_shared/agent-runtime/agent-sdk-host.js";
 import { agentLiveStore } from "../../../../extensions/_shared/agent-runtime/agent-live-store.js";
-import { createWorkflowAgentRunner } from "../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
+import { createWorkflowAgentRunner } from "../../../../extensions/workflows/runtime/agent/bridge.js";
 import {
   createWorkflowJournalSink,
   readWorkflowRunJournalState,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import {
   createWorkflowRuntime,
   type WorkflowAgentResult,
 } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
-import type { WorkflowReplayController } from "../../../../extensions/workflows/runtime/workflow-replay.js";
+import type { WorkflowReplayController } from "../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { createHarness } from "../../../test-harness.js";
 import {
   bridgeProject,

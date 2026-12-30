@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { isWorkflowPathWithinRoot } from "../workflow-workspace.js";
+import { isWorkflowPathWithinRoot } from "./workspace.js";
 
 export type WorkflowStateLeafKind = "file" | "directory";
 

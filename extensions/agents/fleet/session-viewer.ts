@@ -17,9 +17,9 @@ import type {
   AgentLiveTranscriptSnapshot,
   AgentTranscriptBlock,
   AgentTranscriptToolBlock,
-} from "../../_shared/agent-runtime/agent-live-transcript.js";
+} from "../../_shared/agent-runtime/ui/live-transcript.js";
 import type { CustomUiComponent, CustomUiTui } from "../../_shared/host/pi-api.js";
-import { RenderScheduler } from "../../_shared/host/render-scheduler.js";
+import { RenderScheduler } from "../../_shared/host/render/scheduler.js";
 import {
   agentLiveDisplayName,
   agentLiveTitle,
@@ -27,11 +27,11 @@ import {
   formatDuration,
   formatDurationCoarse,
   statusMeta,
-} from "../../_shared/agent-runtime/agent-live-panel.js";
-import { startAgentLiveTicker, type AgentLiveTicker } from "./agent-live-tick.js";
+} from "../../_shared/agent-runtime/ui/live-panel.js";
+import { startAgentLiveTicker, type AgentLiveTicker } from "./screens/agent-live-tick.js";
 import { errorMessage } from "../../_shared/host/error-text.js";
 import { padLine, viewerExternalRows } from "../../_shared/operator/viewer-geometry.js";
-import { acquireFleetViewedRow } from "../../_shared/agent-runtime/fleet-menu.js";
+import { acquireFleetViewedRow } from "../../_shared/agent-runtime/ui/fleet-menu.js";
 import type { DrillRoundsConfig } from "./drill-overlay.js";
 import { renderWorkflowReturnCall } from "./workflow-return-renderer.js";
 

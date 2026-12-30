@@ -8,9 +8,9 @@ import { createWorkflowRuntime } from "../../../../../extensions/workflows/runti
 import {
   readWorkflowLaunchBinding,
   workflowLaunchBindingFile,
-} from "../../../../../extensions/workflows/runtime/workflow-launch-binding.js";
-import { workflowResultFile } from "../../../../../extensions/workflows/runtime/workflow-result.js";
-import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/workflow-replay.js";
+} from "../../../../../extensions/workflows/runtime/scripts/launch-binding.js";
+import { workflowResultFile } from "../../../../../extensions/workflows/runtime/records/result.js";
+import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { parseRunCommand } from "../../../../../extensions/workflows/command/command-parser.js";
 import { createHarness } from "../../../../test-harness.js";
 import { executor } from "../../../../fixtures/workflow-durable-project.js";

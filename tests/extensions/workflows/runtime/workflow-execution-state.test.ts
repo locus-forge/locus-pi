@@ -3,11 +3,11 @@ import {
   WorkflowInvocationCapError,
   WorkflowRunDeadlineError,
   createWorkflowSharedExecutionState,
-} from "../../../../extensions/workflows/runtime/workflow-execution-state.js";
+} from "../../../../extensions/workflows/runtime/dsl/execution-state.js";
 import {
   DEFAULT_WORKFLOW_CONCURRENCY,
   resolveWorkflowBudget,
-} from "../../../../extensions/workflows/runtime/workflow-budget.js";
+} from "../../../../extensions/workflows/runtime/dsl/budget.js";
 
 function deferred() {
   let resolve!: () => void;

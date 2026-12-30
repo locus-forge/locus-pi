@@ -1,3 +1,4 @@
+import { errorMessage } from "../../_shared/host/error-text.js";
 import { open, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { getAgentDir, SessionManager, type SessionInfo } from "@earendil-works/pi-coding-agent";
@@ -378,8 +379,4 @@ async function mapWithLimit<T, R>(
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
   return results;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

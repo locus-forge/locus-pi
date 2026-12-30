@@ -2,13 +2,13 @@ import { stripVTControlCharacters } from "node:util";
 import { highlightCode } from "@earendil-works/pi-coding-agent";
 import { matchesKey, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { CustomUiComponent, CustomUiTui } from "../../_shared/host/pi-api.js";
-import { readWorkflowArtifactRecord, type WorkflowArtifactRecord } from "../runtime/workflow-artifacts.js";
+import { readWorkflowArtifactRecord, type WorkflowArtifactRecord } from "../runtime/records/artifacts.js";
 import {
   listWorkflowRuns,
   readWorkflowRunJournalState,
   readWorkflowRunSummary,
   type WorkflowRunStatus,
-} from "../runtime/workflow-journal.js";
+} from "../runtime/records/journal.js";
 import { loadRunEvidence, type RunEvidenceModel, type StageRow, type EvidenceRow } from "./run-evidence.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
 import { errorMessage } from "../../_shared/host/error-text.js";
@@ -51,9 +51,8 @@ type ContentState =
   | { kind: "error"; title: string; message: string };
 
 /**
- * Read-only persisted workflow evidence browser. It deliberately owns no live
- * agent/session state: every screen is rebuilt from the run journal and the
- * digest-bound artifact index on disk.
+ * Read-only evidence browser. Session notices can clarify a missing result
+ * but never change the persisted run or its journal.
  */
 export class WorkflowRunViewer implements CustomUiComponent {
   #screen: ViewerScreen = { kind: "runs" };
@@ -62,10 +61,11 @@ export class WorkflowRunViewer implements CustomUiComponent {
   #stageIndex = 0;
   #evidenceIndex = 0;
   #contentScroll = 0;
-  #lastWidth = 80;
   #done: (() => void) | undefined;
   readonly #theme: RunViewerTheme;
   readonly #runs: RunRow[];
+  // Dismissing a notice cannot turn a known failure back into a running job.
+  readonly #observedFailures = new Set<string>();
 
   constructor(
     private readonly tui: CustomUiTui,
@@ -91,6 +91,7 @@ export class WorkflowRunViewer implements CustomUiComponent {
     const run = loadRunEvidence(this.projectRoot, runId);
     this.#screen = { kind: "stages", run };
     const observed = this.notices?.reason(runId);
+    if (observed !== undefined) this.#observedFailures.add(runId);
     const legacy =
       run.legacyFailure === undefined ? undefined : `Legacy result (run ID not recorded):\n${run.legacyFailure}`;
     const fallback =
@@ -121,7 +122,6 @@ export class WorkflowRunViewer implements CustomUiComponent {
 
   render(width: number): string[] {
     const safeWidth = normalizeWidth(width);
-    this.#lastWidth = safeWidth;
     if (this.#failureView) return this.#failureView.render(safeWidth);
     switch (this.#screen.kind) {
       case "runs":
@@ -255,6 +255,11 @@ export class WorkflowRunViewer implements CustomUiComponent {
     this.tui.requestRender();
   }
 
+  #statusLabel({ runId, status }: Pick<RunRow, "runId" | "status">): string {
+    if (status !== "running" && status !== "unknown") return status;
+    return this.#observedFailures.has(runId) || this.notices?.reason(runId) !== undefined ? "failed (session)" : status;
+  }
+
   #renderRuns(width: number): string[] {
     const height = viewerRows(this.tui);
     const header = style(this.#theme, "accent", fitLine("[SELECT] Workflow runs · persisted evidence", width));
@@ -271,7 +276,7 @@ export class WorkflowRunViewer implements CustomUiComponent {
             width,
             this.#theme,
             (row) =>
-              `${row.runId} · ${row.status} · phase=${row.phase ?? "-"} · agents=${row.agents}${row.journalDiagnostics === 0 ? "" : ` · journal=corrupt(${row.journalDiagnostics})`}`,
+              `${row.runId} · ${this.#statusLabel(row)} · phase=${row.phase ?? "-"} · agents=${row.agents}${row.journalDiagnostics === 0 ? "" : ` · journal=corrupt(${row.journalDiagnostics})`}`,
           );
     return [header, ...clipLines(body, bodyHeight, width), ...footer.map((line) => fitLine(line, width))];
   }
@@ -285,7 +290,7 @@ export class WorkflowRunViewer implements CustomUiComponent {
         screen.run.journalProblem === undefined
         ? "accent"
         : "warning",
-      fitLine(`[VIEW] ${screen.run.runId} · ${screen.run.status} · stages`, width),
+      fitLine(`[VIEW] ${screen.run.runId} · ${this.#statusLabel(screen.run)} · stages`, width),
     );
     if (height === 1) return [header];
     const footer = listFooter("Enter evidence", screen.run.runProblem ? height - 1 : height);

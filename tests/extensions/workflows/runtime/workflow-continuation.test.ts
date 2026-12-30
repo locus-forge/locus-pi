@@ -9,13 +9,13 @@ import {
   createWorkflowArtifactStore,
   type WorkflowArtifactRef,
   type WorkflowContinuation,
-} from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+} from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import {
   readWorkflowRunJournalState,
   workflowJournalFile,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import * as runner from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { createWorkflowRuntime } from "../../../../extensions/workflows/runtime/workflow-runtime.js";

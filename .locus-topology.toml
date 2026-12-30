@@ -31,7 +31,7 @@ reason = "Workflow output separation (2026-09-28): host composition wires the in
 trigger = "Further location or lease wiring must move a cohesive operation to admission, finalization or the location-state owner instead of enlarging this exception."
 
 [[exceptions]]
-path = "extensions/workflows/runtime/workflow-workspace.ts"
+path = "extensions/workflows/runtime/location-state/workspace.ts"
 rule = "code-lines"
 ceiling = 652
 owner = "workflow location identity"
@@ -39,7 +39,7 @@ reason = "Workflow output separation (2026-09-28): one confinement owner now res
 trigger = "A further final-output policy or a third location kind must move into a separate owner; keep shared confinement and physical identity here."
 
 [[exceptions]]
-path = "extensions/workflows/runtime/workflow-workspace-state.ts"
+path = "extensions/workflows/runtime/location-state/workspace-state.ts"
 rule = "code-lines"
 ceiling = 734
 owner = "workflow location state"
@@ -55,7 +55,7 @@ reason = "Package-wide inventory test; each T-218 owner extraction adds a two-li
 trigger = "Above 830 lines, move the packed-file reason log out of the test body."
 
 [[exceptions]]
-path = "extensions/workflows/runtime/workflow-journal-format.ts"
+path = "extensions/workflows/runtime/records/journal-format.ts"
 rule = "code-lines"
 ceiling = 960
 owner = "workflow journal event contract"
@@ -71,7 +71,7 @@ reason = "AGENTS.md requires one ledger entry per new internal owner, so this fi
 trigger = "Above 1000 lines, move the ledger data (module lists) out of the rule engine into a data file."
 
 [[exceptions]]
-path = "extensions/workflows/source/workflow-source-provenance.ts"
+path = "extensions/workflows/source/provenance/analysis.ts"
 rule = "code-lines"
 ceiling = 690
 owner = "workflow source provenance analysis"
@@ -119,7 +119,7 @@ reason = "T-218 W16: terminal/headless projection cases (18) of the former suite
 trigger = "Above 930 lines, split terminal from headless."
 
 [[exceptions]]
-path = "extensions/_shared/agent-runtime/agent-live-panel.ts"
+path = "extensions/_shared/agent-runtime/ui/live-panel.ts"
 rule = "code-lines"
 ceiling = 960
 owner = "shared agent live panel"
@@ -127,7 +127,7 @@ reason = "T-218 W16: countAgentLiveStatuses moved here because both the workflow
 trigger = "Above 960 lines, extract row projections from the panel."
 
 [[exceptions]]
-path = "extensions/workflows/runtime/workflow-groups.ts"
+path = "extensions/workflows/runtime/dsl/groups.ts"
 rule = "code-lines"
 ceiling = 550
 owner = "workflow group execution"
@@ -135,7 +135,7 @@ reason = "T-218 W7 (2026-09-12): group barriers, branch context and the per-call
 trigger = "Growth above 550 lines: split the barrier-result half (group failure error/envelope/classification) from the scheduler and branch context."
 
 [[exceptions]]
-path = "extensions/workflows/runtime/workflow-result.ts"
+path = "extensions/workflows/runtime/records/result.ts"
 rule = "code-lines"
 ceiling = 832
 owner = "workflow result persistence and readback"
@@ -151,7 +151,7 @@ reason = "Workflow output separation (2026-09-28): saved-child cases prove inher
 trigger = "The next saved-child scenario must split checkpoint reuse from lifecycle and cycle refusal before this file grows."
 
 [[exceptions]]
-path = "extensions/workflows/runtime/workflow-agent-contract.ts"
+path = "extensions/workflows/runtime/agent/contract.ts"
 rule = "code-lines"
 ceiling = 680
 owner = "workflow agent contract"
@@ -159,7 +159,7 @@ reason = "T-218 W8 (2026-09-12): request/result wire contract plus the callsite 
 trigger = "Growth above 680 lines: split callsite options (choice/handoffs/schema/report) from the request/result wire contract."
 
 [[exceptions]]
-path = "extensions/workflows/runtime/workflow-run-admission.ts"
+path = "extensions/workflows/runtime/lifecycle/run-admission.ts"
 rule = "code-lines"
 ceiling = 653
 owner = "workflow run admission"
@@ -175,7 +175,7 @@ reason = "T-218 W13: 23 resume identity/prefix/safety/recovery cases moved uncha
 trigger = "Above 980 lines, split replay-plan cases from workspace-identity cases."
 
 [[exceptions]]
-path = "extensions/workflows/runtime/workflow-fusion.ts"
+path = "extensions/workflows/runtime/dsl/fusion.ts"
 rule = "code-lines"
 ceiling = 690
 owner = "workflow fusion composition"
@@ -183,7 +183,7 @@ reason = "T-218 W10 (2026-09-12): Fusion declaration/preflight and member+judge 
 trigger = "Growth above 690 lines: split the declaration/preflight half from the execution half."
 
 [[exceptions]]
-path = "extensions/workflows/runtime/workflow-run-finalization.ts"
+path = "extensions/workflows/runtime/lifecycle/run-finalization.ts"
 rule = "code-lines"
 ceiling = 658
 owner = "workflow run finalization"
@@ -255,7 +255,7 @@ reason = "Workflow output separation (2026-09-28): the checker recognizes worksp
 trigger = "The next authoring-option or location rule must split option validation from this checker facade before adding code."
 
 [[exceptions]]
-path = "extensions/workflows/runtime/workflow-agent-bridge.ts"
+path = "extensions/workflows/runtime/agent/bridge.ts"
 rule = "code-lines"
 ceiling = 889
 owner = "workflow child task bridge"

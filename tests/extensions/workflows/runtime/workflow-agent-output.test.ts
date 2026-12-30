@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   createWorkflowAgentOutput,
   type WorkflowAgentOutputDeps,
-} from "../../../../extensions/workflows/runtime/workflow-agent-output.js";
+} from "../../../../extensions/workflows/runtime/agent/output.js";
 import { createWorkflowRuntime } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
-import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import { completed, tempRun, temporary } from "../../../fixtures/scripted-agent-runtime.js";
 import {
   SchemaValidationError,
@@ -13,8 +13,8 @@ import {
   type AgentAttemptOutcome,
   type WorkflowAgentAnyOptions,
   type WorkflowAgentChoiceOptions,
-} from "../../../../extensions/workflows/runtime/workflow-agent-contract.js";
-import type { WorkflowJournalLine } from "../../../../extensions/workflows/runtime/workflow-journal-format.js";
+} from "../../../../extensions/workflows/runtime/agent/contract.js";
+import type { WorkflowJournalLine } from "../../../../extensions/workflows/runtime/records/journal-format.js";
 
 /**
  * The result-mode owner on its own, without the DSL around it.

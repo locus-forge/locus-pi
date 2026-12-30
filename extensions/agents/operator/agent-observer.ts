@@ -18,7 +18,7 @@ import {
   elapsedSinceStart,
   formatAgentIdentity,
   formatDuration,
-} from "../../_shared/agent-runtime/agent-live-panel.js";
+} from "../../_shared/agent-runtime/ui/live-panel.js";
 
 const OBSERVER_ROW_LIMIT = 2;
 const OBSERVER_EVENT_DIGEST_LIMIT = 5;

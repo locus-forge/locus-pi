@@ -2,7 +2,7 @@ import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { runWorkflowScript } from "../../../../../extensions/workflows/runtime/workflow-runner.js";
-import { workflowResultFile } from "../../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../../extensions/workflows/runtime/records/result.js";
 import {
   WORKFLOW_WORKSPACE_LEASE_FILE,
   workflowWorkspaceStateDir,

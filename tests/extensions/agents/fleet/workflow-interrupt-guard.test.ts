@@ -2,7 +2,7 @@ import { CustomEditor, ExtensionInputComponent, initTheme } from "@earendil-work
 import { isKeyRelease, matchesKey } from "@earendil-works/pi-tui";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import agents from "../../../../extensions/agents/index.js";
-import { installAgentInterruptGuard } from "../../../../extensions/agents/fleet/interrupt-guard.js";
+import { installAgentInterruptGuard } from "../../../../extensions/agents/fleet/screens/interrupt-guard.js";
 import workflows from "../../../../extensions/workflows/index.js";
 import { installWorkflowProgress } from "../../../../extensions/workflows/operator/progress-widget.js";
 import { workflowBackgroundRunRegistry } from "../../../../extensions/workflows/run/background-run-registry.js";

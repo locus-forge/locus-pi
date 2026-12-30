@@ -6,8 +6,8 @@
  */
 import { agentLiveStore } from "../../_shared/agent-runtime/agent-live-store.js";
 import type { AgentLiveRow } from "../../_shared/agent-runtime/agent-live-store.js";
-import { agentLiveShortId, formatAgentDrillTitle } from "../../_shared/agent-runtime/agent-live-panel.js";
-import { newestWorkflowRunId, selectFleetMenuLeafRows } from "../../_shared/agent-runtime/fleet-menu.js";
+import { agentLiveShortId, formatAgentDrillTitle } from "../../_shared/agent-runtime/ui/live-panel.js";
+import { newestWorkflowRunId, selectFleetMenuLeafRows } from "../../_shared/agent-runtime/ui/fleet-menu.js";
 import {
   isStaleInlineOperatorInteractionError,
   requestInlineOperatorInteraction,

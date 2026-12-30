@@ -23,8 +23,8 @@ import {
   elapsedSinceStart,
   formatDuration,
   formatModelBadge,
-} from "../../../extensions/_shared/agent-runtime/agent-live-panel.js";
-import { buildAgentSystemPrompt } from "../../../extensions/_shared/agent-runtime/agent-system-prompt.js";
+} from "../../../extensions/_shared/agent-runtime/ui/live-panel.js";
+import { buildAgentSystemPrompt } from "../../../extensions/_shared/agent-runtime/prompt/agent-execution-prompt.js";
 import type { AgentRunRequest } from "../../../extensions/_shared/agent-runtime/agent-runner.js";
 import type { AgentDefinition } from "../../../extensions/_shared/agent-runtime/agents.js";
 import type { ThinkingLevel } from "../../../extensions/_shared/host/pi-api.js";
@@ -1178,9 +1178,8 @@ describe("agent SDK session executor (insurance, not proof)", () => {
 
   it("keeps exactly the return tool on a tool-free choice child and accepts its receipt", async () => {
     // The return tool alone lets a tool-free child submit a choice without external effects.
-    const { normalizeWorkflowReturnContract } =
-      await import("../../../extensions/workflows/runtime/workflow-return.js");
-    const { createWorkflowReturnController } = await import("../../../extensions/workflows/runtime/workflow-return.js");
+    const { normalizeWorkflowReturnContract } = await import("../../../extensions/workflows/runtime/dsl/return.js");
+    const { createWorkflowReturnController } = await import("../../../extensions/workflows/runtime/dsl/return.js");
     const contract = normalizeWorkflowReturnContract({ choices: ["the panel verdict", "no verdict"] });
     const { tool, acceptance } = createWorkflowReturnController(contract);
     let active: string[] = [tool.name];

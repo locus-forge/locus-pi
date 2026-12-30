@@ -1,7 +1,7 @@
 import { workflowResultNavigation } from "../command/completion-presentation.js";
 import type { CustomUiComponent, ExtensionContext, WidgetFactoryTui } from "../../_shared/host/pi-api.js";
-import { DEFAULT_RENDER_MIN_INTERVAL_MS, framesEqual, RenderScheduler } from "../../_shared/host/render-scheduler.js";
-import { coerceTheme, defaultRenderProfile, type ThemeLike } from "../../_shared/host/render-profile.js";
+import { DEFAULT_RENDER_MIN_INTERVAL_MS, framesEqual, RenderScheduler } from "../../_shared/host/render/scheduler.js";
+import { coerceTheme, defaultRenderProfile, type ThemeLike } from "../../_shared/host/render/profile.js";
 import { agentLiveStore, type AgentLiveRow } from "../../_shared/agent-runtime/agent-live-store.js";
 import {
   AgentLivePanel,
@@ -12,22 +12,22 @@ import {
   selectAgentLiveRowsForParents,
   truncate,
   withWorkflowGroupTotals,
-} from "../../_shared/agent-runtime/agent-live-panel.js";
+} from "../../_shared/agent-runtime/ui/live-panel.js";
 import {
   fleetMenuState,
   registerFleetProjectionOwner,
   fleetViewedRowId,
   renderFleetMenuRows,
   selectFleetMenuLeafRows,
-} from "../../_shared/agent-runtime/fleet-menu.js";
-import { formatWorkflowFailureDiagnosticLines, type WorkflowFailureDiagnostic } from "../runtime/workflow-failure.js";
+} from "../../_shared/agent-runtime/ui/fleet-menu.js";
+import { formatWorkflowFailureDiagnosticLines, type WorkflowFailureDiagnostic } from "../runtime/outcome/failure.js";
 import { workflowAgentLiveRowId, workflowGroupLiveRowId } from "../runtime/workflow-live.js";
 import {
   projectWorkflowDisposition,
   type WorkflowDisposition,
   type WorkflowProjectedStatus,
-} from "../runtime/workflow-outcome.js";
-import type { WorkflowResultPersistence } from "../runtime/workflow-result.js";
+} from "../runtime/outcome/disposition.js";
+import type { WorkflowResultPersistence } from "../runtime/records/result.js";
 import { setCommandWidget, type CommandWidgetPresentation } from "../../_shared/operator/command-ui.js";
 import { FLEET_MENU_PLACEMENT } from "../../_shared/operator/widget-render.js";
 import { clearViewerExternalRows, setViewerExternalRows } from "../../_shared/operator/viewer-geometry.js";
@@ -57,7 +57,7 @@ import {
 } from "./progress-render.js";
 
 /** Compatibility re-exports for callers importing old owners from progress-widget. */
-export { coerceTheme, type ThemeLike } from "../../_shared/host/render-profile.js";
+export { coerceTheme, type ThemeLike } from "../../_shared/host/render/profile.js";
 export { type WorkflowDeclaredStage } from "./progress-render.js";
 
 export const WORKFLOW_LIVE_WIDGET_KEY = "workflows-live";

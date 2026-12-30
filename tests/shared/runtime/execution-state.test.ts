@@ -3,7 +3,7 @@ import {
   createExecutionState,
   type ExecutionLease,
   type ExecutionScope,
-} from "../../../extensions/_shared/runtime/execution-state.js";
+} from "../../../extensions/_shared/runtime/execution/execution-state.js";
 
 function state(input: Partial<Parameters<typeof createExecutionState>[0]> = {}) {
   return createExecutionState({

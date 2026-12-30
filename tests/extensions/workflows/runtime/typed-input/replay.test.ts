@@ -3,11 +3,11 @@ import {
   standardWorkflowSourceShapeDiagnostics,
   orchestrationOnlyWorkflowSourceShapeDiagnostics,
 } from "../../../../../extensions/workflows/tool/workflow-source-shape.js";
-import { assessWorkflowStructuredReplayCoverage } from "../../../../../extensions/workflows/runtime/workflow-script-identity.js";
+import { assessWorkflowStructuredReplayCoverage } from "../../../../../extensions/workflows/runtime/scripts/script-identity.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
-import { workflowResultFile } from "../../../../../extensions/workflows/runtime/workflow-result.js";
-import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/workflow-replay.js";
+import { workflowResultFile } from "../../../../../extensions/workflows/runtime/records/result.js";
+import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { createStructuredSdkExecutor, rawTurn } from "../../../../fixtures/agent-runtime/structured-sdk.js";
 import { workflowJournalFile } from "../../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {

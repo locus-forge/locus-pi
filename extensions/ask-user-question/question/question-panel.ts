@@ -32,7 +32,7 @@ import {
   isRight,
   isSpace,
   isUp,
-} from "../../_shared/operator/operator-keys.js";
+} from "../../_shared/operator/input/operator-keys.js";
 
 export interface AskQuestionComponentArgs {
   tui: CustomUiTui;

@@ -9,8 +9,8 @@ import {
   createWorkflowRuntime,
   type WorkflowRuntime,
 } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
-import { createWorkflowAgentRunner } from "../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
-import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+import { createWorkflowAgentRunner } from "../../../../extensions/workflows/runtime/agent/bridge.js";
+import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import {
   createAgentSdkSessionExecutor,
   type SdkAgentSessionEventLike,
@@ -20,7 +20,7 @@ import {
   formatAgentLiveRowLine,
   formatAgentDrillTitle,
   statusMeta,
-} from "../../../../extensions/_shared/agent-runtime/agent-live-panel.js";
+} from "../../../../extensions/_shared/agent-runtime/ui/live-panel.js";
 import { createHarness } from "../../../test-harness.js";
 function tempRun(root: string, id: string): string {
   const dir = path.join(root, ".locus-pi", "runs", id);

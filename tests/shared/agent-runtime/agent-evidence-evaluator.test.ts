@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { evaluateEvidence } from "../../../extensions/_shared/agent-runtime/agent-evidence-evaluator.js";
-import type { EvidenceEvaluationInput } from "../../../extensions/_shared/agent-runtime/agent-evidence-evaluator.js";
+import { evaluateEvidence } from "../../../extensions/_shared/agent-runtime/outcomes/agent-evidence-evaluator.js";
+import type { EvidenceEvaluationInput } from "../../../extensions/_shared/agent-runtime/outcomes/agent-evidence-evaluator.js";
 
 const baseInput: EvidenceEvaluationInput = {
   agentName: "default",

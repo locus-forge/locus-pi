@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { WorkflowFailureDiagnostic } from "../../../../extensions/workflows/runtime/workflow-failure.js";
+import type { WorkflowFailureDiagnostic } from "../../../../extensions/workflows/runtime/outcome/failure.js";
 import type { RunWorkflowScriptResult } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { WorkflowProgressComponent } from "../../../../extensions/workflows/operator/progress-widget.js";
 import { createWorkflowTranscript } from "../../../../extensions/workflows/transcript/workflow-transcript.js";

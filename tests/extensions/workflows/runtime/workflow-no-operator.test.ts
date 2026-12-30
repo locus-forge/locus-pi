@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readWorkflowOperatorHandoff } from "../../../../extensions/workflows/runtime/workflow-handoff.js";
+import { readWorkflowOperatorHandoff } from "../../../../extensions/workflows/runtime/outcome/handoff.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import {
   WORKFLOW_NO_OPERATOR_HEADLESS_PRELUDE,

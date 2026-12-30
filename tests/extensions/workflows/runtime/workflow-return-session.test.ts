@@ -4,7 +4,7 @@ import { choiceHooks, submitChoices } from "../../../fixtures/workflow-return-ac
  * conflict, refusal of every non-member value, budget accumulation and the hosts that
  * cannot carry it at all.
  *
- * The controller (`workflow-return.ts`) and the SDK host that runs its tool
+ * The controller (`dsl/return.ts`) and the SDK host that runs its tool
  * (`agent-sdk-host.ts`) are both production code here; only the injected Pi session is a
  * double, so what is proven is that a wrong first answer is corrected WITHOUT a second
  * child. Requires installed Pi imports; fake child sessions, not live Pi/model proof.
@@ -20,7 +20,7 @@ import {
   createWorkflowReturnController,
   normalizeWorkflowReturnContract,
   type WorkflowChoiceReturnContract,
-} from "../../../../extensions/workflows/runtime/workflow-return.js";
+} from "../../../../extensions/workflows/runtime/dsl/return.js";
 import {
   createAgentSdkSessionExecutor,
   type SdkAgentSessionLike,

@@ -2,8 +2,8 @@
 import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { createWorkflowRuntime } from "../../extensions/workflows/runtime/workflow-runtime.js";
-import { createWorkflowReplayController } from "../../extensions/workflows/runtime/workflow-replay.js";
-import { createWorkflowJournalSink } from "../../extensions/workflows/runtime/workflow-journal.js";
+import { createWorkflowReplayController } from "../../extensions/workflows/runtime/lifecycle/replay.js";
+import { createWorkflowJournalSink } from "../../extensions/workflows/runtime/records/journal.js";
 const root = process.argv[2];
 if (!root) throw new Error("Missing disposable root");
 const runId = "killed-prefix";

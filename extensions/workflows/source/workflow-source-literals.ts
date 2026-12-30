@@ -13,7 +13,7 @@
  * non-static literal comes back as `undefined` and the caller decides what that
  * means. Those decisions stay with their owners: the tolerant bounded scanner
  * in `catalog/workflow-meta.ts`, the identity assessment in
- * `runtime/workflow-script-identity.ts`, and the strict published-source
+ * `runtime/scripts/script-identity.ts`, and the strict published-source
  * validator in `tool/workflow-source-shape.ts`. Their failure semantics differ
  * on purpose; only this lexical layer is common.
  */

@@ -7,8 +7,8 @@ import {
   WORKFLOW_WORKSPACE_LEASE_FILE,
   workflowWorkspaceStateDir,
 } from "../../../../extensions/workflows/runtime/workflow-output.js";
-import { readWorkflowRunResult } from "../../../../extensions/workflows/runtime/workflow-journal.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { readWorkflowRunResult } from "../../../../extensions/workflows/runtime/records/journal.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { resolveWorkflowTarget } from "../../../../extensions/workflows/runtime/workflow-discovery.js";
 import { createHarness } from "../../../test-harness.js";
