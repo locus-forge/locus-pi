@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { expect } from "vitest";
-import { deadMarkdownLinks } from "../../../scripts/markdown-links.js";
+import { deadMarkdownLinks } from "../../../scripts/checks/markdown-links.js";
 import { operateWorkflowSkillHosts, WORKFLOW_SKILL_NAMES } from "../../../extensions/workflows/command/skills.js";
 
 /** Exercise managed discovery from an unpacked real package, outside the source checkout. */

@@ -94,11 +94,11 @@ allowlist.
 - Run focused tests while editing.
 - Run `npm run check:fast` for the local inner loop.
 - Run `npm run check` for the full deterministic repository checks. Automatic
-  checks on `dev` cover branch policy, manifests and release metadata. GitHub
-  runs the full suite on `main` and during stable publication.
-- Run `npm run check:push` before opening or updating a pull request; it adds
-  the topology growth ratchet and a dry-run package check. The installed
-  pre-push hook runs this command. See the [CI guide](scripts/README.md#ci-gates)
+  checks on `dev` cover manifests and release metadata. Pull requests also check
+  branch policy and directory sizes. GitHub runs the full suite on `main` and during stable publication.
+- Run `npm run check:push` before opening or updating a pull request; it checks
+  directory sizes, runs the Locus line ratchet when installed, and verifies
+  a dry-run package. The installed pre-push hook runs this command. See the [CI guide](scripts/README.md#ci-gates)
   for hook setup and manual releases.
 - Use `npm run sync:pi-host` when intentionally changing the exact Pi
   development baseline, then rerun `npm run check`.
@@ -113,5 +113,7 @@ built-in Pi `provider/id` with an environment API key. The command checks
 `accept`, `revise` and `blocked` against the run journals, then deletes its
 temporary project.
 
-File size is a growth ratchet, not a target. Do not raise an existing topology
+Keep at most seven meaningful files per directory. Group related files by responsibility.
+Use `npm run check:topology` for the same directory check run on pull requests.
+The file-size check limits growth. Do not raise an existing topology
 exception merely to fit new code.

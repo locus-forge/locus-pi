@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { deadMarkdownLinks } from "../../scripts/markdown-links.js";
+import { deadMarkdownLinks } from "../../scripts/checks/markdown-links.js";
 
 const execFileAsync = promisify(execFile);
 const fixtureRoots: string[] = [];
@@ -138,7 +138,7 @@ interface ScriptResult {
 
 async function runCheckLinks(cwd: string): Promise<ScriptResult> {
   const tsx = createRequire(import.meta.url).resolve("tsx");
-  const script = path.join(process.cwd(), "scripts", "check-markdown-links.ts");
+  const script = path.join(process.cwd(), "scripts", "checks", "markdown-links.ts");
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, ["--import", pathToFileURL(tsx).href, script], {
       cwd,

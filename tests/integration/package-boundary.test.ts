@@ -20,7 +20,7 @@ import {
   packagedWorkflowNames,
 } from "../../extensions/workflows/runtime/workflow-discovery.js";
 import { installedSkillSelectionScript, verifyInstalledWorkflowDocs } from "../docs/helpers/installed-workflow-docs.js";
-import { deadMarkdownLinks } from "../../scripts/markdown-links.js";
+import { deadMarkdownLinks } from "../../scripts/checks/markdown-links.js";
 import { installedStandardSource, RETIRED_DSL_PROBES } from "./fixtures/package-source-probes.js";
 
 interface PackageJson {
@@ -506,7 +506,7 @@ describe("npm public package boundary", () => {
     // is repository-only, or drop it. Adding the target to `package.json#files`
     // is an owner decision about public surface, not a way to quiet this test.
     //
-    // The parser is `scripts/markdown-links.ts`. This test reads the npm surface
+    // The parser is `scripts/checks/markdown-links.ts`. This test reads the npm surface
     // off a real pack, so the two disagree exactly when the allowlist lies.
     expect(deadMarkdownLinks(root, { name: "the npm package", files: packedPaths })).toEqual([]);
   });
