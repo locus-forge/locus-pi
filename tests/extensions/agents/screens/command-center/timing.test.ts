@@ -2,12 +2,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import {
   activityStore,
+  agentActivityLabel,
   startWorkflowActivity,
   settleWorkflowActivity,
   projectWorkflowActivityPhase,
   projectWorkflowActivityHandoff,
   type WorkflowActivity,
 } from "../../../../../extensions/_shared/agent-runtime/activity-store.js";
+import { retainAgentSession } from "../../../../../extensions/_shared/agent-runtime/session/lifetime.js";
+import { formatAgentLiveRowLine } from "../../../../../extensions/_shared/agent-runtime/ui/live-panel.js";
 import { agentLiveStore } from "../../../../../extensions/_shared/agent-runtime/agent-live-store.js";
 import { AgentsCommandCenter } from "../../../../../extensions/agents/fleet/command-center/center.js";
 import {
@@ -22,7 +25,9 @@ beforeEach(() => {
   activityStore.agents.clear();
   activityStore.workflows.clear();
 });
-afterEach(() => {
+afterEach(async () => {
+  await agentLiveStore.shutdownAgents();
+  agentLiveStore.reset();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -191,4 +196,36 @@ it("pauses the clock in read-only history and resumes it once on return", () => 
   expect(vi.getTimerCount()).toBe(1);
   screen.dispose();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("starts a fresh activity interval after idle without changing session identity", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(100_000);
+  const execution = agentLiveStore.beginExecution({ id: "clock", label: "Clock" });
+  agentLiveStore.patchExecution(execution, { status: "done", startedAt: 1_000, elapsedMs: 10_000 });
+  let finish = () => {};
+  retainAgentSession(execution, { dispose() {}, getLastAssistantText: () => "done" }, async () => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+  });
+  const pending = agentLiveStore.sendInputForExecution(execution, "next");
+  expect(agentLiveStore.rowForExecution(execution)).toMatchObject({
+    status: "working",
+    startedAt: 100_000,
+    elapsedMs: undefined,
+  });
+  vi.advanceTimersByTime(2_000);
+  expect(formatAgentLiveRowLine(agentLiveStore.rowForExecution(execution)!)).toContain("2s");
+  finish();
+  await pending;
+  expect(agentLiveStore.rowForExecution(execution)).toMatchObject({
+    status: "done",
+    startedAt: 100_000,
+    elapsedMs: 2_000,
+  });
+  expect(agentLiveStore.captureExecutionAuthority("clock")).toBe(execution);
+  const activity = [...activityStore.agents.values()].find((entry) => entry.execution === execution)!;
+  expect(activity.active).toBe(true);
+  expect(agentActivityLabel(activity)).toBe("idle");
 });
