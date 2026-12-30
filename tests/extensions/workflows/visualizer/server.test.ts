@@ -125,6 +125,40 @@ class SafeDomElement {
 }
 
 describe("capability-gated loopback workflow viewer HTTP+SSE server", () => {
+  it("delivers a large verified answer on the first authorized page of its own attempt", async () => {
+    const run = runFixture();
+    const callId = "long";
+    const request = "request".repeat(1800);
+    const answer = "verified result".repeat(1600);
+    const evidence = run.store.recordAgentEvidence({ callId, name: "review", text: answer, replayed: false });
+    run.log("agent_start", { callId });
+    run.end(callId, conversation(request) + jsonl(assistant("a", "u")), { answerArtifact: evidence.answer });
+    run.settle();
+    const server = await startWorkflowViewerServer({ mode: "historical" });
+    servers.push(server);
+    const url = server.activate({ ...run.input, runDir: run.runDir });
+    const { cookie, pathname } = await authenticate(server, url);
+    function get(route: string, authorized = true) {
+      return rawRequest({
+        port: server.port,
+        path: pathname + route,
+        headers: { Host: "127.0.0.1:" + server.port, ...(authorized ? { Cookie: cookie } : {}) },
+      });
+    }
+    const route = "api/runs/root/calls/long/transcript";
+    const denied = await get(route, false);
+    expect(denied.status).toBe(401);
+    expect(denied.body).not.toContain(answer);
+    const state = await get("api/state");
+    expect(state.body).not.toContain(answer);
+    expect(state.body).not.toContain(request);
+    const first = await get(route + "?limit=1");
+    expect(JSON.parse(first.body)).toMatchObject({ items: [{ text: request }], resultText: answer, nextCursor: 1 });
+    const second = await get(route + "?cursor=1");
+    expect(JSON.parse(second.body)).not.toHaveProperty("resultText");
+    expect((await get("api/runs/root/calls/other/transcript")).body).not.toContain(answer);
+  });
+
   it("serves an evidence-free bootstrap shell, enforces Host/Origin/cookie gates, and streams SSE updates to settlement", async () => {
     const run = runFixture(
       'export default async function run({ agent }) { return agent("SECRET_PROMPT", { label: "review" }); }',

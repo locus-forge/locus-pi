@@ -340,10 +340,18 @@ it.each([
   [64, "Cyrillic", "Я"],
   [64, "surrogate", "🚀"],
 ] as const)(
-  "enforces one unified 256 KiB post-embeddedJson dialogue budget for %i %s calls",
+  "preserves all primary text and bounds auxiliary activity after HTML escaping for %i %s calls",
   (callCount, _kind, fillChar) => {
-    const { state, combinedBytes } = buildDialogueBudgetSnapshot(callCount, fillChar);
-    expect(combinedBytes).toBeLessThanOrEqual(262_144);
+    const { state, combinedBytes, primaryBytes, promptBody, answerBody } = buildDialogueBudgetSnapshot(
+      callCount,
+      fillChar,
+    );
+    expect(state.calls).toHaveLength(callCount);
+    for (const call of state.calls) {
+      expect(call.attempts[0]?.requestText).toBe(promptBody);
+      expect(call.attempts[0]?.resultText).toBe(answerBody);
+    }
+    expect(combinedBytes).toBeLessThanOrEqual(Math.max(262_144, primaryBytes));
     expect(state.truncated).toBe(true);
   },
 );

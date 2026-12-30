@@ -148,6 +148,7 @@ function selectEdge(edgeId) {
   update();
 }
 function closePanel() {
+  byId("call-navigation").hidden = true;
   body.replaceChildren();
   panel.hidden = true;
   delete panel.dataset.expanded;
@@ -221,7 +222,10 @@ function updateActivity() {
   if (focusBtn) {
     const last = state.calls.at(-1);
     const target = failedCalls[0]?.call ?? last;
-    const showTarget = runPath() && target && (failedCalls.length || state.returnedFailure) && state.calls.length > 1;
+    const finalDecision = state.returnedFailure?.decision;
+    const lastIsDecision = finalDecision && last?.attempts.at(-1)?.choiceDecision?.value === finalDecision;
+    const showTarget = runPath() && target && state.calls.length > 1 &&
+      (failedCalls.length || (state.returnedFailure && !lastIsDecision));
     focusBtn.hidden = !showTarget;
     if (showTarget) {
       focusBtn.textContent = failedCalls.length ? "View agent issue" : "View last call";
@@ -237,7 +241,6 @@ function updateActivity() {
       state.returnedFailure?.kind === "ok-false" ? "Workflow returned ok: false" :
         state.returnedFailure?.kind === "partial" ? "Workflow returned a partial result" :
         state.returnedFailure ? "Workflow returned a failure status" : "",
-      state.returnedFailure?.decision ? "Decision: " + state.returnedFailure.decision : "",
       failedNames.length ? "Agent issue: " + failedNames.join(", ") : "",
       total ? doneCount + "/" + total + " agent calls completed" : "No agent calls recorded",
     ].filter(Boolean).join(" · ");
@@ -376,17 +379,19 @@ function apply(next) {
   visit(state.graph.nodes);
   byId("name").textContent = state.graph.meta.name;
   byId("summary").textContent = state.runId
-    ? "Run " + state.runId
+    ? (isOfflineMode() ? "Saved run " : "Run ") + state.runId + (state.returnedFailure?.decision ? " · " + state.status : "")
     : [state.graph.meta.profile, state.graph.meta.description].filter(Boolean).join(" · ");
   byId("status").hidden = !state.runId;
-  byId("status").textContent = state.status === "failed" ? "Workflow failed" : state.status || "";
-  byId("status").dataset.status = state.status || "";
+  const decision = state.returnedFailure?.decision;
+  byId("status").textContent = decision ? "Decision: " + decision :
+    state.status === "failed" ? "Workflow failed" : state.status || "";
+  byId("status").dataset.status = decision ? "returned" : state.status || "";
   const hasEmbeddedDialogue = Boolean(state.excerpts?.some((e) => e.items?.length));
   const hasUnavailableDialogue = state.calls.some((c) => c.attempts.some((a) => a.telemetry?.status === "unavailable"));
   byId("notice").textContent = [
     ...(showWorkflow ? [] : state.graph.warnings),
     state.truncated
-      ? "Dialogue excerpts truncated. Use /workflows view " + state.runId + " for full transcripts."
+      ? "Some dialogue activity is excerpted. Full transcript: /workflows view " + state.runId
       : terminalOffline && state.runId
         ? (hasEmbeddedDialogue && !hasUnavailableDialogue
             ? "Run settled · showing embedded dialogue."
@@ -432,14 +437,8 @@ function apply(next) {
   }
   fitWorkspaceHeight();
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(fitWorkspaceHeight);
-  if (selectedEdgeId && edges.has(selectedEdgeId)) {
-    const scroll = panel.scrollTop;
-    inspect();
-    panel.scrollTop = scroll;
-  } else if (selected && nodes.has(selected)) {
-    const scroll = panel.scrollTop;
-    inspect();
-    panel.scrollTop = scroll;
+  if ((selectedEdgeId && edges.has(selectedEdgeId)) || (selected && nodes.has(selected))) {
+    preserveInspectorPosition(inspect);
   } else if (selected || selectedEdgeId) closePanel();
   update();
 }

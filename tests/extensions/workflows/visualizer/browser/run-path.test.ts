@@ -147,6 +147,8 @@ it("opens the correct visit and recipient from each choice without adding gates,
   expect(map().some((c) => c.attrs["aria-label"] === "result.md")).toBe(false);
   expect(get("panel").hidden).toBe(true);
   expect(get("status").hidden).toBe(true);
+  expect(get("focus-decision").hidden).toBe(true);
+  expect(get("call-navigation").hidden).toBe(true);
   expect(get("activityText").textContent).toBe("");
   expect(get("notice").textContent).toBe("");
   expect(map().some((c) => c.dataset.kind === "if")).toBe(false);
@@ -161,6 +163,12 @@ it("opens the correct visit and recipient from each choice without adding gates,
   expect(text()).not.toMatch(/iter 1|Final result|Dialogue|tokens|completed/u);
   get("view-run").onclick!();
   expect(get("panel").hidden).toBe(true);
+  expect(get("focus-decision").hidden).toBe(false);
+  expect(get("status").textContent).toBe("Decision: revise");
+  get("focus-decision").onclick!();
+  expect(get("heading").textContent).toBe("Merge verdict");
+  expect(find("iter 2").attrs["aria-pressed"]).toBe("true");
+  expect(get("call-navigation").hidden).toBe(false);
   expect(get("focus-active").textContent).toBe("View last call");
   get("focus-active").onclick!();
   expect(get("heading").textContent).toBe("Revision plan");
@@ -197,6 +205,8 @@ it("keeps source rules neutral and does not turn an agent error into a returned 
   const state = projectWorkflowRun(run.input);
   expect(state.returnedFailure).toBeUndefined();
   const { get } = await browser(state, "offline");
+  expect(get("focus-decision").hidden).toBe(true);
+  expect(get("status").textContent).toBe("Workflow failed");
   expect(get("activityText").textContent).toContain("Agent issue: Scope diff");
   expect(get("activityText").textContent).not.toContain("Workflow returned");
   get("view-workflow").onclick!();

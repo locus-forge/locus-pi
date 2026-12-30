@@ -12,6 +12,51 @@ function toggleExpanded() {
   syncPanelSize();
 }
 
+function waitingForText(session) {
+  const a = displayedAttempt(session);
+  return (a.requestDeferred && a.requestText === undefined) ||
+    (a.resultDeferred && a.resultText === undefined);
+}
+
+// A loading placeholder and a full request have different heights. Keep a
+// user's section jump across either a page load or the final SSE snapshot.
+// Manual scrolling, moving focus or changing calls cancels the pending jump.
+function preserveInspectorPosition(render) {
+  const session = dialogue;
+  const jump = session?.jump;
+  const scroll = panel.scrollTop;
+  const follow = jump && jump.top === scroll && jump.focus === document.activeElement;
+  if (session) session.jump = undefined;
+  render();
+  if (follow && session === dialogue) jumpToSection(jump.section);
+  else panel.scrollTop = scroll;
+}
+
+function jumpToSection(section) {
+  if (section === "dialogue" && dialogue) {
+    dialogue.revealExchange = true;
+    dialogue.render();
+  }
+  const heading = byId("section-" + section);
+  if (!heading) return;
+  if (section === "request") panel.scrollTop = 0;
+  else panel.scrollTop += heading.getBoundingClientRect().top - byId("inspector-bar").getBoundingClientRect().bottom - 12;
+  if (document.hasFocus?.()) heading.focus({ preventScroll: true });
+  if (dialogue) {
+    dialogue.jump = !dialogue.complete && waitingForText(dialogue)
+      ? { section, top: panel.scrollTop, focus: document.activeElement } : undefined;
+  }
+}
+for (const section of ["request", "answer", "dialogue"]) {
+  byId("jump-" + section).onclick = () => jumpToSection(section);
+}
+
+function sectionHeading(parent, section, label) {
+  const heading = element(parent, "h3", label);
+  heading.id = "section-" + section;
+  heading.tabIndex = -1;
+}
+
 function callPath(attempt) {
   return "./api/runs/" + encodeURIComponent(attempt.evidenceRunId) + "/calls/" + encodeURIComponent(attempt.callId);
 }
@@ -61,7 +106,7 @@ function piSessionView(a, overview) {
   };
 }
 
-function createDialogueSession(a, t, identity) {
+function createDialogueSession(a, t, identity, exchange) {
   const shell = document.createElement("div");
   const session = {
     identity,
@@ -69,6 +114,9 @@ function createDialogueSession(a, t, identity) {
     telemetry: t,
     shell,
     items: [],
+    requestText: undefined,
+    resultText: undefined,
+    plainText: false,
     expanded: new Set(),
     complete: false,
     statusMessage: null,
@@ -85,15 +133,14 @@ function createDialogueSession(a, t, identity) {
 
   let cursor = 0,
     loading = false,
-    replaceOnNextPage = false,
     pendingReset = false;
 
   function clearDialogue(message) {
     session.items = [];
+    session.requestText = session.resultText = undefined;
     session.complete = false;
     session.statusMessage = message;
     cursor = 0;
-    replaceOnNextPage = false;
     pendingReset = false;
     session.footerBox.replaceChildren();
   }
@@ -103,13 +150,13 @@ function createDialogueSession(a, t, identity) {
     const tStatus = session.telemetry.status;
     const excerpt = state.excerpts?.find((e) => e.evidenceRunId === cur.evidenceRunId && e.callId === cur.callId);
     clearDialogue(null);
+    session.complete = true;
     if (excerpt?.items?.length && tStatus !== "unavailable") {
       session.items = excerpt.items.slice();
-      session.complete = true;
     } else if (tStatus === "unavailable") {
       session.statusMessage = "unavailable";
     } else if ((tStatus === "ready" || tStatus === "replayed") && state.truncated && state.runId) {
-      session.statusMessage = "Dialogue excerpt omitted by snapshot budget — use /workflows view " + state.runId;
+      session.statusMessage = "For additional activity, use /workflows view " + state.runId;
     } else {
       session.statusMessage = tStatus || "unavailable";
     }
@@ -124,33 +171,33 @@ function createDialogueSession(a, t, identity) {
       do {
         const data = await json(callPath(session.attempt) + "/transcript?cursor=" + cursor + "&limit=40");
         if (dialogue !== session || isOfflineMode() || pendingReset) return;
-        if (replaceOnNextPage) {
-          session.items = [];
-          replaceOnNextPage = false;
+        const waiting = waitingForText(session);
+        if (cursor === 0) {
+          session.requestText = data.requestText;
+          session.resultText = data.resultText;
         }
         session.items.push(...data.items);
         cursor = session.items.length;
         session.complete = data.nextCursor == null;
         session.statusMessage = session.items.length ? null : data.status;
+        if (waiting && (session.complete || !waitingForText(session))) {
+          preserveInspectorPosition(() => renderExchange(exchange, session));
+        }
         if (!session.complete && (!data.items.length || data.nextCursor !== cursor)) throw Error("Invalid transcript page");
       } while (!session.complete);
       session.render();
     } catch {
-      if (dialogue === session && !isOfflineMode()) {
-        if (replaceOnNextPage) clearDialogue("Transcript unavailable");
-        else if (!session.items.length) session.statusMessage = "Transcript unavailable";
-        else {
-          element(session.footerBox, "p", "Some messages could not be loaded.", "muted");
-          button(session.footerBox, "Retry", page);
-        }
+      if (dialogue === session && !isOfflineMode() && !pendingReset) {
+        if (!session.items.length) session.statusMessage = "Transcript unavailable";
+        else element(session.footerBox, "p", "Some messages could not be loaded.", "muted");
+        button(session.footerBox, "Retry", page);
+        preserveInspectorPosition(() => renderExchange(exchange, session));
         session.render();
       }
     } finally {
       loading = false;
       if (pendingReset && dialogue === session && !isOfflineMode()) {
         pendingReset = false;
-        cursor = 0;
-        replaceOnNextPage = true;
         page();
       }
     }
@@ -158,6 +205,7 @@ function createDialogueSession(a, t, identity) {
 
   session.sync = (nextA, nextT) => {
     const prevTerminal = session.attempt.terminal;
+    const reloadAnswer = nextA.resultDeferred && !session.attempt.resultDeferred;
     const prevStatus = session.telemetry.status;
     session.attempt = nextA;
     session.telemetry = nextT;
@@ -166,14 +214,13 @@ function createDialogueSession(a, t, identity) {
       loadOfflineExcerpt();
       return;
     }
-    if ((!prevTerminal && nextA.terminal) || prevStatus !== nextT.status) {
-      if (loading) {
-        pendingReset = true;
-      } else {
-        cursor = 0;
-        replaceOnNextPage = true;
-        page();
-      }
+    if ((!prevTerminal && nextA.terminal) || prevStatus !== nextT.status || reloadAnswer) {
+      // Drop the unverified live turn before waiting for the settled page.
+      clearDialogue(null);
+      session.expanded.clear();
+      session.render();
+      if (loading) pendingReset = true;
+      else page();
     } else if (!nextA.terminal) {
       page();
     } else {
@@ -221,6 +268,7 @@ function renderAttemptTop(top, cardMeta, calls, a) {
         "attempt " + (att.attempt || i + 1) + "/" + (att.attempts || logical.attempts.length),
         () => {
           physical = att;
+          panel.scrollTop = 0;
           inspect();
         },
         att === physical,
@@ -234,37 +282,45 @@ function renderAttemptTop(top, cardMeta, calls, a) {
   if (a.usage) element(strip, "span", a.usage.totalTokens.toLocaleString("en-US") + " tokens");
   const model = a.executedModel?.split("/").at(-1);
   if (model) element(strip, "span", model);
+}
+
+function renderExchange(parent, session) {
+  const a = displayedAttempt(session);
+  parent.replaceChildren();
+  sectionHeading(parent, "request", "Request");
+  const loading = !session.complete && !session.statusMessage;
+  if (a.requestText !== undefined && a.requestText !== "") {
+    element(parent, "pre", a.requestText, "request-text");
+  } else {
+    element(parent, "p", a.replayed ? "Replayed answer. No new request was sent." :
+      a.requestDeferred && loading ? "Loading request…" :
+      a.terminal ? "No request is available for this call." : "Waiting for the first message…", "muted");
+  }
+  const answerHeading = element(parent, "div", null, "answer-heading");
+  sectionHeading(answerHeading, "answer", a.resultPartial ? "Partial output" : "Final result");
+  if (a.error || a.failureCause) element(parent, "pre", a.error || a.failureCause, "failure-box");
   if (a.choiceDecision) {
-    element(top, "h3", "Final result");
-    const decision = element(top, "div", null, "result-box verdict");
+    const decision = element(parent, "div", null, "result-box verdict");
     element(decision, "strong", a.choiceDecision.value);
     element(decision, "span", decisionLabel(a.choiceDecision), "muted");
-  }
-  if (a.error || a.failureCause) row(top, "Failure", a.error || a.failureCause, "failure-box");
-  if (a.choiceDecision) return;
-  if (a.resultText && !a.resultPartial) {
-    element(top, "h3", "Final result");
-    const box = element(top, "div", null, "result-box md-body");
-    renderMarkdown(box, a.resultText);
-    const notes = [
-      a.replayed ? "Replayed from " + (a.replaySourceRunId || "prior run") : "",
-      a.resultTruncated ? "Preview truncated" : "",
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    if (notes) element(top, "p", notes, "muted");
-  } else if (a.resultText && a.resultPartial) {
-    element(top, "h3", "Partial output");
-    const box = element(top, "div", null, "result-box partial md-body");
-    renderMarkdown(box, a.resultText);
-  } else if (a.resultUnavailable) {
-    element(top, "h3", "Final result");
-    element(top, "p", "Verified final answer artifact is unavailable.", "muted");
-  } else if (!a.terminal) {
-    element(top, "h3", "Final result");
-    element(top, "p", "In progress — waiting for final answer…", "muted");
-  } else if (a.replayed) {
-    row(top, "Replayed answer", a.replaySourceRunId || "Recorded answer");
+  } else if (a.resultText !== undefined) {
+    const box = element(parent, "div", null, a.resultPartial ? "result-box partial md-body" : "result-box md-body");
+    const paint = () => {
+      box.replaceChildren();
+      if (session.plainText) element(box, "pre", a.resultText, "answer-text");
+      else renderMarkdown(box, a.resultText);
+    };
+    const toggle = button(answerHeading, "Plain text", () => {
+      session.plainText = !session.plainText;
+      toggle.setAttribute("aria-pressed", String(session.plainText));
+      paint();
+    }, session.plainText);
+    paint();
+    if (a.replayed) element(parent, "p", "Replayed from " + (a.replaySourceRunId || "prior run"), "muted");
+  } else {
+    element(parent, "p", a.resultDeferred && loading ? "Loading answer…" :
+      a.resultUnavailable || a.resultDeferred ? "Verified final answer artifact is unavailable." :
+      !a.terminal ? "In progress — waiting for final answer…" : "No final answer was recorded.", "muted");
   }
 }
 
@@ -289,6 +345,7 @@ function renderAttemptBottom(bottom, a) {
 }
 
 function inspect() {
+  byId("call-navigation").hidden = true;
   if (selectedEdgeId) {
     const edgeEntry = edges.get(selectedEdgeId);
     if (!edgeEntry) {
@@ -342,6 +399,10 @@ function inspect() {
   const a = physical,
     t = a.telemetry;
   const attemptKey = JSON.stringify([selected, logical.id, a.evidenceRunId, a.callId]);
+  byId("call-navigation").hidden = false;
+  if (calls.length > 1) {
+    element(byId("heading"), "span", " " + (calls.indexOf(logical) + 1) + "/" + calls.length, "visit-index");
+  }
 
   if (mounted?.key !== attemptKey || dialogue?.identity !== attemptKey) {
     body.replaceChildren();
@@ -350,16 +411,18 @@ function inspect() {
     body.append(overview);
     const syncPi = piSessionView(a, overview);
     const top = element(overview, "div", null, "meta-slot");
-    element(overview, "h3", "Dialogue");
-    const session = createDialogueSession(a, t, attemptKey);
+    const exchange = element(overview, "div", null, "exchange");
+    sectionHeading(overview, "dialogue", "Dialogue");
+    const session = createDialogueSession(a, t, attemptKey, exchange);
     overview.append(session.shell);
     const bottom = element(overview, "div", null, "tail-slot");
-    mounted = { key: attemptKey, top, bottom, syncPi };
+    mounted = { key: attemptKey, top, exchange, bottom, syncPi };
   } else {
     dialogue.sync(a, t);
   }
   mounted.syncPi(t.status);
   renderAttemptTop(mounted.top, cardMeta, calls, a);
+  renderExchange(mounted.exchange, dialogue);
   renderAttemptBottom(mounted.bottom, a);
 }
 `;
