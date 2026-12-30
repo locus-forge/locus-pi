@@ -25,7 +25,7 @@ import {
 } from "../../extensions/workflows/operator/operator-handoff-controller.js";
 import { WORKFLOW_LIVE_WIDGET_KEY } from "../../extensions/workflows/operator/progress-widget.js";
 import { ensureWorkflowRunDir, workflowJournalFile } from "../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../extensions/workflows/runtime/records/result.js";
 import { appendProjectError } from "../../extensions/_shared/host/error-journal.js";
 import { createHarness, emit } from "../test-harness.js";
 

@@ -3,7 +3,7 @@ import {
   orchestrationOnlyWorkflowSourceShapeDiagnostics,
   standardWorkflowSourceShapeDiagnostics,
 } from "../../../../extensions/workflows/tool/workflow-source-shape.js";
-import { assessWorkflowStructuredReplayCoverage } from "../../../../extensions/workflows/runtime/workflow-script-identity.js";
+import { assessWorkflowStructuredReplayCoverage } from "../../../../extensions/workflows/runtime/scripts/script-identity.js";
 
 const prefix = `export const meta = { name: "structured-map", profile: "standard" };
 export default async function run({ agent, log, parallel, pipeline, workflow }) {

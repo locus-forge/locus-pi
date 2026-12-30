@@ -1,4 +1,4 @@
-import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import { parseWorkflowPersistedBinding } from "../../../../extensions/workflows/runtime/workflow-persisted-binding.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -22,12 +22,12 @@ import {
   workflowFinalizationError,
   workflowResultFile,
   writeWorkflowResultJson,
-} from "../../../../extensions/workflows/runtime/workflow-result.js";
+} from "../../../../extensions/workflows/runtime/records/result.js";
 import {
   ensureWorkflowRunDir,
   workflowRunRuntimeDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { readWorkflowRunSummary } from "../../../../extensions/workflows/runtime/workflow-journal.js";
+import { readWorkflowRunSummary } from "../../../../extensions/workflows/runtime/records/journal.js";
 import { createPersistedRunFixtures } from "../../../fixtures/workflow-persisted-run.js";
 
 const fixtures = createPersistedRunFixtures("workflow-result-readback-");

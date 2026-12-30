@@ -7,7 +7,7 @@ import workflows from "../../../../extensions/workflows/index.js";
 import * as runner from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { workflowConfirmationDetails } from "../../../../extensions/workflows/tool/workflow-tool.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import type { ThemeLike } from "../../../../extensions/_shared/host/pi-api.js";
 
 const renderTheme: ThemeLike = {

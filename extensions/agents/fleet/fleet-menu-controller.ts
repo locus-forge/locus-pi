@@ -9,14 +9,14 @@ import {
   fleetMenuState,
   isFleetRowStoppable,
   selectFleetMenuRows,
-} from "../../_shared/agent-runtime/fleet-menu.js";
+} from "../../_shared/agent-runtime/ui/fleet-menu.js";
 import {
   isStaleInlineOperatorInteractionError,
   requestInlineOperatorInteraction,
 } from "../../_shared/operator/operator-interaction.js";
 import type { ExtensionCommandContext, ExtensionContext } from "../../_shared/host/pi-api.js";
 import { setOperatorWidget } from "../../_shared/operator/widget-render.js";
-import { coerceTheme } from "../../_shared/host/render-profile.js";
+import { coerceTheme } from "../../_shared/host/render/profile.js";
 import { executeAgentDrillCommand, type AgentSessionAuthority } from "./drill-command.js";
 import { AGENTS_WIDGET_KEY, notifyActiveAgentsContinue, notifyInteractionEnded } from "../operator/operator-surface.js";
 

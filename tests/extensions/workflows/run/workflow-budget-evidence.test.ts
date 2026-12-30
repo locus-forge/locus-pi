@@ -6,16 +6,13 @@ import { buildRunDetailBlock } from "../../../../extensions/workflows/run/run-ev
 import {
   readWorkflowRunResult,
   workflowPersistedResultInvalidity,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
-import {
-  WORKFLOW_BUDGET_AXES,
-  workflowBudgetEnvelope,
-} from "../../../../extensions/workflows/runtime/workflow-budget.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
+import { WORKFLOW_BUDGET_AXES, workflowBudgetEnvelope } from "../../../../extensions/workflows/runtime/dsl/budget.js";
 import {
   ensureWorkflowRunDir,
   workflowJournalFile,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 
 /**
  * The applied-budget envelope, written and then actually read back.

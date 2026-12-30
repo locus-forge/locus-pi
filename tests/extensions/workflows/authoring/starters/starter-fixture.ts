@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect } from "vitest";
 import { completed, tempRun, temporaryValue } from "../../../../fixtures/scripted-agent-runtime.js";
-import { createWorkflowArtifactStore } from "../../../../../extensions/workflows/runtime/workflow-artifacts.js";
+import { createWorkflowArtifactStore } from "../../../../../extensions/workflows/runtime/records/artifacts.js";
 import {
   createWorkflowRuntime,
   type WorkflowAgentRequest,

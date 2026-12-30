@@ -6,7 +6,7 @@ import {
   captureAgentStartupEpoch,
 } from "../../../../extensions/_shared/agent-runtime/session/startup.js";
 import { agentStartupMarkProblem } from "../../../../extensions/_shared/agent-runtime/session/startup-format.js";
-import { workflowJournalLineProblem } from "../../../../extensions/workflows/runtime/workflow-journal-format.js";
+import { workflowJournalLineProblem } from "../../../../extensions/workflows/runtime/records/journal-format.js";
 
 afterEach(() => {
   vi.restoreAllMocks();

@@ -13,9 +13,9 @@ import {
   createWorkflowReplayController,
   workflowReplayFile,
   type WorkflowReplayEntry,
-} from "../../../../../extensions/workflows/runtime/workflow-replay.js";
+} from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { ensureWorkflowRunDir } from "../../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { createWorkflowArtifactStore } from "../../../../../extensions/workflows/runtime/workflow-artifacts.js";
+import { createWorkflowArtifactStore } from "../../../../../extensions/workflows/runtime/records/artifacts.js";
 
 const roots: string[] = [];
 afterEach(() => {

@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readWorkflowRunSummary } from "../../../../extensions/workflows/runtime/workflow-journal.js";
-import { readWorkflowRunScriptSnapshot } from "../../../../extensions/workflows/runtime/workflow-run-snapshot.js";
+import { readWorkflowRunSummary } from "../../../../extensions/workflows/runtime/records/journal.js";
+import { readWorkflowRunScriptSnapshot } from "../../../../extensions/workflows/runtime/lifecycle/run-snapshot.js";
 import {
   buildWorkflowCatalogModel,
   readWorkflowCatalogSource,
@@ -12,7 +12,7 @@ import {
   readWorkflowRunResult,
   readWorkflowRunResultText,
   workflowResultFile,
-} from "../../../../extensions/workflows/runtime/workflow-result.js";
+} from "../../../../extensions/workflows/runtime/records/result.js";
 import { packagedWorkflowPath } from "../../../../extensions/workflows/runtime/workflow-discovery.js";
 import { createPersistedRunFixtures, digest } from "../../../fixtures/workflow-persisted-run.js";
 

@@ -3,7 +3,7 @@ import {
   createWorkflowRuntime,
   type WorkflowAgentResult,
 } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
-import { createWorkflowSharedExecutionState } from "../../../../extensions/workflows/runtime/workflow-execution-state.js";
+import { createWorkflowSharedExecutionState } from "../../../../extensions/workflows/runtime/dsl/execution-state.js";
 
 function deferred() {
   let resolve!: () => void;

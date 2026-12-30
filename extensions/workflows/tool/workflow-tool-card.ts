@@ -12,8 +12,8 @@ import {
   formatDuration,
   formatDurationCoarse,
   orderAgentLiveRows,
-} from "../../_shared/agent-runtime/agent-live-panel.js";
-import { defaultRenderProfile } from "../../_shared/host/render-profile.js";
+} from "../../_shared/agent-runtime/ui/live-panel.js";
+import { defaultRenderProfile } from "../../_shared/host/render/profile.js";
 import {
   agentLiveStore,
   type AgentLiveRow,

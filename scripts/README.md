@@ -176,7 +176,7 @@ Keep at most seven nonempty, non-Markdown files directly in a directory.
 Subdirectories have their own counts. The repository root, symlinks and
 excluded paths do not count. The published `post-code-review` example keeps
 eight workflow entrypoints and their diagram together for folder copying.
-Existing overcrowded extension and test folders may shrink or exchange files
+Existing overcrowded test folders may shrink or exchange files
 during cleanup, but cannot grow. Deleted files and visible untracked files
 both affect the count.
 

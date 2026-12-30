@@ -1,4 +1,4 @@
-import { SIDE_CHAT_STATUS } from "../../_shared/agent-runtime/status-line-render.js";
+import { SIDE_CHAT_STATUS } from "../../_shared/agent-runtime/ui/status-line-render.js";
 import { getCommandText, type ExtensionAPI, type ExtensionContext } from "../../_shared/host/pi-api.js";
 import { registerCommandWithUiLifecycle } from "../../_shared/operator/command-ui.js";
 import { canSwitchChats } from "../fleet/command-center/editor.js";

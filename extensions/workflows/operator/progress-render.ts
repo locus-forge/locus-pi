@@ -12,9 +12,9 @@
  * reservation and the host installation.
  */
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { agentGroupMemberDisplayRank, truncate } from "../../_shared/agent-runtime/agent-live-panel.js";
+import { agentGroupMemberDisplayRank, truncate } from "../../_shared/agent-runtime/ui/live-panel.js";
 import type { AgentLiveStatus } from "../../_shared/agent-runtime/agent-live-store.js";
-import type { WorkflowProjectedStatus } from "../runtime/workflow-outcome.js";
+import type { WorkflowProjectedStatus } from "../runtime/outcome/disposition.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
 
 /** One stage a workflow declared before the run started. */

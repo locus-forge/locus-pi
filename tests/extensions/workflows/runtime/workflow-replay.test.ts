@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentExecutor, AgentRunRequest } from "../../../../extensions/_shared/agent-runtime/agent-runner.js";
-import { WORKFLOW_RUN_WORKSPACE_PROMPT_SEPARATOR } from "../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
+import { WORKFLOW_RUN_WORKSPACE_PROMPT_SEPARATOR } from "../../../../extensions/workflows/runtime/agent/bridge.js";
 import {
   readWorkflowRunJournal,
   readWorkflowRunSummary,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import { workflowJournalFile } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import {
   createWorkflowReplayController,
   hashCanonicalRequest,
@@ -21,13 +21,13 @@ import {
   type WorkflowReplayController,
   type WorkflowReplayEntry,
   type WorkflowReplayRefusalReason,
-} from "../../../../extensions/workflows/runtime/workflow-replay.js";
+} from "../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import {
   packagedWorkflowNames,
   packagedWorkflowPath,
 } from "../../../../extensions/workflows/runtime/workflow-discovery.js";
-import { assessWorkflowReplaySafety } from "../../../../extensions/workflows/runtime/workflow-script-identity.js";
+import { assessWorkflowReplaySafety } from "../../../../extensions/workflows/runtime/scripts/script-identity.js";
 import {
   WorkflowGroupFailureError,
   WorkflowInvocationCapError,

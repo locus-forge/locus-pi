@@ -9,7 +9,7 @@ import {
 import {
   createWorkflowJournalSink,
   readWorkflowRunJournal,
-} from "../../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../../extensions/workflows/runtime/records/journal.js";
 import { ensureWorkflowRunDir } from "../../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import { createWorkflowTranscript } from "../../../../../extensions/workflows/transcript/workflow-transcript.js";
 import { runWorkflowScript } from "../../../../../extensions/workflows/runtime/workflow-runner.js";

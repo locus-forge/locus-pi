@@ -1,7 +1,7 @@
 /**
  * The finalization matrix: what each terminal step does to the run, in order.
  *
- * Every row below names one step of `workflow-run-finalization.ts` and the exact
+ * Every row below names one step of `lifecycle/run-finalization.ts` and the exact
  * consequence it is allowed to have. The rows that must NOT change semantic
  * success (the Markdown report) are as load-bearing as the ones that must.
  */
@@ -15,14 +15,14 @@ import {
   claimWorkflowOperatorHandoff,
   projectWorkflowHandoffState,
   readWorkflowOperatorHandoff,
-} from "../../../../extensions/workflows/runtime/workflow-handoff.js";
+} from "../../../../extensions/workflows/runtime/outcome/handoff.js";
 import { workflowJournalFile } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {
   WORKFLOW_WORKSPACE_LEASE_FILE,
   workflowWorkspaceStateDir,
 } from "../../../../extensions/workflows/runtime/workflow-output.js";
-import { workflowReportDir } from "../../../../extensions/workflows/runtime/workflow-run-report.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowReportDir } from "../../../../extensions/workflows/runtime/records/run-report.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import type { WorkflowJournalLine } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
 import { createHarness } from "../../../test-harness.js";

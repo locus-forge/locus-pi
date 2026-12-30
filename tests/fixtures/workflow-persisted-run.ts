@@ -2,8 +2,8 @@
  * Fixtures that write ONE persisted workflow run the way a finished run leaves
  * it on disk: `runtime/result.json` plus the hash-named source snapshot beside
  * it. Reader and operator suites consume those bytes from different owners — the result
- * envelope (`workflow-result.ts`) and the snapshot verifier
- * (`workflow-run-snapshot.ts`) — so the writer stays in one place rather than
+ * envelope (`records/result.ts`) and the snapshot verifier
+ * (`lifecycle/run-snapshot.ts`) — so the writer stays in one place rather than
  * drifting into independent copies. Current handoff fixtures additionally use
  * production workspace, binding and text-artifact writers.
  */
@@ -14,20 +14,20 @@ import os from "node:os";
 import path from "node:path";
 
 import { ensureWorkflowRunDir, workflowRunRuntimeDir } from "../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile, writeWorkflowResultJson } from "../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile, writeWorkflowResultJson } from "../../extensions/workflows/runtime/records/result.js";
 
-import { createWorkflowArtifactStore } from "../../extensions/workflows/runtime/workflow-artifacts.js";
+import { createWorkflowArtifactStore } from "../../extensions/workflows/runtime/records/artifacts.js";
 import { resolveWorkflowTarget } from "../../extensions/workflows/runtime/workflow-discovery.js";
-import { createWorkflowOperatorHandoffEnvelope } from "../../extensions/workflows/runtime/workflow-handoff.js";
-import { workflowRecoveryInputHash } from "../../extensions/workflows/runtime/workflow-interrupted-recovery.js";
+import { createWorkflowOperatorHandoffEnvelope } from "../../extensions/workflows/runtime/outcome/handoff.js";
+import { workflowRecoveryInputHash } from "../../extensions/workflows/runtime/lifecycle/interrupted-recovery.js";
 import {
   createWorkflowLaunchBinding,
   projectWorkflowLaunchBindingOntoResult,
   writeWorkflowLaunchBinding,
-} from "../../extensions/workflows/runtime/workflow-launch-binding.js";
+} from "../../extensions/workflows/runtime/scripts/launch-binding.js";
 import { resolveWorkflowWorkspaceDirectory } from "../../extensions/workflows/runtime/workflow-output.js";
-import { workflowSemanticInputIdentity } from "../../extensions/workflows/runtime/workflow-run-resume.js";
-import { createWorkflowScriptSnapshot } from "../../extensions/workflows/runtime/workflow-script-identity.js";
+import { workflowSemanticInputIdentity } from "../../extensions/workflows/runtime/lifecycle/run-resume.js";
+import { createWorkflowScriptSnapshot } from "../../extensions/workflows/runtime/scripts/script-identity.js";
 
 export interface PersistedRunTarget {
   kind: "name" | "scriptPath";

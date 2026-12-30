@@ -6,7 +6,7 @@ import {
   prepareTransientCleanup,
   runTransientCleanup,
 } from "./command-ui/admission.js";
-import { isEscapePress } from "./operator-keys.js";
+import { isEscapePress } from "./input/operator-keys.js";
 import type { OperatorSurfaceType } from "./operator-ui.js";
 import { getSessionId } from "../host/pi-api.js";
 import type {

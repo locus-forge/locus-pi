@@ -24,10 +24,10 @@ import {
   commitWorkflowCompletedCheckpoint,
   readWorkflowCompletedCheckpoint,
   writeWorkflowWorkspaceRunLink,
-} from "../../../../extensions/workflows/runtime/workflow-workspace-state.js";
-import { resolveWorkflowWorkspaceDirectory } from "../../../../extensions/workflows/runtime/workflow-workspace.js";
+} from "../../../../extensions/workflows/runtime/location-state/workspace-state.js";
+import { resolveWorkflowWorkspaceDirectory } from "../../../../extensions/workflows/runtime/location-state/workspace.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { writeWorkflowRunGroupReport } from "../../../../extensions/workflows/runtime/workflow-run-report.js";
+import { writeWorkflowRunGroupReport } from "../../../../extensions/workflows/runtime/records/run-report.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { createHarness } from "../../../test-harness.js";
 import { project, writeWorkflow } from "../../../fixtures/workflow-durable-project.js";

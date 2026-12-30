@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createThinkingFixture, strong, nonReasoning } from "./thinking-fixture.js";
 import { restoreGlobalModelRolesHome, writeGlobalModelRoles } from "../../../model-roles-fixture.js";
 import { emit, runTool, renderToolResult } from "../../../test-harness.js";
-import { formatModelBadge } from "../../../../extensions/_shared/agent-runtime/agent-live-panel.js";
+import { formatModelBadge } from "../../../../extensions/_shared/agent-runtime/ui/live-panel.js";
 
 const roots: string[] = [];
 afterEach(() => {

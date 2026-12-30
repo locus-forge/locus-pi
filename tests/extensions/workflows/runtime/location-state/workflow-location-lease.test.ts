@@ -11,9 +11,9 @@ import {
   workflowWorkspaceStateDir,
 } from "../../../../../extensions/workflows/runtime/location-state/workflow-location-lease.js";
 import { ensureWorkflowRunDir } from "../../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../../extensions/workflows/runtime/records/result.js";
 import { runWorkflowScript } from "../../../../../extensions/workflows/runtime/workflow-runner.js";
-import { resolveWorkflowWorkspaceDirectory } from "../../../../../extensions/workflows/runtime/workflow-workspace.js";
+import { resolveWorkflowWorkspaceDirectory } from "../../../../../extensions/workflows/runtime/location-state/workspace.js";
 import { createHarness } from "../../../../test-harness.js";
 import { project, writeWorkflow } from "../../../../fixtures/workflow-durable-project.js";
 

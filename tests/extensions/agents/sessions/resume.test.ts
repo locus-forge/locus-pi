@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { activityStore } from "../../../../extensions/_shared/agent-runtime/activity-store.js";
 import { agentLiveStore } from "../../../../extensions/_shared/agent-runtime/agent-live-store.js";
 import { registerAgentCommands } from "../../../../extensions/agents/command/command-router.js";
-import { AgentScreenController } from "../../../../extensions/agents/fleet/agent-screen-controller.js";
+import { AgentScreenController } from "../../../../extensions/agents/fleet/screens/agent-screen-controller.js";
 import { executeResumeIntent } from "../../../../extensions/agents/sessions/resume.js";
 import { workflowBackgroundRunRegistry } from "../../../../extensions/workflows/run/background-run-registry.js";
 import { createHarness } from "../../../test-harness.js";

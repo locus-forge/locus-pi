@@ -16,7 +16,7 @@ import {
   roleSummaries,
   ModelRoleSelectorComponent,
 } from "../../../extensions/model/model-role-selector.js";
-import { resolveWorkflowTier } from "../../../extensions/workflows/runtime/workflow-agent-model.js";
+import { resolveWorkflowTier } from "../../../extensions/workflows/runtime/agent/model.js";
 import { createHarness } from "../../test-harness.js";
 
 let root: string;

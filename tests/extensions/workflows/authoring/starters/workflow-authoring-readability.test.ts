@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   normalizeWorkflowReturnContract,
   workflowReturnInstructions,
-} from "../../../../../extensions/workflows/runtime/workflow-return.js";
+} from "../../../../../extensions/workflows/runtime/dsl/return.js";
 import {
   orchestrationOnlyWorkflowSourceShapeDiagnostics,
   standardWorkflowSourceShapeDiagnostics,

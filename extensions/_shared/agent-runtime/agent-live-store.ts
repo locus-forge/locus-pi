@@ -1,5 +1,5 @@
+import { errorMessage } from "../host/error-text.js";
 import {
-  errorMessage,
   isRecord,
   isToolOrStepEvent,
   isToolResultEvent,
@@ -8,22 +8,16 @@ import {
   eventToolArgs,
   eventErrorMessage,
   eventTurnUsage,
-  finiteNonNegativeNumber,
   eventTypeName,
   formatAgentLiveEventLine,
   formatAgentLiveStatsLine,
   appendAgentLiveEventLine,
-  eventFieldMessage,
-  eventFieldValue,
-  boundedAgentLiveLine,
-  compactAgentLiveValue,
   boundedAgentLiveRequest,
   unique,
   activityStateForStatus,
   isTerminalAgentLiveStatus,
 } from "./session/live-events.js";
 export {
-  errorMessage,
   isRecord,
   eventToolName,
   eventTypeName,
@@ -35,7 +29,7 @@ import { AgentSessionState, type AgentSessionDisplay } from "./session/state.js"
 import type { ModelRouteDisplay } from "../model/live-model-display.js";
 import { EventEmitter } from "node:events";
 import { PetnameRegistry } from "./agent-names.js";
-import { AgentLiveTranscript, type AgentLiveTranscriptSnapshot } from "./agent-live-transcript.js";
+import { AgentLiveTranscript, type AgentLiveTranscriptSnapshot } from "./ui/live-transcript.js";
 
 /**
  * The one process-global live-agent store.

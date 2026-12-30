@@ -10,14 +10,14 @@ import {
   type Terminal,
 } from "@earendil-works/pi-tui";
 import { createPersistedRunFixtures, digest } from "../../../fixtures/workflow-persisted-run.js";
-import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import {
   createWorkflowLaunchBinding,
   writeWorkflowLaunchBinding,
-} from "../../../../extensions/workflows/runtime/workflow-launch-binding.js";
+} from "../../../../extensions/workflows/runtime/scripts/launch-binding.js";
 import { resolveWorkflowWorkspaceDirectory } from "../../../../extensions/workflows/runtime/workflow-output.js";
-import { workflowSemanticInputIdentity } from "../../../../extensions/workflows/runtime/workflow-run-resume.js";
-import { createWorkflowScriptSnapshot } from "../../../../extensions/workflows/runtime/workflow-script-identity.js";
+import { workflowSemanticInputIdentity } from "../../../../extensions/workflows/runtime/lifecycle/run-resume.js";
+import { createWorkflowScriptSnapshot } from "../../../../extensions/workflows/runtime/scripts/script-identity.js";
 import {
   ensureWorkflowRunDir,
   workflowRunRuntimeDir,
@@ -25,7 +25,7 @@ import {
   workflowJournalFile,
   type WorkflowRunLocation,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowJournalLineProblem } from "../../../../extensions/workflows/runtime/workflow-journal-format.js";
+import { workflowJournalLineProblem } from "../../../../extensions/workflows/runtime/records/journal-format.js";
 import { embeddedJson } from "../../../../extensions/workflows/visualizer/document.js";
 import { writeWorkflowRunSnapshotHtml, type ViewerState } from "../../../../extensions/workflows/visualizer/index.js";
 

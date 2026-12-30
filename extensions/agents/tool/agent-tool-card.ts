@@ -15,11 +15,7 @@ import type {
   ToolRenderResultOptions,
   ToolResult,
 } from "../../_shared/host/pi-api.js";
-import {
-  agentLiveDisplayName,
-  agentLiveTitle,
-  formatModelBadge,
-} from "../../_shared/agent-runtime/agent-live-panel.js";
+import { agentLiveDisplayName, agentLiveTitle, formatModelBadge } from "../../_shared/agent-runtime/ui/live-panel.js";
 import { agentLiveStore, type AgentLiveStatus } from "../../_shared/agent-runtime/agent-live-store.js";
 import {
   AGENT_ANSWER_BAR,

@@ -2,8 +2,7 @@
  * extensions/model/operator-surface.ts — ctx-bound reads and notifications for
  * `/model-roles`: loading the effective role state after an apply and sending
  * the best-effort notification a benignly replaced selector leaves behind.
- * Saved roles stay out of the shared `locus` status bar; pure block
- * construction stays in `operator-ui.ts`.
+ * Saved roles stay out of the shared `locus` status bar.
  */
 
 import { getProjectRoot } from "../_shared/host/pi-api.js";

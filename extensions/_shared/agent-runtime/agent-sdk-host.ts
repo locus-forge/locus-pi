@@ -1,3 +1,4 @@
+import { errorMessage } from "../host/error-text.js";
 import { AgentStartupTimeoutError, type AgentStartup } from "./session/startup.js";
 import { driveChildTurn, type ChildTurnLedger } from "./session/turn-driver.js";
 import { retainAgentSession, AgentSessionUnsettledError } from "./session/lifetime.js";
@@ -25,22 +26,13 @@ import {
   createAgentExecutionPromptCapsule,
   formatAgentKickoffPrompt,
   parseAgentText,
-} from "./agent-execution-prompt.js";
+} from "./prompt/agent-execution-prompt.js";
 import type { SessionRecord } from "../runtime/session-core.js";
 import { runtimeStateDir } from "../host/files.js";
-import { evaluateEvidence, type EvidenceEvaluationInput } from "./agent-evidence-evaluator.js";
+import { evaluateEvidence, type EvidenceEvaluationInput } from "./outcomes/agent-evidence-evaluator.js";
 import { createReadOnlyAgentSessionCapabilities, type ReadOnlyAgentCustomTool } from "./agent-read-only-policy.js";
 import type { ThinkingLevel } from "../host/pi-api.js";
-import {
-  agentLiveStore,
-  boundedAgentLiveRequest,
-  errorMessage,
-  eventFieldMessage,
-  eventToolName,
-  eventTypeName,
-  isRecord,
-  unique,
-} from "./agent-live-store.js";
+import { agentLiveStore, boundedAgentLiveRequest, eventFieldMessage, isRecord, unique } from "./agent-live-store.js";
 import type {
   AgentLiveBeginOptions,
   AgentLiveExecutionHandle,
@@ -55,7 +47,7 @@ import type {
  * session live while a tool-spawned child ran. They remain available in Git history
  * rather than in the shipped package. This executor spawns a real headless child agent
  * session through the public `createAgentSession` SDK and is the sole live child-session
- * executor. Prompt construction remains isolated in `agent-execution-prompt.ts`.
+ * executor. Prompt construction remains isolated in `prompt/agent-execution-prompt.ts`.
  */
 
 /** Diagnostic token stamped on blocked results when the SDK host is unavailable. */

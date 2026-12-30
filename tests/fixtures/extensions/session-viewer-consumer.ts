@@ -30,7 +30,7 @@ function viewerCapability() {
 
 export default function sessionViewerConsumer(pi: ExtensionAPI): void {
   /**
-   * `extensions/agents/fleet/interrupt-guard.ts:30` reads exactly this predicate to decide whether to
+   * `extensions/agents/fleet/screens/interrupt-guard.ts:30` reads exactly this predicate to decide whether to
    * swallow an interrupt while a full-screen viewer owns Escape. Reading `true` here, from an
    * entrypoint that has opened nothing, is the guard invariant.
    */

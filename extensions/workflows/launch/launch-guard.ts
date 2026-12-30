@@ -16,7 +16,7 @@ import {
   WorkflowGroupOnlyError,
   type ResolvedWorkflowTarget,
 } from "../runtime/workflow-discovery.js";
-import { isWorkflowSavedName } from "../runtime/workflow-saved-name.js";
+import { isWorkflowSavedName } from "../runtime/scripts/saved-name.js";
 
 const WORKFLOW_BUSY_MESSAGE =
   "Workflow not started: Pi is busy streaming. Wait for the current response to finish, then retry /workflows run.";

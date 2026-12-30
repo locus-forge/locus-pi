@@ -10,7 +10,7 @@ import {
   workflowReplayFile,
   WORKFLOW_REPLAY_SCHEMA_VERSION,
   type WorkflowReplayAgentEntry,
-} from "../../../../extensions/workflows/runtime/workflow-replay.js";
+} from "../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { completed, tempRun, temporary } from "../../../fixtures/scripted-agent-runtime.js";
 import {
   cleanupReplayProjects,

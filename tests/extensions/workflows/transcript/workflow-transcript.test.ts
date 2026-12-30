@@ -7,7 +7,7 @@ import {
   WORKFLOW_RUN_CUSTOM_TYPE,
 } from "../../../../extensions/workflows/command/receipts.js";
 import { agentLiveStore } from "../../../../extensions/_shared/agent-runtime/agent-live-store.js";
-import { compactWorkflowParentRows } from "../../../../extensions/_shared/agent-runtime/agent-live-panel.js";
+import { compactWorkflowParentRows } from "../../../../extensions/_shared/agent-runtime/ui/live-panel.js";
 import {
   applyWorkflowJournalLineToAgentLiveStore,
   workflowAgentLiveRowId,

@@ -9,7 +9,7 @@ import {
   orchestrationOnlyWorkflowSourceShapeDiagnostics,
   standardWorkflowSourceShapeDiagnostics,
 } from "../../../../extensions/workflows/tool/workflow-source-shape.js";
-import { assessWorkflowStructuredReplayCoverage } from "../../../../extensions/workflows/runtime/workflow-script-identity.js";
+import { assessWorkflowStructuredReplayCoverage } from "../../../../extensions/workflows/runtime/scripts/script-identity.js";
 
 const schema = `{ type: "object", properties: {
   verdict: { type: "string", enum: ["accept", "revise"] },

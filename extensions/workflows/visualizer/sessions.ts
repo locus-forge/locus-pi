@@ -9,8 +9,8 @@ import {
   parseSkillBlock,
   type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import { sameWorkflowArtifactRef } from "../runtime/workflow-artifact-format.js";
-import { readWorkflowArtifactRecord } from "../runtime/workflow-artifacts.js";
+import { sameWorkflowArtifactRef } from "../runtime/records/artifact-format.js";
+import { readWorkflowArtifactRecord } from "../runtime/records/artifacts.js";
 import {
   assertWorkflowRunDirectoryPath,
   assertWorkflowRunId,

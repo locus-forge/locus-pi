@@ -4,7 +4,7 @@
  * transient cleanup every command starts with, the inline scroll surface the
  * catalog falls back from, and the notifications an agents surface emits.
  */
-import { truncate } from "../../_shared/agent-runtime/agent-live-panel.js";
+import { truncate } from "../../_shared/agent-runtime/ui/live-panel.js";
 import { agentLiveStore } from "../../_shared/agent-runtime/agent-live-store.js";
 import {
   isStaleInlineOperatorInteractionError,

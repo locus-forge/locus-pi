@@ -147,7 +147,7 @@ describe("installed workflow documentation ownership", () => {
       expect(router).not.toMatch(/None has a package default|Unspecified axes stay unbounded/u);
       expect(router).toContain("docs/workflows/budgets.md#run-budget");
     }
-    for (const file of ["extensions/workflows/runtime/workflow-budget.ts", "extensions/agents/run/run-launcher.ts"])
+    for (const file of ["extensions/workflows/runtime/dsl/budget.ts", "extensions/agents/run/run-launcher.ts"])
       expect(read(file)).toContain("docs/workflows/budgets.md#run-budget");
     for (const chapter of chapters)
       expect(read(`docs/workflows/${chapter}`)).not.toMatch(

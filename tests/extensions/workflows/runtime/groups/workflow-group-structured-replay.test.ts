@@ -8,7 +8,7 @@ import {
 import {
   createWorkflowReplayController,
   readWorkflowReplayLog,
-} from "../../../../../extensions/workflows/runtime/workflow-replay.js";
+} from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { completed, temporary, tempRun } from "../../../../fixtures/scripted-agent-runtime.js";
 import { rawTurn, structuredSdk } from "../../../../fixtures/agent-runtime/structured-sdk.js";
 

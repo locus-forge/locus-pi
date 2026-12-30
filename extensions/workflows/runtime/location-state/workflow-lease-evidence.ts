@@ -1,9 +1,9 @@
 /** Same-host liveness, terminal-result proof, and actionable lease diagnostics. */
 
 import { findWorkflowRunDir } from "../workflow-run-layout.js";
-import { projectWorkflowDisposition } from "../workflow-outcome.js";
-import { readWorkflowRunResult, workflowPersistedResultInvalidity, workflowResultFile } from "../workflow-result.js";
-import type { WorkflowWorkspaceDirectory } from "../workflow-workspace.js";
+import { projectWorkflowDisposition } from "../outcome/disposition.js";
+import { readWorkflowRunResult, workflowPersistedResultInvalidity, workflowResultFile } from "../records/result.js";
+import type { WorkflowWorkspaceDirectory } from "./workspace.js";
 import type { WorkflowLeaseRecord } from "./workflow-location-lease.js";
 import { projectRelativeStatePath, stateFileRemovalCommand } from "./workflow-state-files.js";
 

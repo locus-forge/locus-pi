@@ -1,4 +1,5 @@
-import { snapshotWorkflowInput } from "./runtime/workflow-input.js";
+import { describeError } from "../_shared/host/error-text.js";
+import { snapshotWorkflowInput } from "./runtime/dsl/input.js";
 /**
  * extensions/workflows/index.ts — Extension entrypoint.
  *
@@ -38,7 +39,7 @@ import {
   setWorkflowEventStatus,
   setWorkflowLaunchStatus,
 } from "./operator/operator-surface.js";
-import { buildWorkflowResultBlock, errorMessage, workflowBackgroundFailureBlock } from "./operator/operator-ui.js";
+import { buildWorkflowResultBlock, workflowBackgroundFailureBlock } from "./operator/operator-ui.js";
 import {
   WORKFLOW_LIVE_WIDGET_KEY,
   installWorkflowProgress,
@@ -122,7 +123,7 @@ export default function workflows(pi: ExtensionAPI): void {
         if (!canPublish()) return;
         presentWorkflowHandoffPumpResult(ctx, {
           status: "invalid",
-          message: `Workflow handoff pump failed: ${errorMessage(error)}`,
+          message: `Workflow handoff pump failed: ${describeError(error)}`,
         });
       });
   };
@@ -204,7 +205,7 @@ export default function workflows(pi: ExtensionAPI): void {
               {
                 code: "runner_prestart_failed",
                 target: request.scriptRef,
-                text: `Workflow not started: ${errorMessage(error)}`,
+                text: `Workflow not started: ${describeError(error)}`,
               },
               isCurrent,
             );

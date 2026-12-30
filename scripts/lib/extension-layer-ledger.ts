@@ -27,8 +27,8 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
     "files",
     "validation",
     "redaction",
-    "render-profile",
-    "render-scheduler",
+    "render/profile",
+    "render/scheduler",
     "safe-output",
   ],
   operator: [
@@ -37,10 +37,10 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
     "widget-render",
     "operator-ui",
     "operator-status",
-    "operator-input",
+    "input/operator-input",
     "operator-interaction",
-    "operator-keys",
-    "operator-question",
+    "input/operator-keys",
+    "input/operator-question",
     "operator-notify",
     "viewer-geometry",
   ],
@@ -54,9 +54,9 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
     "event-bus",
     "runtime-capabilities",
     "long-timer",
-    "execution-budget",
-    "execution-scheduler",
-    "execution-state",
+    "execution/execution-budget",
+    "execution/execution-scheduler",
+    "execution/execution-state",
   ],
   model: [
     "model-role-config",
@@ -67,16 +67,16 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
   ],
   "agent-runtime": [
     "agents",
-    "agent-context-extras",
-    "agent-evidence-evaluator",
-    "agent-execution-prompt",
+    "prompt/agent-context-extras",
+    "outcomes/agent-evidence-evaluator",
+    "prompt/agent-execution-prompt",
     /** The closed failure-cause list is value-imported by workflow runtime; keep this module import-free. */
-    "agent-failure-cause",
-    "agent-live-panel",
-    "status-line-render",
+    "outcomes/agent-failure-cause",
+    "ui/live-panel",
+    "ui/status-line-render",
     "agent-live-store",
     "activity-store",
-    "agent-live-transcript",
+    "ui/live-transcript",
     "agent-names",
     "agent-read-only-policy",
     "agent-runner",
@@ -89,8 +89,7 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
     "session/turn-driver",
     "output-acceptance/agent-output-admission",
     "output-acceptance/agent-output-contract",
-    "agent-system-prompt",
-    "fleet-menu",
+    "ui/fleet-menu",
   ],
 };
 
@@ -100,7 +99,7 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
 
 const WORKFLOW_READ_FACADE = "extensions/workflows/run/run-read.ts";
 const WORKFLOW_LOCATION_FACADE = "extensions/workflows/runtime/workflow-output.ts";
-const WORKFLOW_AGENT_BRIDGE_FACADE = "extensions/workflows/runtime/workflow-agent-bridge.ts";
+const WORKFLOW_AGENT_BRIDGE_FACADE = "extensions/workflows/runtime/agent/bridge.ts";
 
 // ---------------------------------------------------------------------------
 // Feature-internal modules (rule 6)
@@ -173,23 +172,29 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
     reason: "Selector choices and capability labels are model-extension presentation, not shared routing policy.",
   },
   {
-    module: "extensions/workflows/runtime/workflow-input.ts",
+    module: "extensions/workflows/runtime/dsl/input.ts",
     owner: "extensions/workflows",
     facade: "extensions/workflows/runtime/workflow-runtime.ts",
     reason: "Input admission and serialized JSON identity belong to workflows; other features consume the DSL facade.",
   },
   ...(
     [
-      ["structured", "static schema decoding and shape facts are internal source proofs, not an evaluation API."],
-      ["structured-rules", "bounded structured value uses belong to the source-check diagnostic boundary."],
-      ["provenance-query", "binding-model queries are internal facts consumed by source diagnostics."],
       [
-        "agent-options",
+        "workflow-source-structured",
+        "static schema decoding and shape facts are internal source proofs, not an evaluation API.",
+      ],
+      [
+        "workflow-source-structured-rules",
+        "bounded structured value uses belong to the source-check diagnostic boundary.",
+      ],
+      ["provenance/query", "binding-model queries are internal facts consumed by source diagnostics."],
+      [
+        "workflow-source-agent-options",
         "static agent-option policy is internal; consumers use the diagnostic-producing source-check facade.",
       ],
     ] as const
   ).map(([module, reason]) => ({
-    module: `extensions/workflows/source/workflow-source-${module}.ts`,
+    module: `extensions/workflows/source/${module}.ts`,
     owner: "extensions/workflows",
     facade: "extensions/workflows/tool/workflow-source-shape.ts",
     reason,
@@ -217,11 +222,11 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
   {
     module: "extensions/workflows/runtime/structured-results/source-coverage.ts",
     owner: "extensions/workflows",
-    facade: "extensions/workflows/runtime/workflow-script-identity.ts",
+    facade: "extensions/workflows/runtime/scripts/script-identity.ts",
     reason: "v4 closure coverage is an internal AST policy; callers use the script identity assessment.",
   },
   {
-    module: "extensions/workflows/runtime/workflow-workspace-state.ts",
+    module: "extensions/workflows/runtime/location-state/workspace-state.ts",
     owner: "extensions/workflows",
     facade: WORKFLOW_LOCATION_FACADE,
     reason:
@@ -256,42 +261,42 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
       "the actual execution-cwd note in a child's task text is composed by the agent bridge when it spawns the child; any other reader reaches the composer and its prompt separator through the bridge's re-export.",
   },
   {
-    module: "extensions/workflows/runtime/workflow-journal.ts",
+    module: "extensions/workflows/runtime/records/journal.ts",
     owner: "extensions/workflows",
     facade: WORKFLOW_READ_FACADE,
     reason:
       "the journal owns run layout and append/write operations; outside consumers receive only the read operations exposed by the workflow facade.",
   },
   {
-    module: "extensions/workflows/runtime/workflow-journal-format.ts",
+    module: "extensions/workflows/runtime/records/journal-format.ts",
     owner: "extensions/workflows",
     facade: WORKFLOW_READ_FACADE,
     reason:
       "the strict line codec decides what counts as readable run evidence, so validating a persisted line outside the feature reads a run around the facade; the line TYPES stay reachable through workflow-runtime.ts, which re-exports them.",
   },
   {
-    module: "extensions/workflows/runtime/workflow-result.ts",
+    module: "extensions/workflows/runtime/records/result.ts",
     owner: "extensions/workflows",
     facade: WORKFLOW_READ_FACADE,
     reason:
       "this module both writes the persisted result envelope and decides, on readback, which stored fields still count as readable run evidence; the run-local result PATH stays reachable through the workflow facade.",
   },
   {
-    module: "extensions/workflows/runtime/workflow-run-snapshot.ts",
+    module: "extensions/workflows/runtime/lifecycle/run-snapshot.ts",
     owner: "extensions/workflows",
     facade: WORKFLOW_READ_FACADE,
     reason:
       "this module decides whether the bytes a run actually executed are still provable (ready/legacy/missing/unreadable/invalid/tampered), so verifying a snapshot outside the feature reads a run around the facade.",
   },
   {
-    module: "extensions/workflows/runtime/workflow-run-resume.ts",
+    module: "extensions/workflows/runtime/lifecycle/run-resume.ts",
     owner: "extensions/workflows",
     facade: WORKFLOW_READ_FACADE,
     reason:
       "this module reads a stopped run's persisted authority — result envelope, launch binding, retained snapshot, replay log — and decides whether it may be continued, so resuming a run from outside the feature would judge that evidence around the facade.",
   },
   {
-    module: "extensions/workflows/runtime/workflow-run-admission.ts",
+    module: "extensions/workflows/runtime/lifecycle/run-admission.ts",
     owner: "extensions/workflows",
     facade: WORKFLOW_READ_FACADE,
     reason:
@@ -325,46 +330,11 @@ export const PURE_MODULE_FORBIDDEN_BUILTINS: ReadonlySet<string> = new Set([
   "node:process",
 ]);
 
-/**
- * Modules whose purity claim is load-bearing, and the reason it is.
- *
- * `workflow-journal-format.ts` is deliberately absent: its codec checks run ids and artifact
- * names against `workflow-run-layout.ts`, which reaches `node:fs`, exactly as
- * `workflow-artifact-format.ts` does. Every specifier the DSL core imports from it is
- * type-only, so the `workflow-runtime.ts` entry below still proves the core's value closure.
- *
- * `workflow-execution-state.ts` (the run's one counter, leaf gate and deadline) and
- * `workflow-groups.ts` (`parallel()`/`pipeline()`) are likewise absent and need no entry of
- * their own: the core value-imports both, and rule 7 walks the closure transitively, so the
- * `workflow-runtime.ts` entry already holds them to the same `node:fs`-free proof.
- *
- * The four owners of ONE agent call are in that same closure for the same reason:
- * `workflow-agent-contract.ts` (the shared request/result/options vocabulary and the typed
- * refusals), `workflow-agent-call.ts` (the logical call — ordinal, slot claim, canonical
- * key, replay envelope, transport retry), `workflow-agent-attempt.ts` (ONE physical
- * child — invocation charge, `callId`, leaf permit, journal pair, evidence adoption) and
- * `workflow-agent-output.ts` (the result-mode half — plain/report/`choice` dispatch, the
- * named refusal of every removed shaped-result option, acceptance from the confirmed
- * `workflow_return` receipt, the choice decision projection). The core value-imports the
- * call, the attempt and the output owner; all three value-import the contract, and the
- * output owner reaches `workflow-return.ts`, which is already fs-free. `workflow-agent-bridge.ts`
- * reads the contract directly rather than the core — so the host side of a call never
- * pulls the DSL composition root in behind it.
- *
- * `workflow-fusion.ts` is in that same closure and needs no entry of its own for the same
- * reason: the core value-imports it, and rule 7 walks the closure transitively. A Fusion
- * panel is a COMPOSITION of ordinary `agent()` calls — it value-imports the contract, the
- * result-mode owner and `workflow-execution-state.ts`, all already proven fs-free here,
- * and it reaches the artifact store, the replay controller and the group scheduler only as
- * types or as injected ports, so nothing durable enters behind it. The host `/fusion`
- * surface is the other direction: `fusion/config.ts` and `fusion/runner.ts` read the Fusion
- * vocabulary from that module and the run machinery from their own fs-bound imports, so the
- * DSL owner never pulls a host module in behind it. Nothing outside `extensions/workflows/`
- * reaches it, so no cross-feature facade rule applies.
- */
+// Rule 7 follows value imports transitively through DSL calls, groups and Fusion.
+// Journal and artifact formats reach the filesystem and may enter the core as types only.
 export const PURE_MODULES: readonly PureModuleEntry[] = [
   {
-    module: "extensions/workflows/runtime/workflow-input.ts",
+    module: "extensions/workflows/runtime/dsl/input.ts",
     reason: "Root, inline and saved inputs reuse one JSON/schema mechanism without filesystem or execution policy.",
   },
   {
@@ -373,9 +343,9 @@ export const PURE_MODULES: readonly PureModuleEntry[] = [
       "the DSL core reaches agents only through an injected runner, so it stays host-agnostic and unit-testable in isolation.",
   },
   {
-    module: "extensions/workflows/runtime/workflow-handoff-contract.ts",
+    module: "extensions/workflows/runtime/outcome/handoff-contract.ts",
     reason:
-      "operator handoff declarations are normalized inside that core, so the declaration half stays separable from the durable envelope and claim sidecar in workflow-handoff.ts.",
+      "operator handoff declarations are normalized inside that core, so the declaration half stays separable from the durable envelope and claim sidecar in outcome/handoff.ts.",
   },
   {
     module: "extensions/workflows/operator/progress-render.ts",
@@ -383,9 +353,9 @@ export const PURE_MODULES: readonly PureModuleEntry[] = [
       "the read-only half of the progress surface — layout, rail, stage frontier, roster clamping — is decided from plain inputs, so it stays separable from the subscriptions, timers and viewport reservation in progress-widget.ts.",
   },
   {
-    module: "extensions/workflows/runtime/workflow-outcome.ts",
+    module: "extensions/workflows/runtime/outcome/disposition.ts",
     reason:
-      "what a result means — JSON detachment, disposition and classification — is decided inside that core, so it stays separable from result.json persistence in workflow-result.ts.",
+      "what a result means — JSON detachment, disposition and classification — is decided inside that core, so it stays separable from result.json persistence in records/result.ts.",
   },
   {
     module: "extensions/agents/sessions/model.ts",
@@ -409,8 +379,8 @@ export const REGISTRIES: readonly RegistryEntry[] = [
   { symbol: "locus-pi.agent-live-store.v6", owner: "extensions/_shared/agent-runtime/agent-live-store.ts" },
   { symbol: "locus-pi.workflow-live-executions.v1", owner: "extensions/workflows/runtime/workflow-live.ts" },
   { symbol: "locus-pi.workflow-sdk-executions.v1", owner: "extensions/workflows/runtime/workflow-live.ts" },
-  { symbol: "locus-pi.fleet-menu-state.v3", owner: "extensions/_shared/agent-runtime/fleet-menu.ts" },
-  { symbol: "locus-pi.fleet-viewed-row.v1", owner: "extensions/_shared/agent-runtime/fleet-menu.ts" },
+  { symbol: "locus-pi.fleet-menu-state.v3", owner: "extensions/_shared/agent-runtime/ui/fleet-menu.ts" },
+  { symbol: "locus-pi.fleet-viewed-row.v1", owner: "extensions/_shared/agent-runtime/ui/fleet-menu.ts" },
   { symbol: "locus-pi.command-ui-lifecycle.v7", owner: "extensions/_shared/operator/command-ui.ts" },
   { symbol: "locus-pi.operator-status.v1", owner: "extensions/_shared/operator/operator-status.ts" },
   { symbol: "locus-pi.workflow-background-runs.v1", owner: "extensions/workflows/run/background-run-registry.ts" },

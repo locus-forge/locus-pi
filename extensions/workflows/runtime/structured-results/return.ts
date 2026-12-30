@@ -30,8 +30,8 @@ import {
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-import type { WorkflowStructuredCall, WorkflowStructuredSourceIdentity } from "../workflow-agent-contract.js";
-export type { WorkflowStructuredCall, WorkflowStructuredSourceIdentity } from "../workflow-agent-contract.js";
+import type { WorkflowStructuredCall, WorkflowStructuredSourceIdentity } from "../agent/contract.js";
+export type { WorkflowStructuredCall, WorkflowStructuredSourceIdentity } from "../agent/contract.js";
 
 export function createWorkflowStructuredCall(
   contract: WorkflowStructuredContract,

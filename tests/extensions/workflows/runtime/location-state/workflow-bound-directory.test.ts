@@ -6,18 +6,18 @@ import {
   readPersistedWorkflowOperatorHandoff,
   claimWorkflowOperatorHandoff,
   workflowContinuationForHandoff,
-} from "../../../../../extensions/workflows/runtime/workflow-handoff.js";
-import { readWorkflowRunResult } from "../../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../../extensions/workflows/runtime/outcome/handoff.js";
+import { readWorkflowRunResult } from "../../../../../extensions/workflows/runtime/records/journal.js";
 import {
   readWorkflowLaunchBinding,
   workflowLaunchBindingFile,
-} from "../../../../../extensions/workflows/runtime/workflow-launch-binding.js";
+} from "../../../../../extensions/workflows/runtime/scripts/launch-binding.js";
 import {
   readWorkflowResumeWorkspaceIdentity,
   runWorkflowScript,
 } from "../../../../../extensions/workflows/runtime/workflow-runner.js";
 import { workflowWorkspaceStateDir } from "../../../../../extensions/workflows/runtime/workflow-output.js";
-import { workflowResultFile } from "../../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../../extensions/workflows/runtime/records/result.js";
 import { createHarness } from "../../../../test-harness.js";
 import { executor, project, writeWorkflow, CHILD, PARENT } from "../../../../fixtures/workflow-durable-project.js";
 

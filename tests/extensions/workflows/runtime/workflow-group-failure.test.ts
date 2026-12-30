@@ -10,7 +10,7 @@ import {
   type WorkflowAgentRunner,
 } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
-import { readWorkflowRunSummary } from "../../../../extensions/workflows/runtime/workflow-journal.js";
+import { readWorkflowRunSummary } from "../../../../extensions/workflows/runtime/records/journal.js";
 import { createHarness } from "../../../test-harness.js";
 
 const okRunner: WorkflowAgentRunner = async (request) => ({

@@ -6,15 +6,15 @@ import type { AgentRunRequest, AgentRunResult } from "../../../../extensions/_sh
 import {
   createWorkflowAgentRunner,
   WORKFLOW_NO_OPERATOR_ASK_MESSAGE,
-} from "../../../../extensions/workflows/runtime/workflow-agent-bridge.js";
-import { WORKFLOW_ASK_TOOL_NAME } from "../../../../extensions/workflows/runtime/workflow-ask-tool.js";
+} from "../../../../extensions/workflows/runtime/agent/bridge.js";
+import { WORKFLOW_ASK_TOOL_NAME } from "../../../../extensions/workflows/runtime/agent/ask-tool.js";
 import {
   createWorkflowArtifactStore,
   readWorkflowArtifactIndex,
   readWorkflowArtifactRecord,
-} from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
+} from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import { createWorkflowRuntime } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
-import type { WorkflowReplayController } from "../../../../extensions/workflows/runtime/workflow-replay.js";
+import type { WorkflowReplayController } from "../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { createHarness } from "../../../test-harness.js";
 
 /**

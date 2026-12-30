@@ -7,7 +7,7 @@ import workflows from "../../../../extensions/workflows/index.js";
 import {
   createWorkflowWorktree,
   createWorkflowWorkspaceManager,
-} from "../../../../extensions/workflows/runtime/workflow-worktree.js";
+} from "../../../../extensions/workflows/runtime/location-state/worktree.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {
   assertWorkflowWorkspaceDirPath,
@@ -15,7 +15,7 @@ import {
   resolveWorkflowWorkspaceDirectory,
   resolveWorkflowWorkspaceDirectoryForReuse,
   WORKFLOW_WORKSPACE_DIR_PATTERN,
-} from "../../../../extensions/workflows/runtime/workflow-workspace.js";
+} from "../../../../extensions/workflows/runtime/location-state/workspace.js";
 import { project } from "../../../fixtures/workflow-durable-project.js";
 import { createHarness } from "../../../test-harness.js";
 
