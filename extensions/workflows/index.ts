@@ -35,6 +35,7 @@ import {
 import { createWorkflowOperatorHandoffService } from "./operator/operator-handoff-service.js";
 import {
   prepareWorkflowRunStatusClear,
+  WorkflowFailureNotices,
   presentWorkflowHandoffPumpResult,
   setWorkflowEventStatus,
   setWorkflowLaunchStatus,
@@ -66,6 +67,7 @@ interface WorkflowCommandSurface {
 
 export default function workflows(pi: ExtensionAPI): void {
   registerWorkflowTranscriptRenderers(pi);
+  const failureNotices = new WorkflowFailureNotices();
   const viewer = createWorkflowViewerController();
   const completedRunIds = new Set<string>();
   let pendingWidget: CommandWidgetPresentation | undefined;
@@ -164,6 +166,7 @@ export default function workflows(pi: ExtensionAPI): void {
                 surface.widget = widget;
               },
               scope: "workflow",
+              separateFailureNotice: request.ctx.mode === "tui",
               declaredStages: preparation.declaredStages,
               ...(viewerUrl === undefined ? {} : { viewerUrl }),
               ...(request.continuation === undefined
@@ -184,6 +187,17 @@ export default function workflows(pi: ExtensionAPI): void {
           completedRunIds.add(result.runId);
           const viewerHtmlPath = viewer.consumeSettledHtmlPath(result.runId);
           const transcriptCompletion = transcript.finish(result, viewerHtmlPath);
+          if (transcriptCompletion.workflowStatus === "failed" && request.ctx.mode === "tui" && preparation.hasUI) {
+            surface.clearStatus();
+            failureNotices.publish(
+              request.ctx,
+              result.runId,
+              transcriptCompletion.unpersistedFailure ??
+                result.error ??
+                result.failureDiagnostic?.message ??
+                "See the expanded failure receipt in the conversation.",
+            );
+          }
           if (preparation.hasUI && panel) {
             panel.finish(result);
             cleanupPanel();
@@ -197,7 +211,9 @@ export default function workflows(pi: ExtensionAPI): void {
         async onError(error, isCurrent) {
           scheduleCompletedSurface(surface);
           cleanupPanel();
-          setOperatorWidget(request.ctx, "workflows", workflowBackgroundFailureBlock(error));
+          if (startedRun === undefined || request.ctx.mode !== "tui" || !preparation.hasUI) {
+            setOperatorWidget(request.ctx, "workflows", workflowBackgroundFailureBlock(error));
+          }
           if (startedRun === undefined) {
             const published = await persistCommandWorkflowRejection(
               pi,
@@ -211,6 +227,11 @@ export default function workflows(pi: ExtensionAPI): void {
             );
             if (!published && isCurrent()) throw new Error("Workflow rejection receipt was not published.");
             return;
+          }
+          if (preparation.hasUI && request.ctx.mode === "tui") {
+            surface.clearStatus();
+            panel?.finish({ ok: false, error: describeError(error) });
+            failureNotices.publish(request.ctx, startedRun.runId, describeError(error));
           }
           completedRunIds.add(startedRun.runId);
           const viewerHtmlPath = viewer.consumeSettledHtmlPath(startedRun.runId);
@@ -323,6 +344,7 @@ export default function workflows(pi: ExtensionAPI): void {
   // turn either.
   pi.on("session_start", (_event, ctx) => {
     installWarningEscapeDismissal(ctx, "workflows");
+    failureNotices.reset();
     resetWorkflowLiveExecutions();
     disposeSessionPanels();
     void viewer.disposeAll();
@@ -336,6 +358,7 @@ export default function workflows(pi: ExtensionAPI): void {
     commandLauncher.startSession(ctx);
   });
   pi.on("session_shutdown", async (_event, _ctx) => {
+    failureNotices.reset();
     resetWorkflowLiveExecutions();
     disposeSessionPanels();
     catalogLaunches.clear();
@@ -372,6 +395,7 @@ export default function workflows(pi: ExtensionAPI): void {
   registerFusionSurface(pi);
 
   registerWorkflowCommands(pi, {
+    failureNotices,
     commandLauncher,
     viewer,
     pumpCurrentHandoffs,
