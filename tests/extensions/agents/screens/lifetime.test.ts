@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { agentLiveStore } from "../../../../extensions/_shared/agent-runtime/agent-live-store.js";
 import { retainAgentSession } from "../../../../extensions/_shared/agent-runtime/session/lifetime.js";
-import { formatAgentLiveRowLine } from "../../../../extensions/_shared/agent-runtime/agent-live-panel.js";
+import { formatAgentLiveRowLine } from "../../../../extensions/_shared/agent-runtime/ui/live-panel.js";
 import { activityStore, agentActivityLabel } from "../../../../extensions/_shared/agent-runtime/activity-store.js";
 
 afterEach(async () => {

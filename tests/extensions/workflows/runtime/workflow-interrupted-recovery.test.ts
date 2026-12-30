@@ -8,19 +8,19 @@ import { once } from "node:events";
 import { it } from "vitest";
 import { createHarness } from "../../../test-harness.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
-import { workflowLaunchBindingFile } from "../../../../extensions/workflows/runtime/workflow-launch-binding.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
+import { workflowLaunchBindingFile } from "../../../../extensions/workflows/runtime/scripts/launch-binding.js";
 import { createWorkflowRuntime } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
 import {
   createWorkflowReplayController,
   readWorkflowReplayLog,
   workflowReplayFile,
-} from "../../../../extensions/workflows/runtime/workflow-replay.js";
-import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/lifecycle/replay.js";
+import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/records/journal.js";
 import {
   workflowRecoveryInputHash,
   readInterruptedWorkflowResumeBinding,
-} from "../../../../extensions/workflows/runtime/workflow-interrupted-recovery.js";
+} from "../../../../extensions/workflows/runtime/lifecycle/interrupted-recovery.js";
 import { completed, tempRun, temporary } from "../../../fixtures/scripted-agent-runtime.js";
 it("new ordinary roots preserve launch-binding projections for ordinary resume and opt-in interrupted recovery", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "locus-interrupted-admission-"));

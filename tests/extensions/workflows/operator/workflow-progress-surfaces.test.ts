@@ -20,7 +20,7 @@ import {
   workflowJournalFile,
   workflowRunRuntimeDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import { createHarness, emit, runTool } from "../../../test-harness.js";
 import { clearViewerExternalRows } from "../../../../extensions/_shared/operator/viewer-geometry.js";
 

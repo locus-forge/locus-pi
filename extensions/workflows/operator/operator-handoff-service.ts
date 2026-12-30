@@ -1,5 +1,5 @@
-import { readWorkflowLaunchBinding } from "../runtime/workflow-launch-binding.js";
-import type { WorkflowInputFields } from "../runtime/workflow-input.js";
+import { readWorkflowLaunchBinding } from "../runtime/scripts/launch-binding.js";
+import type { WorkflowInputFields } from "../runtime/dsl/input.js";
 import type { ExtensionContext } from "../../_shared/host/pi-api.js";
 import { getProjectRoot, getWorkingDirectory } from "../../_shared/host/pi-api.js";
 import {
@@ -12,18 +12,18 @@ import {
   workflowContinuationForHandoff,
   type WorkflowOperatorHandoffEnvelope,
   type WorkflowOperatorQuestion,
-} from "../runtime/workflow-handoff.js";
-import { sameWorkflowArtifactRef } from "../runtime/workflow-artifact-format.js";
-import { readWorkflowArtifactRecord, type WorkflowArtifactRef } from "../runtime/workflow-artifacts.js";
+} from "../runtime/outcome/handoff.js";
+import { sameWorkflowArtifactRef } from "../runtime/records/artifact-format.js";
+import { readWorkflowArtifactRecord } from "../runtime/records/artifacts.js";
 import {
   listWorkflowRuns,
   readWorkflowRunResult,
   workflowPersistedResultInvalidity,
-} from "../runtime/workflow-journal.js";
+} from "../runtime/records/journal.js";
 import {
   readWorkflowResumeWorkspaceIdentity,
   type WorkflowHandoffWorkspaceReuseBinding,
-} from "../runtime/workflow-run-resume.js";
+} from "../runtime/lifecycle/run-resume.js";
 import { resolveWorkflowTarget } from "../runtime/workflow-discovery.js";
 import { errorMessage } from "../../_shared/host/error-text.js";
 import { safeToolText } from "../../_shared/host/safe-output.js";

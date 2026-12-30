@@ -2,11 +2,11 @@ import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindWorkflowHandoffClaim } from "../../../../extensions/workflows/runtime/workflow-handoff.js";
+import { bindWorkflowHandoffClaim } from "../../../../extensions/workflows/runtime/outcome/handoff.js";
 import type { CustomUiFactory } from "../../../../extensions/_shared/host/pi-api.js";
 import * as runner from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import workflows from "../../../../extensions/workflows/index.js";
 import {
   WorkflowOperatorHandoffController,

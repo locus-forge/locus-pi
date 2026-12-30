@@ -7,11 +7,11 @@ import {
   buildWorkflowFailureDiagnostic,
   formatWorkflowFailureDiagnosticLines,
   parseWorkflowFailureDiagnostic,
-} from "../../../../extensions/workflows/runtime/workflow-failure.js";
+} from "../../../../extensions/workflows/runtime/outcome/failure.js";
 import {
   readWorkflowRunResult,
   readWorkflowRunSummary,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import type { WorkflowJournalLine } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
 import { createHarness } from "../../../test-harness.js";

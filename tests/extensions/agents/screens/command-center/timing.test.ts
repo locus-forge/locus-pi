@@ -15,7 +15,7 @@ import {
   commandCenterTime,
   type CenterRow,
 } from "../../../../../extensions/agents/fleet/command-center/model.js";
-import { AgentScreen } from "../../../../../extensions/agents/fleet/agent-screen.js";
+import { AgentScreen } from "../../../../../extensions/agents/fleet/screens/agent-screen.js";
 
 beforeEach(() => {
   agentLiveStore.reset();

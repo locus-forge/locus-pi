@@ -6,12 +6,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   readWorkflowRunResultText,
   resolveWorkflowRunId,
-} from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/journal.js";
 import {
   workflowResultFile,
   workflowResultTextFile,
   writeWorkflowResultText,
-} from "../../../../extensions/workflows/runtime/workflow-result.js";
+} from "../../../../extensions/workflows/runtime/records/result.js";
 import {
   ensureWorkflowRunDir,
   workflowJournalFile,

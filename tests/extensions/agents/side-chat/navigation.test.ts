@@ -10,10 +10,10 @@ import {
 } from "@earendil-works/pi-tui";
 import { createHarness } from "../../../test-harness.js";
 import { SideChat, registerSideCommands } from "../../../../extensions/agents/side-chat/chat.js";
-import { AgentScreen } from "../../../../extensions/agents/fleet/agent-screen.js";
+import { AgentScreen } from "../../../../extensions/agents/fleet/screens/agent-screen.js";
 import { guardCommandCenterInput } from "../../../../extensions/agents/fleet/command-center/editor.js";
 import { snapshotStatusLine } from "../../../../extensions/status-line/footer.js";
-import { SIDE_CHAT_STATUS } from "../../../../extensions/_shared/agent-runtime/status-line-render.js";
+import { SIDE_CHAT_STATUS } from "../../../../extensions/_shared/agent-runtime/ui/status-line-render.js";
 
 const original = getKeybindings();
 beforeEach(() =>

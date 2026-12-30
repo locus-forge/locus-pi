@@ -2,7 +2,7 @@
  * workflow-live.ts — the process-global live-executions registry and the
  * journal-line → AgentLiveStore projection for workflow runs.
  *
- * Durable truth stays in workflow-journal.ts; this file owns only what lives for
+ * Durable truth stays in records/journal.ts; this file owns only what lives for
  * the length of the process: live row identity, replay hydration, terminal
  * finalization and the live-row retention bound. Code outside `extensions/workflows/`
  * reaches live row ids only through run/run-read.ts. One journal event is handled
@@ -17,7 +17,7 @@ import {
   type AgentLiveStatus,
 } from "../../_shared/agent-runtime/agent-live-store.js";
 import type { AgentSessionDisplay } from "../../_shared/agent-runtime/session/state.js";
-import { readWorkflowArtifactRecord } from "./workflow-artifacts.js";
+import { readWorkflowArtifactRecord } from "./records/artifacts.js";
 import type { WorkflowJournalLine } from "./workflow-runtime.js";
 
 const RETAINED_COMPLETED_WORKFLOW_RUNS = 5;

@@ -9,7 +9,7 @@ import {
   type WorkflowActivity,
 } from "../../../_shared/agent-runtime/activity-store.js";
 import { redactSecrets } from "../../../_shared/host/redaction.js";
-import { formatDuration } from "../../../_shared/agent-runtime/agent-live-panel.js";
+import { formatDuration } from "../../../_shared/agent-runtime/ui/live-panel.js";
 
 export interface CenterRow {
   key: string;

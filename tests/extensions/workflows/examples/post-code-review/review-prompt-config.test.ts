@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ensureWorkflowRunDir } from "../../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { createWorkflowResourceLoader } from "../../../../../extensions/workflows/runtime/workflow-resources.js";
+import { createWorkflowResourceLoader } from "../../../../../extensions/workflows/runtime/scripts/resources.js";
 
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), "locus-workflow-resources-"));

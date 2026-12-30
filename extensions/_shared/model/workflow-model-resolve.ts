@@ -1,3 +1,4 @@
+import { errorMessage } from "../host/error-text.js";
 /**
  * workflow-model-resolve.ts — one owner for "which concrete model does this
  * selector name", for every workflow child call.
@@ -148,8 +149,4 @@ export async function resolveWorkflowModel(
 /** Bind a resolver to one extension context; the bridge holds `ctx` already. */
 export function createWorkflowModelResolver(source: WorkflowModelRegistrySource | undefined): WorkflowModelResolver {
   return (selector: string) => resolveWorkflowModel(selector, source);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

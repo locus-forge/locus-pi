@@ -13,9 +13,9 @@ import {
   resolveWorkflowBudget,
   workflowBudgetEnvelope,
   type WorkflowBudget,
-} from "../../../../extensions/workflows/runtime/workflow-budget.js";
+} from "../../../../extensions/workflows/runtime/dsl/budget.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import { workflowJournalFile } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {
   WorkflowRunDeadlineError,

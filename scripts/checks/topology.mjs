@@ -66,8 +66,8 @@ for (const file of new Set(git("ls-files", "-z", "--cached", "--others", "--excl
 
 for (const [directory, files] of current) {
   const before = previous.get(directory) ?? 0;
-  // Only the still-unmigrated extension and test trees can carry historical debt.
-  const limit = /^(extensions|tests)(\/|$)/.test(directory)
+  // Only the test tree still has historical directory debt.
+  const limit = /^tests(\/|$)/.test(directory)
     ? Math.max(7, before)
     : directory === "examples/workflows/post-code-review"
       ? 9

@@ -2,8 +2,8 @@ import type { ExtensionContext } from "../../../_shared/host/pi-api.js";
 import { getProjectRoot } from "../../../_shared/host/pi-api.js";
 import { agentLiveStore } from "../../../_shared/agent-runtime/agent-live-store.js";
 import { workflowCallSessionDisplay } from "../../runtime/workflow-live.js";
-import { projectWorkflowDisposition } from "../../runtime/workflow-outcome.js";
-import type { WorkflowDispositionStatus } from "../../runtime/workflow-result.js";
+import { projectWorkflowDisposition } from "../../runtime/outcome/disposition.js";
+import type { WorkflowDispositionStatus } from "../../runtime/records/result.js";
 import {
   removeWorkflowRunFile,
   replaceWorkflowRunFileAtomically,

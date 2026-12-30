@@ -167,8 +167,8 @@ The execution boundary has three owners:
    another model turn. This contract is tested with the real Pi loop.
 3. Locus's [child-session host](../_shared/agent-runtime/agent-sdk-host.ts)
    subscribes in `driveChildTurn` and passes events to the live store. The
-   [transcript projection](../_shared/agent-runtime/agent-live-transcript.ts)
-   and [panel](../_shared/agent-runtime/agent-live-panel.ts) transform
+   [transcript projection](../_shared/agent-runtime/ui/live-transcript.ts)
+   and [panel](../_shared/agent-runtime/ui/live-panel.ts) transform
    data synchronously. They have no model client or inference callback.
 
 This proves that **rendering Claude Code progress adds no main-model inference**.

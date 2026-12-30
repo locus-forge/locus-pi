@@ -1,5 +1,5 @@
 import { decodePrintableKey, matchesKey, truncateToWidth, type Component } from "@earendil-works/pi-tui";
-import type { ThemeLike } from "../../../_shared/host/render-profile.js";
+import type { ThemeLike } from "../../../_shared/host/render/profile.js";
 import { styleActiveSelection } from "../../../_shared/operator/operator-ui.js";
 import type { AgentsCommandCenter } from "./center.js";
 import type { SessionsBrowser } from "../../sessions/browser.js";

@@ -13,11 +13,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "vitest";
 import type { AgentExecutor, AgentRunRequest } from "../../../../extensions/_shared/agent-runtime/agent-runner.js";
-import type { WorkflowArtifactRecord } from "../../../../extensions/workflows/runtime/workflow-artifacts.js";
-import {
-  resolveWorkflowBudget,
-  type WorkflowBudget,
-} from "../../../../extensions/workflows/runtime/workflow-budget.js";
+import type { WorkflowArtifactRecord } from "../../../../extensions/workflows/runtime/records/artifacts.js";
+import { resolveWorkflowBudget, type WorkflowBudget } from "../../../../extensions/workflows/runtime/dsl/budget.js";
 
 /** A run that declared everything, so the report's applied column has numbers to print. */
 const DECLARED_BUDGET: WorkflowBudget = {
@@ -33,14 +30,14 @@ import {
   writeWorkflowRunReport as writeClaimedWorkflowRunReport,
   type WorkflowRunReportEvidenceSource,
   type WorkflowRunReportInput,
-} from "../../../../extensions/workflows/runtime/workflow-run-report.js";
-import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/records/run-report.js";
+import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/records/journal.js";
 import {
   ensureWorkflowRunDir,
   workflowJournalFile,
   workflowRunDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { writeWorkflowResultText } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { writeWorkflowResultText } from "../../../../extensions/workflows/runtime/records/result.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
 import {
   createWorkflowRuntime,

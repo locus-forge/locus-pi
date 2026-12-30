@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkflowProgressComponent } from "../../../../extensions/workflows/operator/progress-widget.js";
 import { agentLiveStore } from "../../../../extensions/_shared/agent-runtime/agent-live-store.js";
-import { DEFAULT_RENDER_MIN_INTERVAL_MS } from "../../../../extensions/_shared/host/render-scheduler.js";
+import { DEFAULT_RENDER_MIN_INTERVAL_MS } from "../../../../extensions/_shared/host/render/scheduler.js";
 import { applyWorkflowJournalLineToAgentLiveStore } from "../../../../extensions/workflows/runtime/workflow-live.js";
 import type { WorkflowJournalLine } from "../../../../extensions/workflows/runtime/workflow-runtime.js";
 import { clearViewerExternalRows } from "../../../../extensions/_shared/operator/viewer-geometry.js";

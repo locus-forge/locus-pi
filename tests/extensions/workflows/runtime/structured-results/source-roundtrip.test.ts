@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkWorkflowSourceText } from "../../../../../extensions/workflows/tool/workflow-source-check-tool.js";
-import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/workflow-replay.js";
+import { workflowReplayFile } from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { rawTurn } from "../../../../fixtures/agent-runtime/structured-sdk.js";
 import { withStructuredSourceSdk } from "../../../../fixtures/agent-runtime/structured-source-sdk.js";
 

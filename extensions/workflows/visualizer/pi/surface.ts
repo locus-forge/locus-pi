@@ -1,3 +1,4 @@
+import { describeError } from "../../../_shared/host/error-text.js";
 import { pathToFileURL } from "node:url";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "@sinclair/typebox";
@@ -17,14 +18,9 @@ import { prepareValidatedParams, validateParams } from "../../../_shared/host/va
 import { setCommandWidget } from "../../../_shared/operator/command-ui.js";
 import { setOperatorWidget } from "../../../_shared/operator/widget-render.js";
 import { formatWorkflowCommandToken, parseWorkflowCommandToken } from "../../command/command-parser.js";
-import {
-  ambiguousWorkflowRunBlock,
-  errorMessage,
-  listExampleNames,
-  workflowWarningBlock,
-} from "../../operator/operator-ui.js";
+import { ambiguousWorkflowRunBlock, listExampleNames, workflowWarningBlock } from "../../operator/operator-ui.js";
 import { listWorkflowCatalogTargets } from "../../runtime/workflow-discovery.js";
-import { listWorkflowRunIds, resolveWorkflowRunId } from "../../runtime/workflow-journal.js";
+import { listWorkflowRunIds, resolveWorkflowRunId } from "../../runtime/records/journal.js";
 import {
   resolveWorkflowRunDir,
   WORKFLOW_RUN_GROUP_STORAGE_PATTERN,
@@ -168,7 +164,7 @@ function resolveViewRun(projectRoot: string, selector: string): RunSelectionResu
   try {
     return { ok: true, runId: resolved.runId, runDir: resolveWorkflowRunDir(projectRoot, resolved.runId) };
   } catch (error) {
-    return { ok: false, message: errorMessage(error), recovery: "List runs: /workflows status" };
+    return { ok: false, message: describeError(error), recovery: "List runs: /workflows status" };
   }
 }
 
@@ -214,7 +210,7 @@ export async function handleWorkflowViewCommand(
         [`Preview ready: ${preview.htmlPath}`, preview.url],
       );
     } catch (error) {
-      warn(`Workflow source preview failed: ${errorMessage(error)}`);
+      warn(`Workflow source preview failed: ${describeError(error)}`);
     }
     return;
   }
@@ -243,7 +239,7 @@ export async function handleWorkflowViewCommand(
         [`Snapshot ready: ${snapshot.htmlPath}`, snapshot.url],
       );
     } catch (error) {
-      warn(`Workflow snapshot failed: ${errorMessage(error)}`, "Inspect runs: /workflows status");
+      warn(`Workflow snapshot failed: ${describeError(error)}`, "Inspect runs: /workflows status");
     }
     return;
   }
@@ -310,7 +306,7 @@ export async function handleWorkflowViewCommand(
       [`${label}: ${opened.url}`, `Snapshot: ${opened.htmlPath}`],
     );
   } catch (error) {
-    warn(`Workflow viewer failed: ${errorMessage(error)}`, "Try static snapshot: /workflows view snapshot");
+    warn(`Workflow viewer failed: ${describeError(error)}`, "Try static snapshot: /workflows view snapshot");
   }
 }
 
@@ -389,7 +385,7 @@ export function registerWorkflowViewTool(pi: ExtensionAPI, viewer: WorkflowViewe
             url: preview.url,
           });
         } catch (error) {
-          return errorResult(`workflow_view: ${errorMessage(error)}`, { owner: "workflows", mode, target });
+          return errorResult(`workflow_view: ${describeError(error)}`, { owner: "workflows", mode, target });
         }
       }
 
@@ -430,7 +426,7 @@ export function registerWorkflowViewTool(pi: ExtensionAPI, viewer: WorkflowViewe
             url: snapshot.url,
           });
         } catch (error) {
-          return errorResult(`workflow_view: ${errorMessage(error)}`, {
+          return errorResult(`workflow_view: ${describeError(error)}`, {
             owner: "workflows",
             mode,
             runId: selected.runId,
@@ -450,7 +446,7 @@ export function registerWorkflowViewTool(pi: ExtensionAPI, viewer: WorkflowViewe
           htmlPath: opened.htmlPath,
         });
       } catch (error) {
-        return errorResult(`workflow_view: ${errorMessage(error)}`, {
+        return errorResult(`workflow_view: ${describeError(error)}`, {
           owner: "workflows",
           mode,
           runId: selected.runId,

@@ -1,3 +1,4 @@
+import { errorMessage } from "../../_shared/host/error-text.js";
 /** Opt-in `fusion` tool plus the `/fusion` operator command. */
 
 import { Type } from "@sinclair/typebox";
@@ -413,8 +414,4 @@ function fusionResultDetails(result: DirectFusionRunResult, config: ValidatedFus
     judge: config.judge.model,
     disposition: result.disposition,
   };
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

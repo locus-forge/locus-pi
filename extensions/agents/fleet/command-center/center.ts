@@ -7,7 +7,7 @@ import {
   type ActivityStore,
   type AgentActivity,
 } from "../../../_shared/agent-runtime/activity-store.js";
-import type { ThemeLike } from "../../../_shared/host/render-profile.js";
+import type { ThemeLike } from "../../../_shared/host/render/profile.js";
 import {
   clean,
   compactWorkflowPath,

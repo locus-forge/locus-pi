@@ -8,9 +8,9 @@ import {
 } from "../../../../extensions/workflows/launch/command-completions.js";
 import workflows from "../../../../extensions/workflows/index.js";
 import { WorkflowOperatorHandoffController } from "../../../../extensions/workflows/operator/operator-handoff-controller.js";
-import * as workflowJournal from "../../../../extensions/workflows/runtime/workflow-journal.js";
+import * as workflowJournal from "../../../../extensions/workflows/runtime/records/journal.js";
 import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import { createHarness, emit } from "../../../test-harness.js";
 
 const roots: string[] = [];

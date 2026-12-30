@@ -7,8 +7,8 @@ import {
 } from "@earendil-works/pi-ai";
 import { getModel } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it, vi } from "vitest";
-import { AgentLivePanel } from "../../../extensions/_shared/agent-runtime/agent-live-panel.js";
-import { AgentLiveTranscript } from "../../../extensions/_shared/agent-runtime/agent-live-transcript.js";
+import { AgentLivePanel } from "../../../extensions/_shared/agent-runtime/ui/live-panel.js";
+import { AgentLiveTranscript } from "../../../extensions/_shared/agent-runtime/ui/live-transcript.js";
 
 // Real Pi loop, controlled provider output. No Claude credentials or inference.
 describe("external provider progress runtime contract", () => {

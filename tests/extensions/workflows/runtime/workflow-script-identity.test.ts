@@ -25,14 +25,14 @@ import {
   assessWorkflowSourceIdentity,
   createWorkflowScriptSnapshot,
   workflowScriptExecutionPath,
-} from "../../../../extensions/workflows/runtime/workflow-script-identity.js";
-import { readWorkflowRunResult } from "../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../extensions/workflows/runtime/scripts/script-identity.js";
+import { readWorkflowRunResult } from "../../../../extensions/workflows/runtime/records/journal.js";
 import {
   ensureWorkflowRunDir,
   workflowRunDir,
   workflowRunRuntimeDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import { createHarness } from "../../../test-harness.js";
 
 async function runScript(root: string, scriptPath: string, sessionId: string): Promise<RunWorkflowScriptResult> {

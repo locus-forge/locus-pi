@@ -11,7 +11,7 @@
  */
 
 import { requestInlineOperatorInteraction } from "../../_shared/operator/operator-interaction.js";
-import { requestOperatorQuestion } from "../../_shared/operator/operator-question.js";
+import { requestOperatorQuestion } from "../../_shared/operator/input/operator-question.js";
 import type { OperatorThemeLike } from "../../_shared/operator/operator-ui.js";
 import type { ExtensionContext } from "../../_shared/host/pi-api.js";
 import { OTHER_OPTION } from "./option-labels.js";

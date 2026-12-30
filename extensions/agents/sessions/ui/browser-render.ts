@@ -1,5 +1,5 @@
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import type { ThemeLike } from "../../../_shared/host/render-profile.js";
+import type { ThemeLike } from "../../../_shared/host/render/profile.js";
 import {
   buildPreviewLines,
   compactDirectoryDisplay,

@@ -9,11 +9,11 @@ import {
   hashCanonicalRequest,
   readWorkflowReplayLog,
   workflowReplayFile,
-} from "../../../../../extensions/workflows/runtime/workflow-replay.js";
+} from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import {
   readWorkflowRunJournalState,
   workflowJournalFile,
-} from "../../../../../extensions/workflows/runtime/workflow-journal.js";
+} from "../../../../../extensions/workflows/runtime/records/journal.js";
 import { verifyWorkflowStructuredReceipt } from "../../../../../extensions/workflows/runtime/structured-results/receipt.js";
 import { normalizeWorkflowStructuredContract } from "../../../../../extensions/workflows/runtime/structured-results/schema.js";
 

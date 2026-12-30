@@ -23,7 +23,7 @@ import {
   workflowJournalFile,
   workflowRunRuntimeDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowResultFile } from "../../../../extensions/workflows/runtime/workflow-result.js";
+import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 
 const roots: string[] = [];
 const originalHome = process.env.HOME;

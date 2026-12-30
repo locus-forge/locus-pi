@@ -1,4 +1,4 @@
-import { snapshotWorkflowInput, type WorkflowInputFields } from "../runtime/workflow-input.js";
+import { snapshotWorkflowInput, type WorkflowInputFields } from "../runtime/dsl/input.js";
 import { immutableJSON } from "../runtime/structured-results/schema.js";
 /**
  * Native workflow schema, interactive confirmation, command-launcher dispatch and terminal result.
@@ -21,7 +21,7 @@ import {
   textResult,
 } from "../../_shared/host/pi-api.js";
 import { prepareValidatedParams, validateParams } from "../../_shared/host/validation.js";
-import { formatWorkflowFailureDiagnosticLines } from "../runtime/workflow-failure.js";
+import { formatWorkflowFailureDiagnosticLines } from "../runtime/outcome/failure.js";
 import { applyWorkflowJournalLineToAgentLiveStore } from "../runtime/workflow-live.js";
 import { runWorkflowScript, type RunWorkflowScriptResult } from "../runtime/workflow-runner.js";
 import {
@@ -30,13 +30,13 @@ import {
   safeWorkflowSourceLocator,
   type ResolvedWorkflowTarget,
 } from "../runtime/workflow-discovery.js";
-import { sha256WorkflowBytes } from "../runtime/workflow-script-identity.js";
+import { sha256WorkflowBytes } from "../runtime/scripts/script-identity.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
 import {
   resolveNamedWorkflowWorkspacePath,
   resolveWorkflowWorkspaceDirectoryPath,
 } from "../runtime/workflow-output.js";
-import { readWorkflowResumeWorkspaceIdentity } from "../runtime/workflow-run-resume.js";
+import { readWorkflowResumeWorkspaceIdentity } from "../runtime/lifecycle/run-resume.js";
 import {
   formatOperatorScriptIdentity,
   safeOperatorSourceRef,
@@ -59,7 +59,7 @@ import {
   WORKFLOW_RUN_GROUP_STORAGE_PATTERN,
   workflowRunOutputsDir,
 } from "../runtime/workflow-run-layout.js";
-import { removedWorkflowBudgetKeyMessage } from "../runtime/workflow-budget.js";
+import { removedWorkflowBudgetKeyMessage } from "../runtime/dsl/budget.js";
 import { WorkflowParams } from "./workflow-tool-params.js";
 import {
   confirmWorkflowLaunch,

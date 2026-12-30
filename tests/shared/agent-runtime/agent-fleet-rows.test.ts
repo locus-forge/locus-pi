@@ -9,7 +9,7 @@ import {
   formatModelBadge,
   formatTokenCount,
   statusMeta,
-} from "../../../extensions/_shared/agent-runtime/agent-live-panel.js";
+} from "../../../extensions/_shared/agent-runtime/ui/live-panel.js";
 import { agentLiveStore, type AgentLiveRow } from "../../../extensions/_shared/agent-runtime/agent-live-store.js";
 
 // T-191 (agent-fleet-visibility slice 1): the new fleet row grammar, petnames,

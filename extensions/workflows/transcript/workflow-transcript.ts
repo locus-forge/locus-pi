@@ -1,15 +1,15 @@
-import { snapshotWorkflowInput, type WorkflowInputValue } from "../runtime/workflow-input.js";
+import { snapshotWorkflowInput, type WorkflowInputValue } from "../runtime/dsl/input.js";
 import path from "node:path";
 import type { ExtensionContext } from "../../_shared/host/pi-api.js";
-import { formatDuration } from "../../_shared/agent-runtime/agent-live-panel.js";
+import { formatDuration } from "../../_shared/agent-runtime/ui/live-panel.js";
 import type { RunWorkflowScriptResult } from "../runtime/workflow-runner.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
-import { formatWorkflowFailureDiagnosticLines } from "../runtime/workflow-failure.js";
+import { formatWorkflowFailureDiagnosticLines } from "../runtime/outcome/failure.js";
 import {
   projectWorkflowDisposition,
   workflowResultFile,
   type WorkflowDispositionProjection,
-} from "../runtime/workflow-result.js";
+} from "../runtime/records/result.js";
 import { workflowJournalFile } from "../runtime/workflow-run-layout.js";
 import { notifyOperator } from "../../_shared/operator/operator-notify.js";
 import { type WorkflowTranscriptAnnouncement, type WorkflowTranscriptCompletion } from "../command/receipts.js";

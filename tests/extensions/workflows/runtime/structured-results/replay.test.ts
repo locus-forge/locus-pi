@@ -10,9 +10,9 @@ import {
   readWorkflowReplayLog,
   workflowReplayFile,
   type WorkflowReplayEntry,
-} from "../../../../../extensions/workflows/runtime/workflow-replay.js";
+} from "../../../../../extensions/workflows/runtime/lifecycle/replay.js";
 import { rawTurn, structuredSdk } from "../../../../fixtures/agent-runtime/structured-sdk.js";
-import type { WorkflowAgentStructuredOptions } from "../../../../../extensions/workflows/runtime/workflow-agent-contract.js";
+import type { WorkflowAgentStructuredOptions } from "../../../../../extensions/workflows/runtime/agent/contract.js";
 
 async function resume(
   recorded: WorkflowReplayEntry[],

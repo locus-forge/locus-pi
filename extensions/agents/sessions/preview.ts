@@ -1,3 +1,4 @@
+import { errorMessage } from "../../_shared/host/error-text.js";
 import { open, readFile, stat, type FileHandle } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import {
@@ -496,4 +497,3 @@ export class SessionPreviewLoader {
 const abortError = (): Error => Object.assign(new Error("Aborted"), { name: "AbortError" });
 export const isAbortError = (error: unknown): boolean =>
   error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
-const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));

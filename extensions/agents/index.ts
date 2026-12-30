@@ -3,7 +3,7 @@ import { loadActivityLimit } from "./fleet/activity-settings.js";
 import { activityStore } from "../_shared/agent-runtime/activity-store.js";
 import { installCommandCenterEditor } from "./fleet/command-center/editor.js";
 import { shutdownAgentCommands } from "./run/run-launcher.js";
-import { AgentScreenController } from "./fleet/agent-screen-controller.js";
+import { AgentScreenController } from "./fleet/screens/agent-screen-controller.js";
 /**
  * extensions/agents/index.ts — Extension entrypoint.
  *
@@ -13,14 +13,14 @@ import { AgentScreenController } from "./fleet/agent-screen-controller.js";
  * controller, and the fallback focus shortcut.
  */
 import { agentLiveStore } from "../_shared/agent-runtime/agent-live-store.js";
-import { FLEET_FOCUS_FALLBACK_SHORTCUT, fleetMenuState } from "../_shared/agent-runtime/fleet-menu.js";
+import { FLEET_FOCUS_FALLBACK_SHORTCUT, fleetMenuState } from "../_shared/agent-runtime/ui/fleet-menu.js";
 import type { ExtensionAPI, ExtensionContext, ExtensionCommandContext } from "../_shared/host/pi-api.js";
 import { getProjectRoot } from "../_shared/host/pi-api.js";
 import { refreshAgents, refreshModelRoleHint } from "./catalog/catalog.js";
 import { registerAgentCommands, warnOnPsCollision } from "./command/command-router.js";
 import type { AgentSessionAuthority } from "./fleet/drill-command.js";
 import { createAgentFleetMenuController } from "./fleet/fleet-menu-controller.js";
-import { installAgentInterruptGuard } from "./fleet/interrupt-guard.js";
+import { installAgentInterruptGuard } from "./fleet/screens/interrupt-guard.js";
 import { disposeAgentSessionViewers } from "./fleet/session-viewer.js";
 import { registerAgentSpawnTools } from "./tool/task-tool.js";
 

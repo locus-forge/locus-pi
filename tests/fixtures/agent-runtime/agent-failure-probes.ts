@@ -33,7 +33,7 @@ import {
 import {
   createWorkflowReturnController,
   normalizeWorkflowReturnContract,
-} from "../../../extensions/workflows/runtime/workflow-return.js";
+} from "../../../extensions/workflows/runtime/dsl/return.js";
 
 // ---------------------------------------------------------------------------
 // Host-level fakes (the same insurance-not-proof shape as agent-sdk-host.test.ts)

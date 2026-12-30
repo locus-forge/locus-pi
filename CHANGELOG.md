@@ -4,12 +4,6 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
-### Added
-
-- The Agents tab in Command Center shows how long each agent or workflow has
-  been running and how long ago it returned a result. A follow-up starts a
-  new interval and preserves the existing execution budget.
-
 ## [0.16.4-next.1] - 2026-12-26
 
 ### Added

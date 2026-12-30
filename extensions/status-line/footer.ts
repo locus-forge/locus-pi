@@ -7,18 +7,17 @@ import {
   defaultControlHints,
   type CompactionDisplayState,
   type StatusLineSnapshot,
-} from "../_shared/agent-runtime/status-line-render.js";
+} from "../_shared/agent-runtime/ui/status-line-render.js";
 export {
   renderStatusLines,
   defaultControlHints,
   type CompactionDisplayState,
   type StatusLineSnapshot,
-} from "../_shared/agent-runtime/status-line-render.js";
+} from "../_shared/agent-runtime/ui/status-line-render.js";
 import type {
   CustomUiComponent,
   ExtensionContext,
   FooterDataProviderLike,
-  ThemeLike,
   WidgetFactoryTui,
 } from "../_shared/host/pi-api.js";
 import { clearViewerExternalRows, setViewerExternalRows } from "../_shared/operator/viewer-geometry.js";
@@ -34,7 +33,6 @@ export class LocusFooterComponent implements CustomUiComponent {
 
   constructor(
     private readonly tui: WidgetFactoryTui,
-    private readonly theme: ThemeLike,
     private readonly ctx: ExtensionContext,
     private readonly footerData: FooterDataProviderLike,
   ) {

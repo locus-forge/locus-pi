@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "../../../extensions/_shared/host/pi-api.js";
-import { fleetMenuState, fleetViewedRowId } from "../../../extensions/_shared/agent-runtime/fleet-menu.js";
+import { fleetMenuState, fleetViewedRowId } from "../../../extensions/_shared/agent-runtime/ui/fleet-menu.js";
 
 /**
  * The peer entrypoint of `fleet-menu-producer.ts`. It never creates a live row of its own: its

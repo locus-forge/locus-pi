@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_RENDER_MIN_INTERVAL_MS, RenderScheduler } from "../../../extensions/_shared/host/render-scheduler.js";
+import { DEFAULT_RENDER_MIN_INTERVAL_MS, RenderScheduler } from "../../../extensions/_shared/host/render/scheduler.js";
 
 describe("RenderScheduler", () => {
   beforeEach(() => {

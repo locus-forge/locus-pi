@@ -13,7 +13,7 @@ import {
 } from "../../../../extensions/workflows/operator/progress-widget.js";
 import { agentLiveStore } from "../../../../extensions/_shared/agent-runtime/agent-live-store.js";
 import type { AgentLiveStatus } from "../../../../extensions/_shared/agent-runtime/agent-live-store.js";
-import { acquireFleetViewedRow, fleetMenuState } from "../../../../extensions/_shared/agent-runtime/fleet-menu.js";
+import { acquireFleetViewedRow, fleetMenuState } from "../../../../extensions/_shared/agent-runtime/ui/fleet-menu.js";
 import {
   applyWorkflowJournalLineToAgentLiveStore,
   workflowAgentLiveRowId,
