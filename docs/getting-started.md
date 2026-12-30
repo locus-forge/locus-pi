@@ -4,11 +4,11 @@ type: guide
 status: active
 owner: locus-pi maintainers
 tags: [installation, getting-started]
-updated: "2026-12-26T02:10:37Z"
-source_commit: "6b31ac82af7f"
+updated: "2026-12-30T20:29:34Z"
+source_commit: "79e00a62ba1a"
 update_event: "user_request"
 context: "changes=S files=4"
-description: "Install Locus Pi and verify the Pi 1.11.0 development baseline"
+description: "Verify both Pi SDK overrides and retain the ordinary installation check"
 ---
 
 # Getting started
@@ -219,9 +219,10 @@ Do not run it. Project and user workflows are JavaScript with host access; path 
 ## Development dependency graph and release consumer verification
 
 Development checks pin all four Pi packages to `1.11.0` and Vitest to `4.1.12`.
-Pi 1.11.0 includes minimatch 11.0.13 but pins semver 7.8.5. This checkout
-uses [semver 7.8.6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) to fix
-excessive CPU use when parsing some version ranges.
+Pi 1.11.0 pins minimatch 11.0.13 and semver 7.8.5. This checkout uses
+[minimatch 11.0.25](https://github.com/advisories/GHSA-p9q2-3w37-w9wr) and
+[semver 7.8.6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) to address
+excessive CPU use when processing some glob patterns and version ranges.
 npm applies overrides only from the project root. To use the same fixes in a
 project that installs the Pi SDK, merge these entries into its root
 `package.json` and run `npm install`.
@@ -230,14 +231,15 @@ project that installs the Pi SDK, merge these entries into its root
 {
   "overrides": {
     "@earendil-works/pi-coding-agent@1.11.0": {
+      "minimatch@11.0.13": "11.0.25",
       "semver@7.8.5": "7.8.6"
     }
   }
 }
 ```
 
-Installing locus-pi alone leaves Pi's dependencies unchanged. The override
-covers the external SDK dependency. Pi controls the code bundled in its CLI.
+Installing locus-pi alone leaves Pi's dependencies unchanged. The overrides
+cover the external SDK dependencies. Pi controls the code bundled in its CLI.
 
 The release check installs the packed tarball with the four Pi peers in
 isolated projects, first with Pi's defaults and then with the root overrides.

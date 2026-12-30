@@ -1,6 +1,6 @@
 {
   "name": "@locus-forge/locus-pi",
-  "version": "0.16.4-next.1",
+  "version": "0.16.4",
   "type": "module",
   "description": "Dynamic workflows for Pi: reusable multi-agent workflows with configurable model roles.",
   "license": "MIT",
@@ -116,6 +116,7 @@
   },
   "overrides": {
     "@earendil-works/pi-coding-agent@1.11.0": {
+      "minimatch@11.0.13": "11.0.25",
       "semver@7.8.5": "7.8.6"
     }
   }

@@ -18,7 +18,7 @@ import { restoreGlobalModelRolesHome, writeGlobalModelRoles } from "../../model-
  * `provider/id[:thinking]` token is read, and what the host model registry answers for
  * one. Workflow ROUTING — which of `model` / `modelRole` / frontmatter wins, and what a
  * refusal says — belongs to the workflow model owner and stays in
- * `tests/extensions/workflows/runtime/workflow-model-tiers.test.ts`. Apart, a grammar
+ * `tests/extensions/workflows/runtime/agent/model-tiers.test.ts`. Apart, a grammar
  * change breaks the grammar suite instead of fifty routing cases.
  */
 

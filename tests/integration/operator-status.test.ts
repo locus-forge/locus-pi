@@ -146,8 +146,8 @@ describe("operator status host registry", () => {
   });
 
   it("shares one host scope across fresh Pi entrypoint module caches", async () => {
-    const producerPath = path.resolve("tests/fixtures/extensions/operator-status-producer.ts");
-    const consumerPath = path.resolve("tests/fixtures/extensions/operator-status-consumer.ts");
+    const producerPath = path.resolve("tests/fixtures/extensions/commands/operator-status-producer.ts");
+    const consumerPath = path.resolve("tests/fixtures/extensions/commands/operator-status-consumer.ts");
     const loaded = await discoverAndLoadExtensions(
       [producerPath, consumerPath],
       process.cwd(),

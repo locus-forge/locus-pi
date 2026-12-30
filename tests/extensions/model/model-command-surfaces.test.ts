@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import model from "../../../extensions/model/index.js";
 import { setOperatorStatus } from "../../../extensions/_shared/operator/operator-status.js";
 import { getModelRolesConfigPath, loadModelRolesState } from "../../../extensions/_shared/model/model-settings.js";
+import { showsModelRoleFile } from "../../model-roles-fixture.js";
 import { createHarness, emit, type Harness } from "../../test-harness.js";
 
 const ENTER = "\r";
@@ -72,7 +73,8 @@ describe("model command surfaces", () => {
     expect(widget).toContain("Current session effort: high");
     expect(widget).toContain("default route: test/fast:high");
     expect(widget).toContain("Other routes: agent=test/strong:low");
-    expect(widget).toContain("model-roles/config.json");
+    const file = await realpath(getModelRolesConfigPath());
+    expect(showsModelRoleFile(widget.split("\n"), file), file).toBe(true);
   });
 
   it("names an unset model, unknown effort and unset routes when the host exposes neither", async () => {

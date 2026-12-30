@@ -55,7 +55,7 @@ describe("direct Fusion surface", () => {
     expect(runtimeContract).not.toContain("same full-tool Fusion runtime");
     expect(stateContract).toContain("fusion/config.json version 2");
     expect(stateContract).toContain("required homogeneous tool-free or agent mode");
-    expect(manifest.tests).toContain("tests/extensions/workflows/runtime/workflow-run-report.test.ts");
+    expect(manifest.tests).toContain("tests/extensions/workflows/runtime/records/run-report.test.ts");
   });
 
   it("registers a described tool but keeps it inactive by default", async () => {
