@@ -4,7 +4,7 @@
  * restricted to host/operator and forbidden to the other layers. The ledger covers
  * each shared file once, each global registry has one owner, and mutable state stays
  * with its declared owner. Feature-internal modules require their read facade.
- * Pure-module value closures cannot reach host-bound Node builtins.
+ * Only declared facades may cross features. Pure value closures allow named bare imports only.
  * AST checks include static/dynamic literal imports, re-exports and type edges;
  * only purity follows value imports alone. Tests are outside the inspected tree.
  */
@@ -18,11 +18,10 @@ import ts from "typescript";
 import {
   type SharedLayer,
   type FeatureInternalEntry,
-  type MutableStateEntry,
+  ALLOWED_CROSS_FEATURE_IMPORTS,
   LAYER_RANK,
   SHARED_LAYER_MEMBERS,
   FEATURE_INTERNAL_MODULES,
-  PURE_MODULE_FORBIDDEN_BUILTINS,
   PURE_MODULES,
   REGISTRIES,
   MUTABLE_MODULE_STATE,
@@ -48,14 +47,15 @@ interface Classification {
 interface ImportEdge {
   readonly line: number;
   readonly specifier: string;
+  readonly nonLiteral?: boolean;
   readonly typeOnly: boolean;
 }
 
 export async function checkExtensionLayers(root: string): Promise<void> {
   const failures: string[] = [];
   const ledger = buildLedger(failures);
-  const sharedFiles = await listFiles(path.join(root, SHARED_DIR), root);
-  const sharedSources = sharedFiles.filter((file) => file.endsWith(".ts"));
+  const imports = await inspectExtensions(root, failures);
+  const sharedSources = [...imports.keys()].filter((file) => isInside(file, SHARED_DIR) && file.endsWith(".ts"));
 
   const byBasename = new Map<string, string>();
   for (const file of sharedSources) {
@@ -96,10 +96,7 @@ export async function checkExtensionLayers(root: string): Promise<void> {
   for (const file of sharedSources) {
     const name = path.basename(file, ".ts");
     const classification = ledger.get(name);
-    const text = await readFile(path.join(root, file), "utf8");
-    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindFor(file));
-
-    for (const edge of collectImportEdges(source)) {
+    for (const edge of imports.get(file)!) {
       if (!edge.specifier.startsWith(".")) continue;
       const resolved = resolveSpecifier(file, edge.specifier);
       const kindLabel = edge.typeOnly ? "type-only import" : "value import";
@@ -123,29 +120,10 @@ export async function checkExtensionLayers(root: string): Promise<void> {
           `A type-only edge still encodes ownership.`,
       );
     }
-
-    for (const binding of collectMutableExports(source)) {
-      const declared = MUTABLE_MODULE_STATE.some((entry) => entry.file === file && entry.binding === binding.name);
-      if (declared) continue;
-      failures.push(
-        `rule 5 (mutable module state): ${file}:${binding.line} exports mutable module-level binding ` +
-          `"${binding.name}" (${binding.reason}), which is not declared. Make it immutable, promote it to a ` +
-          `declared versioned registry, or add its exact owner to MUTABLE_MODULE_STATE.`,
-      );
-    }
   }
 
-  for (const entry of MUTABLE_MODULE_STATE) {
-    if (await locateBinding(root, entry)) continue;
-    failures.push(
-      `rule 5 (mutable module state): declared binding "${entry.binding}" was not found in ${entry.file}. ` +
-        `${entry.note} Update MUTABLE_MODULE_STATE in the same change that moves, renames, or removes it.`,
-    );
-  }
-
-  failures.push(...(await checkRegistries(root)));
-  failures.push(...(await checkFeatureInternalModules(root)));
-  failures.push(...(await checkPureModules(root)));
+  failures.push(...checkFeatureBoundaries(imports));
+  failures.push(...(await checkPureModules(root, imports)));
 
   if (failures.length > 0) {
     console.error(`Extension layer check failed with ${failures.length} violation(s):\n\n${failures.join("\n\n")}`);
@@ -157,7 +135,7 @@ export async function checkExtensionLayers(root: string): Promise<void> {
     `Extension layers verified: ${sharedSources.length} shared source(s) across ${Object.keys(SHARED_LAYER_MEMBERS).length} declared layer(s), ` +
       `${REGISTRIES.length} process-global registries, ${MUTABLE_MODULE_STATE.length} mutable module bindings, ` +
       `${FEATURE_INTERNAL_MODULES.length} feature-internal module(s) behind a facade, ` +
-      `${PURE_MODULES.length} pure module(s) free of host-bound builtins.`,
+      `${PURE_MODULES.length} pure module(s) with allowed value imports, ${ALLOWED_CROSS_FEATURE_IMPORTS.length} allowed cross-feature target(s).`,
   );
 }
 
@@ -231,15 +209,30 @@ function collectImportEdges(source: ts.SourceFile): ImportEdge[] {
     ) {
       edges.push({ line: lineOf(source, node), specifier: node.argument.literal.text, typeOnly: true });
     } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      ts.isStringLiteralLike(node.moduleReference.expression)
+    ) {
+      edges.push({
+        line: lineOf(source, node),
+        specifier: node.moduleReference.expression.text,
+        typeOnly: node.isTypeOnly,
+      });
+    } else if (
       ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length > 0 &&
-      node.arguments[0] &&
-      ts.isStringLiteral(node.arguments[0])
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === "require"))
     ) {
       const argument = node.arguments[0];
-      if (ts.isStringLiteral(argument)) {
+      if (argument && ts.isStringLiteralLike(argument)) {
         edges.push({ line: lineOf(source, node), specifier: argument.text, typeOnly: false });
+      } else {
+        edges.push({
+          line: lineOf(source, node),
+          specifier: node.expression.getText(source),
+          typeOnly: false,
+          nonLiteral: true,
+        });
       }
     }
     ts.forEachChild(node, visit);
@@ -280,69 +273,102 @@ interface MutableBinding {
   readonly reason: string;
 }
 
-function collectMutableExports(source: ts.SourceFile): MutableBinding[] {
+function bindingNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((element) => (ts.isBindingElement(element) ? bindingNames(element.name) : []));
+}
+
+function collectMutableBindings(source: ts.SourceFile): MutableBinding[] {
   const bindings: MutableBinding[] = [];
   for (const statement of source.statements) {
     if (!ts.isVariableStatement(statement)) continue;
-    const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
-    if (!exported) continue;
     const isConst = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
     for (const declaration of statement.declarationList.declarations) {
-      if (!ts.isIdentifier(declaration.name)) continue;
-      const name = declaration.name.text;
-      const line = lineOf(source, declaration);
-      if (!isConst) {
-        bindings.push({ name, line, reason: "`export let`/`export var` is rebindable by its own module" });
-        continue;
+      if (isConst) {
+        if (!declaration.initializer || !isMutableContainerInitializer(declaration.initializer, declaration.type))
+          continue;
       }
-      const initializer = declaration.initializer;
-      if (!initializer) continue;
-      if (!isMutableContainerInitializer(initializer)) continue;
-      if (declaration.type && isReadonlyTypeNode(declaration.type)) continue;
-      bindings.push({
-        name,
-        line,
-        reason:
-          "`export const` of a mutable object, array, Map, Set, WeakMap, or WeakSet with no immutable wrapper or readonly annotation",
-      });
+      const reason = isConst ? "container still exposes mutation" : "rebindable let/var";
+      for (const name of bindingNames(declaration.name)) {
+        bindings.push({ name, line: lineOf(source, declaration), reason });
+      }
     }
   }
   return bindings;
 }
 
-function isMutableContainerInitializer(node: ts.Expression): boolean {
-  if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return false;
-  if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node)) return true;
-  return (
-    ts.isNewExpression(node) &&
-    ts.isIdentifier(node.expression) &&
-    new Set(["Map", "Set", "WeakMap", "WeakSet"]).has(node.expression.text)
+function isMutableContainerInitializer(node: ts.Expression, type: ts.TypeNode | undefined, frozen = false): boolean {
+  // A satisfies clause checks assignability but does not change the inferred type.
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  ) {
+    if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) type ??= node.type;
+    node = node.expression;
+  }
+  while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  const wrapper =
+    type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) ? type.typeName.text : undefined;
+  // Freezing an object protects its properties, but leaves collection mutators callable.
+  if (isObjectCall(node, "freeze") && node.arguments[0]) {
+    return isMutableContainerInitializer(node.arguments[0], type, true);
+  }
+  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
+    switch (node.expression.text) {
+      case "WeakMap":
+      case "WeakSet":
+        return true;
+      case "Map":
+        return wrapper !== "ReadonlyMap";
+      case "Set":
+        return wrapper !== "ReadonlySet";
+    }
+  }
+  if (frozen) return false;
+  if (isObjectCall(node, "create")) return true;
+  if (wrapper === "Readonly" || wrapper === "const") return false;
+  if (ts.isArrayLiteralExpression(node)) {
+    return (
+      wrapper !== "ReadonlyArray" &&
+      !(type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword)
+    );
+  }
+  if (!ts.isObjectLiteralExpression(node)) return false;
+  return !(
+    type &&
+    ts.isTypeLiteralNode(type) &&
+    type.members.length > 0 &&
+    type.members.every(
+      (member) =>
+        (ts.isPropertySignature(member) || ts.isIndexSignatureDeclaration(member)) &&
+        member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword),
+    )
   );
 }
 
-function isReadonlyTypeNode(node: ts.TypeNode): boolean {
-  if (node.kind === ts.SyntaxKind.ReadonlyKeyword) return true;
-  if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) return true;
-  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
-    const typeName = node.typeName.text;
-    if (
-      typeName === "Readonly" ||
-      typeName === "ReadonlyArray" ||
-      typeName === "ReadonlyMap" ||
-      typeName === "ReadonlySet"
-    ) {
-      return true;
-    }
-  }
-  return false;
+function isObjectCall(node: ts.Expression, method: string): node is ts.CallExpression {
+  return (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === "Object" &&
+    node.expression.name.text === method
+  );
 }
 
 // ---------------------------------------------------------------------------
 // Registries and mutable state
 // ---------------------------------------------------------------------------
 
-async function checkRegistries(root: string): Promise<string[]> {
-  const failures: string[] = [];
+type ExtensionImports = Map<string, readonly ImportEdge[]>;
+
+/** Parse each source once for import edges, registry symbols and top-level state. */
+async function inspectExtensions(root: string, failures: string[]): Promise<ExtensionImports> {
+  const imports: ExtensionImports = new Map();
+  const missing = new Set(MUTABLE_MODULE_STATE);
   const files = (await listFiles(path.join(root, EXTENSIONS_DIR), root)).filter((file) =>
     SOURCE_EXTENSIONS.has(path.extname(file)),
   );
@@ -351,6 +377,17 @@ async function checkRegistries(root: string): Promise<string[]> {
   for (const file of files) {
     const text = await readFile(path.join(root, file), "utf8");
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindFor(file));
+    imports.set(file, collectImportEdges(source));
+    if (file.endsWith(".ts") || file.endsWith(".mts")) {
+      for (const binding of collectMutableBindings(source)) {
+        const owner = MUTABLE_MODULE_STATE.find((entry) => entry.file === file && entry.binding === binding.name);
+        if (owner) missing.delete(owner);
+        else
+          failures.push(
+            `rule 5 (mutable module state): ${file}:${binding.line} has undeclared mutable module-level binding "${binding.name}" (${binding.reason}). Make it immutable or declare its scope and owner in MUTABLE_MODULE_STATE.`,
+          );
+      }
+    }
     const visit = (node: ts.Node): void => {
       if (
         ts.isCallExpression(node) &&
@@ -368,6 +405,12 @@ async function checkRegistries(root: string): Promise<string[]> {
       ts.forEachChild(node, visit);
     };
     ts.forEachChild(source, visit);
+  }
+
+  for (const entry of missing) {
+    failures.push(
+      `rule 5 (mutable module state): declared ${entry.scope} binding "${entry.binding}" was not found as mutable top-level state in ${entry.file}. ${entry.note} Update MUTABLE_MODULE_STATE.`,
+    );
   }
 
   for (const [symbol, sites] of found) {
@@ -396,26 +439,36 @@ async function checkRegistries(root: string): Promise<string[]> {
     );
   }
 
-  return failures;
+  return imports;
 }
 
-async function checkFeatureInternalModules(root: string): Promise<string[]> {
-  const failures: string[] = [];
-  if (FEATURE_INTERNAL_MODULES.length === 0) return failures;
+function featureDirectory(file: string): string | undefined {
+  const [root, feature, child] = file.split("/");
+  if (root !== EXTENSIONS_DIR || !feature || feature === "_shared" || (!child && path.posix.extname(feature) !== ""))
+    return undefined;
+  return `${root}/${feature}`;
+}
 
-  const sources = (await listFiles(path.join(root, EXTENSIONS_DIR), root)).filter((file) =>
-    SOURCE_EXTENSIONS.has(path.extname(file)),
-  );
+function checkFeatureBoundaries(imports: ExtensionImports): string[] {
+  const failures: string[] = [];
   const active: FeatureInternalEntry[] = [];
 
+  for (const entry of ALLOWED_CROSS_FEATURE_IMPORTS) {
+    if (!imports.has(entry.target)) {
+      failures.push(
+        `rule 8 (cross-feature boundary): declared target ${entry.target} does not exist. Update ALLOWED_CROSS_FEATURE_IMPORTS.`,
+      );
+    }
+  }
+
   for (const entry of FEATURE_INTERNAL_MODULES) {
-    if (!(await fileExists(path.join(root, entry.module)))) {
+    if (!imports.has(entry.module)) {
       failures.push(
         `rule 6 (feature-internal facade): declared internal module ${entry.module} does not exist. Update FEATURE_INTERNAL_MODULES in the same change that moves, renames, or removes it.`,
       );
       continue;
     }
-    if (!(await fileExists(path.join(root, entry.facade)))) {
+    if (!imports.has(entry.facade)) {
       failures.push(
         `rule 6 (feature-internal facade): ${entry.module} is internal to ${entry.owner}/ but its facade ${entry.facade} does not exist.`,
       );
@@ -424,15 +477,25 @@ async function checkFeatureInternalModules(root: string): Promise<string[]> {
     active.push(entry);
   }
 
-  for (const file of sources) {
-    if (isInside(file, SHARED_DIR)) continue; // Shared edges are governed by rules 1-3.
-    const text = await readFile(path.join(root, file), "utf8");
-    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindFor(file));
-    for (const edge of collectImportEdges(source)) {
+  for (const [file, edges] of imports) {
+    const from = featureDirectory(file);
+    if (!from) continue;
+    for (const edge of edges) {
       if (!edge.specifier.startsWith(".")) continue;
       const resolved = resolveSpecifier(file, edge.specifier);
+      const to = featureDirectory(resolved);
+      if (!to || from === to) continue;
+      if (
+        !ALLOWED_CROSS_FEATURE_IMPORTS.some(
+          (entry) => entry.from === from && resolved.replace(/\.js$/, ".ts") === entry.target,
+        )
+      ) {
+        failures.push(
+          `rule 8 (cross-feature boundary): ${file}:${edge.line} imports "${edge.specifier}" across features. Only declared cross-feature facades are allowed.`,
+        );
+      }
       for (const entry of active) {
-        if (!sameModule(resolved, entry.module)) continue;
+        if (!sameModule(resolved, entry.module) && !sameModule(`${resolved}/index`, entry.module)) continue;
         if (isInside(file, entry.owner) || file === entry.facade) continue;
         failures.push(
           `rule 6 (feature-internal facade): ${file}:${edge.line} ${edge.typeOnly ? "type-only import" : "value import"} ` +
@@ -455,74 +518,44 @@ function stripSourceExtension(value: string): string {
   return value.replace(/\.(?:mts|mjs|ts|js)$/, "");
 }
 
-async function locateBinding(root: string, entry: MutableStateEntry): Promise<boolean> {
-  let text: string;
-  try {
-    text = await readFile(path.join(root, entry.file), "utf8");
-  } catch {
-    return false;
-  }
-  const source = ts.createSourceFile(entry.file, text, ts.ScriptTarget.Latest, true, scriptKindFor(entry.file));
-  let found = false;
-  const visit = (node: ts.Node): void => {
-    if (found) return;
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === entry.binding) found = true;
-    else ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(source, visit);
-  return found;
-}
-
-/**
- * Rule 7: a declared pure module's transitive VALUE-import closure must not
- * reach a host-bound builtin. Only value edges are followed, because the claim
- * is about what actually loads at runtime; a type-only edge erases at compile
- * time and is therefore allowed to cross into a durable module.
- */
-async function checkPureModules(root: string): Promise<string[]> {
+/** Rule 7 follows only runtime edges. Type-only imports erase at compilation. */
+async function checkPureModules(root: string, imports: ExtensionImports): Promise<string[]> {
   const failures: string[] = [];
-  const edgeCache = new Map<string, readonly ImportEdge[] | undefined>();
-
-  const readEdges = async (file: string): Promise<readonly ImportEdge[] | undefined> => {
-    const cached = edgeCache.get(file);
-    if (cached !== undefined || edgeCache.has(file)) return cached;
-    let text: string;
-    try {
-      text = await readFile(path.join(root, file), "utf8");
-    } catch {
-      edgeCache.set(file, undefined);
-      return undefined;
-    }
+  const readEdges = async (file: string): Promise<readonly ImportEdge[]> => {
+    const cached = imports.get(file);
+    if (cached) return cached;
+    // A relative dependency may live outside the extensions tree.
+    const text = await readFile(path.join(root, file), "utf8");
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindFor(file));
     const edges = collectImportEdges(source);
-    edgeCache.set(file, edges);
+    imports.set(file, edges);
     return edges;
   };
 
   for (const entry of PURE_MODULES) {
-    if (!(await fileExists(path.join(root, entry.module)))) {
+    if (!imports.has(entry.module)) {
       failures.push(
         `rule 7 (pure modules): declared pure module ${entry.module} does not exist. Update PURE_MODULES in the same change that moves, renames, or removes it.`,
       );
       continue;
     }
-    const chain = await findHostBoundImport(root, entry.module, readEdges);
+    const chain = await findDisallowedImport(root, entry.module, entry.allowedBareImports, readEdges);
     if (chain === undefined) continue;
     failures.push(
       `rule 7 (pure modules): ${entry.module} reaches ${chain[chain.length - 1]} through value imports ` +
-        `(${chain.join(" -> ")}). ${entry.reason} Keep the host-bound half in its durable counterpart and ` +
-        `import it type-only, or move the pure half it needs into a module that has no host dependency.`,
+        `(${chain.join(" -> ")}). ${entry.reason} Use resolvable literal imports and only the bare dependencies declared for this root.`,
     );
   }
 
   return failures;
 }
 
-/** Breadth-first, so the reported chain is the shortest value path to the builtin. */
-async function findHostBoundImport(
+/** Breadth-first, so the reported chain is the shortest value path to the undeclared dependency. */
+async function findDisallowedImport(
   root: string,
   entryModule: string,
-  readEdges: (file: string) => Promise<readonly ImportEdge[] | undefined>,
+  allowedBareImports: readonly string[],
+  readEdges: (file: string) => Promise<readonly ImportEdge[]>,
 ): Promise<string[] | undefined> {
   const parents = new Map<string, string>();
   const visited = new Set<string>([entryModule]);
@@ -531,15 +564,17 @@ async function findHostBoundImport(
   while (queue.length > 0) {
     const file = queue.shift()!;
     const edges = await readEdges(file);
-    if (edges === undefined) continue;
     for (const edge of edges) {
       if (edge.typeOnly) continue;
-      if (PURE_MODULE_FORBIDDEN_BUILTINS.has(edge.specifier)) {
+      if (edge.nonLiteral)
+        return [...pathFromEntry(file, parents), `non-literal ${edge.specifier} at line ${edge.line}`];
+      if (!edge.specifier.startsWith(".")) {
+        if (allowedBareImports.includes(edge.specifier)) continue;
         return [...pathFromEntry(file, parents), edge.specifier];
       }
-      if (!edge.specifier.startsWith(".")) continue; // Bare packages other than node:* are out of scope.
       const target = await resolveSourceFile(root, resolveSpecifier(file, edge.specifier));
-      if (target === undefined || visited.has(target)) continue;
+      if (target === undefined) return [...pathFromEntry(file, parents), `unresolved ${edge.specifier}`];
+      if (visited.has(target)) continue;
       visited.add(target);
       parents.set(target, file);
       queue.push(target);
@@ -562,7 +597,12 @@ function pathFromEntry(file: string, parents: ReadonlyMap<string, string>): stri
 
 /** Map one resolved ESM specifier onto the source file that actually holds it. */
 async function resolveSourceFile(root: string, resolved: string): Promise<string | undefined> {
-  const candidates = [resolved.replace(/\.(?:mjs|js)$/, ".ts"), resolved, `${resolved}.ts`, `${resolved}/index.ts`];
+  const candidates = [
+    resolved.replace(/\.mjs$/, ".mts").replace(/\.js$/, ".ts"),
+    resolved,
+    `${resolved}.ts`,
+    `${resolved}/index.ts`,
+  ];
   for (const candidate of candidates) if (await fileExists(path.join(root, candidate))) return candidate;
   return undefined;
 }

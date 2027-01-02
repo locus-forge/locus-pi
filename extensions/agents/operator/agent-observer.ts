@@ -23,7 +23,7 @@ import {
 const OBSERVER_ROW_LIMIT = 2;
 const OBSERVER_EVENT_DIGEST_LIMIT = 5;
 const OBSERVER_EVENT_DIGEST_CHAR_LIMIT = 120;
-const OBSERVER_STATUS_ORDER: Record<AgentLiveStatus, number> = {
+const OBSERVER_STATUS_ORDER: Readonly<Record<AgentLiveStatus, number>> = {
   working: 0,
   queued: 1,
   done: 2,

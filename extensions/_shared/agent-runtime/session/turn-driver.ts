@@ -25,7 +25,11 @@ export interface ChildTurnLedger {
   assistantTurns: number;
   toolNames: Set<string>;
 }
-const SDK_TOOL_EVIDENCE_EVENT_TYPES = new Set(["tool_execution_start", "tool_execution_update", "tool_execution_end"]);
+const SDK_TOOL_EVIDENCE_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "tool_execution_start",
+  "tool_execution_update",
+  "tool_execution_end",
+]);
 
 interface ChildTurnObservation {
   settlement: ChildTurnSettlement;

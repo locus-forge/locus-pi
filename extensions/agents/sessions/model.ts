@@ -17,7 +17,7 @@ export interface PreviewBuildOptions {
   readonly loadingBytes?: { readonly loaded: number; readonly total: number };
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS: readonly string[] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const PREVIEW_SECTION_MAX_LINES = 8;
 
 /** Stable map key identifying one saved session file + header ID. */

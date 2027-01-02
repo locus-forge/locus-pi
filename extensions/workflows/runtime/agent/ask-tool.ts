@@ -101,7 +101,7 @@ export interface WorkflowAskToolDeps {
  *  `timeoutMs` (a timeout that answers for the operator is a fabricated answer)
  *  and minus `multi` (the shared operator surface collects one choice or one
  *  custom string per question). */
-const WORKFLOW_ASK_PARAMETERS: Record<string, unknown> = {
+const WORKFLOW_ASK_PARAMETERS: Readonly<Record<string, unknown>> = {
   type: "object",
   additionalProperties: false,
   required: ["questions"],

@@ -68,7 +68,7 @@ const SAFE_TOOLS = READ_ONLY_SAFE_TOOLS;
 // reviewed project. Query commands read it; `update`/`rebuild` refresh only
 // that external cache. `clear` and `watch` are destructive or long-lived, so
 // they stay unreachable from a read-only session.
-const AST_INDEX_COMMANDS = new Set([
+const AST_INDEX_COMMANDS: ReadonlySet<string> = new Set([
   "api",
   "call-tree",
   "callers",

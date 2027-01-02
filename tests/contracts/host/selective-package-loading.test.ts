@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { realpathSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,6 +31,49 @@ afterEach(() => {
 });
 
 describe(`selective package loading through installed Pi ${VERSION}`, () => {
+  it("starts agents without loading workflow internals", () => {
+    // Pi reloads extensions with its own module cache. Trace the entrypoint in a
+    // fresh Node process so earlier profiles and test helpers cannot mask a load.
+    // Use `module.register` (async loader hooks) rather than `registerHooks`:
+    // Node 22.19.0 throws ERR_INVALID_RETURN_PROPERTY_VALUE in synchronous
+    // `registerHooks({ load })` when delegating commonjs/builtin modules under tsx.
+    const source = `
+      import { register } from "node:module";
+      const root = new URL("./extensions/", import.meta.url).href;
+      const { port1, port2 } = new MessageChannel();
+      const hook = [
+        "let port, root;",
+        "const loaded = [];",
+        "export function initialize(data) { port = data.port; root = data.root; port.on('message', () => port.postMessage(loaded)); }",
+        "export async function load(url, context, nextLoad) { if (url.startsWith(root)) loaded.push(url.slice(root.length)); return nextLoad(url, context); }",
+      ].join("\\n");
+      register("data:text/javascript," + encodeURIComponent(hook), {
+        parentURL: import.meta.url,
+        data: { port: port2, root },
+        transferList: [port2],
+      });
+      try {
+        await import("./extensions/agents/index.ts");
+        const loaded = await new Promise((resolve) => {
+          port1.once("message", resolve);
+          port1.postMessage("read");
+        });
+        process.stdout.write(JSON.stringify(loaded));
+      } finally {
+        port1.close();
+      }
+    `;
+    const modules: string[] = JSON.parse(
+      execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", source], {
+        cwd: packageRoot,
+        encoding: "utf8",
+      }),
+    );
+    expect(modules).toContain("agents/index.ts");
+    expect(modules).toContain("agents/fleet/drill-command.ts");
+    expect(modules.filter((file) => file.startsWith("workflows/"))).toEqual([]);
+  });
+
   it.each([
     ["workflows-only", ["workflows"]],
     ["agents-only", ["agents"]],

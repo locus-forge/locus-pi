@@ -15,12 +15,6 @@ import {
 import type { ExtensionCommandContext } from "../../_shared/host/pi-api.js";
 import { getProjectRoot } from "../../_shared/host/pi-api.js";
 import { setOperatorWidget } from "../../_shared/operator/widget-render.js";
-import {
-  listWorkflowRoundsForSlot,
-  readWorkflowRoundBody,
-  readWorkflowSlotPhase,
-  workflowRunIdFromRowId,
-} from "../../workflows/run/run-read.js";
 import type { DrillRoundsConfig } from "./drill-overlay.js";
 import { AGENTS_WIDGET_KEY, notifyInteractionEnded } from "../operator/operator-surface.js";
 import {
@@ -161,8 +155,7 @@ export async function executeAgentDrillCommand(
     });
     return;
   }
-  const rounds = buildDrillRounds(ctx, row);
-  const location = buildDrillLocation(ctx, row);
+  const { rounds, location } = await readDrillContext(ctx, row);
   if (!isCurrent()) return;
   let viewer: AgentSessionViewer | undefined;
   let closeReason: AgentViewerCloseReason | undefined;
@@ -210,58 +203,36 @@ export async function executeAgentDrillCommand(
   return closeReason;
 }
 
-/**
- * Build the drill rounds submenu config for a workflow loop-slot row (REQ-009), or undefined
- * when the row is not slotted or the run journal exposes ≤1 round (submenu hidden). The active
- * round is the live row's; past rounds are lazily read from the run journal on selection.
- */
-function buildDrillRounds(ctx: ExtensionCommandContext, row: AgentLiveRow): DrillRoundsConfig | undefined {
-  const ref = resolveWorkflowSlotRef(ctx, row);
-  if (ref === undefined || row.round === undefined) return undefined;
-  const { projectRoot, runId, slotKey } = ref;
-  const list = [...new Set([...listWorkflowRoundsForSlot(projectRoot, runId, slotKey), row.round])].sort(
-    (a, b) => a - b,
-  );
-  if (list.length <= 1) return undefined; // one round → no switcher
-  return {
-    active: row.round,
-    list,
-    readBody: (round: number) => readWorkflowRoundBody(projectRoot, runId, slotKey, round),
-  };
-}
-
-/**
- * The stage segment of the drill heading, or undefined when this row cannot claim one.
- *
- * The viewer builds the rest of the breadcrumb from the live store, but no live row
- * carries the phase — the group row is named after its kind and count, and the anchor row
- * repeats its child's label. The journal recorded the phase next to the slot key when the
- * agent started, so the same slot the rounds submenu is read by also answers "which stage".
- * A row with no slot (a call without a label), an unwritten journal, or a phaseless call
- * yields no segment and the heading simply omits the stage rather than guessing one.
- */
-function buildDrillLocation(ctx: ExtensionCommandContext, row: AgentLiveRow): AgentViewerLocation | undefined {
-  const ref = resolveWorkflowSlotRef(ctx, row);
-  if (ref === undefined) return undefined;
-  const phase = readWorkflowSlotPhase(ref.projectRoot, ref.runId, ref.slotKey);
-  return phase === undefined ? undefined : { phase };
-}
-
-/**
- * The run journal coordinates of a slotted workflow row: the run it belongs to and the
- * slot key its lines are filed under. Undefined for any row the journal cannot be asked
- * about — an unslotted call, or a row id no run id can be derived from.
- */
-function resolveWorkflowSlotRef(
+/** Only slotted rows need persisted phase and round data. Defer the journal until drill time. */
+async function readDrillContext(
   ctx: ExtensionCommandContext,
   row: AgentLiveRow,
-): { projectRoot: string; runId: string; slotKey: string } | undefined {
-  if (row.slotKey === undefined) return undefined;
+): Promise<{
+  rounds?: DrillRoundsConfig;
+  location?: AgentViewerLocation;
+}> {
+  const { slotKey, round } = row;
+  if (slotKey === undefined) return {};
+  const { workflowRunIdFromRowId, readWorkflowSlotPhase, listWorkflowRoundsForSlot, readWorkflowRoundBody } =
+    await import("../../workflows/run/run-read.js");
   const runId =
     workflowRunIdFromRowId(row.id) ??
     (row.parentRowId !== undefined ? workflowRunIdFromRowId(row.parentRowId) : undefined);
-  if (runId === undefined) return undefined;
-  return { projectRoot: getProjectRoot(ctx), runId, slotKey: row.slotKey };
+  if (runId === undefined) return {};
+  const projectRoot = getProjectRoot(ctx);
+  const phase = readWorkflowSlotPhase(projectRoot, runId, slotKey);
+  const context = phase === undefined ? {} : { location: { phase } };
+  if (round === undefined) return context;
+  const list = [...new Set([...listWorkflowRoundsForSlot(projectRoot, runId, slotKey), round])].sort((a, b) => a - b);
+  if (list.length <= 1) return context;
+  return {
+    ...context,
+    rounds: {
+      active: round,
+      list,
+      readBody: (selected) => readWorkflowRoundBody(projectRoot, runId, slotKey, selected),
+    },
+  };
 }
 
 type AgentDrillResolution =

@@ -163,7 +163,7 @@ function workflowRunTitle(eventKind: unknown): string {
 }
 
 /** Group labels the digest writes on a line of their own (`appendTranscriptGroup`). */
-const WORKFLOW_DIGEST_GROUP_TONES = new Map<string, string>([
+const WORKFLOW_DIGEST_GROUP_TONES: ReadonlyMap<string, string> = new Map<string, string>([
   ["Files", "accent"],
   ["Commands", "accent"],
   ["Failure", "error"],
@@ -174,7 +174,7 @@ const WORKFLOW_DIGEST_GROUP_TONES = new Map<string, string>([
  * the live panel (`workflowProgressDonePresentation`), so one glyph never means
  * two different things across two surfaces.
  */
-const WORKFLOW_DIGEST_MARKER_TONES = new Map<string, string>([
+const WORKFLOW_DIGEST_MARKER_TONES: ReadonlyMap<string, string> = new Map<string, string>([
   ["✓", "success"],
   ["✗", "error"],
   ["◐", "warning"],

@@ -1,4 +1,4 @@
-import { snapshotWorkflowInput, prepareWorkflowTypedInput, type WorkflowInputValue } from "./dsl/input.js";
+import { snapshotWorkflowInput, validateWorkflowTypedInput, type WorkflowInputValue } from "./dsl/input.js";
 import { immutableJSON } from "./structured-results/schema.js";
 /**
  * workflow-runtime.ts — DSL core (agent/fusion/phase/log) + journal mirror. The two
@@ -729,7 +729,7 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
         throw new Error(
           "nested workflow input must be a string or the closed typed {inputValue,inputSchema} descriptor",
         );
-      value = (await prepareWorkflowTypedInput(snapshotWorkflowInput(descriptor), descriptor.inputSchema))!.value;
+      value = (await validateWorkflowTypedInput(snapshotWorkflowInput(descriptor), descriptor.inputSchema))!.value;
     } else {
       assertWorkflowInput(input, "nested workflow input");
       value = input;

@@ -45,7 +45,7 @@ const COMMON_DIFF_ATTACHED =
   "dst-prefix line-prefix anchored word-diff word-diff-regex submodule ws-error-highlight color color-words " +
   "color-moved color-moved-ws relative find-renames find-copies break-rewrites abbrev ignore-submodules";
 
-const DIFF_SHORT_ATTACHED = new Map<string, RegExp>([
+const DIFF_SHORT_ATTACHED: ReadonlyMap<string, RegExp> = new Map<string, RegExp>([
   ["M", THRESHOLD_VALUE],
   ["C", THRESHOLD_VALUE],
   ["B", THRESHOLD_VALUE],
@@ -56,7 +56,7 @@ const DIFF_SHORT_ATTACHED = new Map<string, RegExp>([
   ["L", NON_EMPTY],
 ]);
 
-const DIFF_POLICY: SubcommandOptionPolicy = {
+const DIFF_POLICY: Readonly<SubcommandOptionPolicy> = {
   boolFlags: words(`${COMMON_DIFF_BOOL} cached staged`),
   attachedValueFlags: words(COMMON_DIFF_ATTACHED),
   separateValueFlags: EMPTY_SET,
@@ -286,7 +286,7 @@ function isFormatFlag(name: string): boolean {
 }
 
 const BUILTIN_PRETTY_FORMATS = words("oneline short medium full fuller reference email raw");
-const SAFE_SINGLE_PLACEHOLDERS = new Set("HhTtPpsfbBdDemnS");
+const SAFE_SINGLE_PLACEHOLDERS: ReadonlySet<string> = new Set("HhTtPpsfbBdDemnS");
 const SAFE_TWO_CHAR_PLACEHOLDER = /^[ac][nNeElLdDrtIish]/;
 const SAFE_HEX_ESCAPE = /^x[0-9a-fA-F]{2}/;
 const SAFE_LS_FILES_ATOM = /^%\([a-zA-Z0-9:._-]+\)/;
