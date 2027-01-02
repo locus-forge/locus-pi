@@ -74,6 +74,85 @@ describe("static meta.phases", () => {
     expect(readWorkflowMeta(file)).toEqual({ description: "no description", profile: "unclassified", phases: [] });
   });
 
+  it("preserves description, profile, and phases when export const meta straddles byte 65,536", () => {
+    // Place `export const meta = {` right before byte 65,536 with a 4-byte UTF-8
+    // character and fields crossing the 64 KiB boundary.
+    const metaStart = 'export const meta = { description: "Boundary 😀 ';
+    const padBytes = 65536 - Buffer.byteLength(metaStart, "utf8") + 2;
+    const prefix = `// ${"a".repeat(padBytes - 4)}\n`;
+    const file = fixture(
+      [
+        prefix + metaStart + 'workflow.",',
+        '  profile: "standard",',
+        '  phases: [{ title: "plan", detail: "Inspect  input." }, { title: "verify" }],',
+        "};",
+        'throw new Error("must not execute");',
+      ].join("\n"),
+    );
+
+    expect(readWorkflowMeta(file)).toEqual({
+      description: "Boundary 😀 workflow.",
+      profile: "standard",
+      phases: [{ title: "plan", detail: "Inspect input." }, { title: "verify" }],
+    });
+  });
+
+  it("reads top-level re-exported const metadata including declarations straddling byte 65,536", () => {
+    const sameName = fixture(
+      [
+        'const meta = { description: "Re-exported.", profile: "dataflow-v1", phases: [{ title: "run" }] };',
+        "export { meta };",
+        'throw new Error("must not execute");',
+      ].join("\n"),
+    );
+    expect(readWorkflowMeta(sameName)).toEqual({
+      description: "Re-exported.",
+      profile: "dataflow-v1",
+      phases: [{ title: "run" }],
+    });
+
+    const prefix = `// ${"b".repeat(65536 - 24)}\n`;
+    const straddlingAlias = fixture(
+      [
+        `${prefix}const localMeta = {`,
+        '  description: "Aliased boundary.",',
+        '  profile: "standard",',
+        '  phases: [{ title: "stage-one" }, { title: "stage-two" }],',
+        "};",
+        "export { localMeta as meta };",
+        'throw new Error("must not execute");',
+      ].join("\n"),
+    );
+    expect(readWorkflowMeta(straddlingAlias)).toEqual({
+      description: "Aliased boundary.",
+      profile: "standard",
+      phases: [{ title: "stage-one" }, { title: "stage-two" }],
+    });
+  });
+
+  it("resolves duplicate-const diamond alias chains in linear time and keeps mutable exports ignored", () => {
+    const lines: string[] = [];
+    for (let i = 0; i < 22; i += 1) lines.push(`const a${i} = a${i + 1}; const a${i} = a${i + 1};`);
+    lines.push(
+      'const a22 = { description: "Linear diamond.", profile: "standard", phases: [{ title: "done" }] };',
+      "export { a0 as meta };",
+      'throw new Error("must not execute");',
+    );
+    const diamond = fixture(lines.join("\n"));
+    expect(readWorkflowMeta(diamond)).toEqual({
+      description: "Linear diamond.",
+      profile: "standard",
+      phases: [{ title: "done" }],
+    });
+
+    const mutableExport = fixture('export let meta = { description: "Mutable.", profile: "standard" };\n');
+    expect(readWorkflowMeta(mutableExport)).toEqual({
+      description: "no description",
+      profile: "unclassified",
+      phases: [],
+    });
+  });
+
   it("discards the whole declaration when any entry is not literal", () => {
     const interpolated = fixture(
       'const x = "p"; export const meta = { description: "d.", phases: [{ title: `${x}lan` }] };\n',
