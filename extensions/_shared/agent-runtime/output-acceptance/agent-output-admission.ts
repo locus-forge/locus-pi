@@ -75,7 +75,7 @@ async function installTurnHooks(
       model.api !== "openai-codex-responses")
   )
     throw new Error(
-      "output-contract-unavailable: v4 requires Pi >=1.0.0, the openai-codex Responses route and actual raw/admission/cancellation capabilities",
+      "output-contract-unavailable: v4 requires Pi >=1.8.0, the openai-codex Responses route and actual raw/admission/cancellation capabilities",
     );
   // Pi keeps the executable tool list and the model-facing system declarations separately.
   // Request hooks can change either without changing the session's active-tool readback.

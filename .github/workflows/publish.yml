@@ -305,16 +305,19 @@ jobs:
     with:
       upload-candidate: true
 
-  next-candidate:
-    name: Build pinned dev preview candidate
+  # Only this read-only preview job runs dev code. Its smoke archive and
+  # consumer diagnostics stay on this runner.
+  next-verify:
+    name: Check pinned dev source and smoke-test preview installs
     needs: preflight
     if: github.repository == 'locus-forge/locus-pi' && github.ref == 'refs/heads/main' && inputs.channel == 'next'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
-      - name: Check out trusted main tooling
+      - &checkout-main
+        name: Check out trusted main tooling
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           ref: ${{ github.sha }}
@@ -322,7 +325,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Check out pinned dev commit
+      - &checkout-dev
+        name: Check out pinned dev commit
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           ref: ${{ inputs.dev_sha }}
@@ -335,13 +339,75 @@ jobs:
         with:
           node-version: 22.19.0
 
-      - name: Install pinned npm 11.19.1 without scripts
+      - name: Install workflow system dependency
+        timeout-minutes: 5
+        run: |
+          if command -v rg >/dev/null 2>&1; then
+            rg --version
+            exit 0
+          fi
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update \
+              && sudo apt-get install --yes --no-install-recommends ripgrep; then
+              exit 0
+            fi
+            echo "ripgrep install attempt ${attempt} failed" >&2
+            sleep 15
+          done
+          exit 1
+
+      - &install-npm
+        name: Install pinned npm 11.19.1 without scripts
         shell: bash
         env:
           NPM_CONFIG_USERCONFIG: /dev/null
         run: |
           npm install --global --ignore-scripts --registry=https://registry.npmjs.org/ npm@11.19.1
           test "$(npm --version)" = "11.19.1"
+
+      - name: Install exact dependencies
+        working-directory: dev-source
+        run: npm ci --ignore-scripts
+
+      - name: Run the canonical gate
+        working-directory: dev-source
+        run: npm run check
+
+      - name: Audit production dependencies
+        working-directory: dev-source
+        run: npm audit --omit=dev
+
+      - name: Pack a disposable preview for consumer tests
+        working-directory: dev-source
+        env:
+          NPM_CONFIG_USERCONFIG: /dev/null
+          RELEASE_VERSION: ${{ inputs.version }}
+          DEV_SHA: ${{ inputs.dev_sha }}
+        run: node ../trusted-main/scripts/lib/publish-next-candidate.mjs pack . "$RUNNER_TEMP/smoke-candidate"
+
+      - name: Test clean external Pi installs from the preview
+        working-directory: dev-source
+        run: node ../trusted-main/scripts/release-consumer-smoke.mjs "$RUNNER_TEMP/smoke-candidate"
+
+  # Repack on a fresh runner so independent verification sees the same clean source.
+  next-candidate:
+    name: Build pinned dev preview candidate
+    needs: [preflight, next-verify]
+    if: github.repository == 'locus-forge/locus-pi' && github.ref == 'refs/heads/main' && inputs.channel == 'next'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - *checkout-main
+      - *checkout-dev
+
+      - name: Use Node 22.19.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.19.0
+
+      - *install-npm
 
       - name: Pack pinned dev candidate with trusted main tooling
         shell: bash

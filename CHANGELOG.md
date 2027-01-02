@@ -4,6 +4,14 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+### Changed
+
+- Pi 1.8.0 or later is required. Earlier releases lack `decodePrintableKey`,
+  which the agent browser and command center use to read keyboard input.
+- Automatic checks on `dev` now include type checking and tests. Preview
+  releases must pass the full checks, production audit and clean consumer
+  installs before a fresh checkout is packed for publication.
+
 ## [0.16.4] - 2026-12-30
 
 ### Added
