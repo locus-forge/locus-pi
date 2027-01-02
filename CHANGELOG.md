@@ -4,6 +4,14 @@ User-visible changes to the public package.
 
 ## [Unreleased]
 
+### Changed
+
+- Structural editing moved out of core. To keep `ast_grep`, `ast_edit`, and
+  `resolve`, [install the optional package](docs/getting-started.md#optional-structural-editing)
+  `@locus-forge/locus-pi-ast-edit`. Core no longer requires the Python grammar.
+- Structural edits now exclude symlinks and Git metadata, substitute captures
+  once, limit search and preview sizes, and roll back earlier writes if a batch fails.
+
 ## [0.16.4] - 2026-12-30
 
 ### Added

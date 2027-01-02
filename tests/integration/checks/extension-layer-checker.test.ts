@@ -1,3 +1,4 @@
+import { cpSync } from "node:fs";
 import { appendFile, cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -34,12 +35,12 @@ describe("extension layer checker negative rules", () => {
       path.join(root, "extensions/_shared/agent-runtime/activity-store.ts"),
       '\nimport "../../agents/index.js";\n',
     );
-    await expectRule(root, "rule 1 (no upward import)");
     await appendFile(
       path.join(root, CROSS_FEATURE_READER),
       '\nconst duplicateActivity = Symbol.for("locus-pi.activity-store.v1");\n',
     );
-    await expectRule(root, "rule 4");
+    const output = await expectRule(root, "rule 1 (no upward import)");
+    expect(output).toContain("rule 4");
   });
 
   it("keeps model-role persistence below features and selector choices inside model", async () => {
@@ -48,16 +49,16 @@ describe("extension layer checker negative rules", () => {
       path.join(root, "extensions/_shared/model/model-role-config.ts"),
       '\nimport "../../agents/index.js";\n',
     );
-    await expectRule(root, "rule 1 (no upward import)");
     await appendFile(path.join(root, CROSS_FEATURE_READER), '\nimport "../model/selector/options.js";\n');
-    await expectRule(root, "rule 6 (feature-internal facade)");
+    const output = await expectRule(root, "rule 1 (no upward import)");
+    expect(output).toContain("rule 6 (feature-internal facade)");
   });
   it("keeps typed input admission inside the workflow facade and free of filesystem I/O", async () => {
     const root = await extensionFixture();
     await appendFile(path.join(root, CROSS_FEATURE_READER), '\nimport "../workflows/runtime/dsl/input.js";\n', "utf8");
-    await expectRule(root, "rule 6 (feature-internal facade)");
     await appendFile(path.join(root, "extensions/workflows/runtime/dsl/input.ts"), '\nimport "node:fs";\n', "utf8");
-    await expectRule(root, "rule 7 (pure modules)");
+    const output = await expectRule(root, "rule 6 (feature-internal facade)");
+    expect(output).toContain("rule 7 (pure modules)");
   });
   it("reports each forbidden import across the workflow facade", async () => {
     const owners = [
@@ -262,7 +263,7 @@ describe("extension layer checker negative rules", () => {
 async function extensionFixture(): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), "locus-extension-layers-"));
   fixtureRoots.push(root);
-  await cp(path.resolve("extensions"), path.join(root, "extensions"), { recursive: true });
+  cpSync(path.resolve("extensions"), path.join(root, "extensions"), { recursive: true });
   return root;
 }
 

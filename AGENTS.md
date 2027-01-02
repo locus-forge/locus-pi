@@ -46,6 +46,7 @@ output, credentials, or workstation-specific paths.
 | `docs/` | Cross-cutting user guides and workflow references | tracked |
 | `extensions/` | Pi extensions, shared runtime layers, manifests, and co-located manuals | tracked |
 | `examples/workflows/` | Packaged workflow examples and task workflows | tracked |
+| `packages/` | Optional Pi packages with separate manifests and installation instructions | tracked |
 | `skills/` | Skills shipped with locus-pi | tracked |
 | `scripts/` | Repository checks, generators, and maintenance tools | tracked |
 | `schemas/` | Published extension manifest schema | tracked |

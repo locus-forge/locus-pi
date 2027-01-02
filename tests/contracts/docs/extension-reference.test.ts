@@ -16,6 +16,7 @@ describe("extension reference contract", () => {
    */
   it("keeps the generated extension catalog equal to the manifests it is built from", () => {
     const manifests = defaultExtensionManifests();
+    expect(publicCatalogs.extensions.map(({ id }) => id)).not.toContain("ast-structural-edit");
     expect(publicCatalogs.extensions).toEqual(
       manifests.map(({ id, manifest }) => ({
         id,

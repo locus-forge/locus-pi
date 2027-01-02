@@ -406,9 +406,4 @@ export const MUTABLE_MODULE_STATE: readonly MutableStateEntry[] = [
     binding: "agentCatalog",
     note: "the resolved agent catalog; agents/catalog/catalog.ts#refreshAgents is the only writer and rebuilds it from disk on every discovery pass.",
   },
-  {
-    file: "extensions/ast-structural-edit/ast-engine.ts",
-    binding: "pythonRegistered",
-    note: "a module-level guard for one-shot ast-grep dynamic language registration.",
-  },
 ];

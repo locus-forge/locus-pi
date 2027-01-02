@@ -1,0 +1,41 @@
+{
+  "name": "@locus-forge/locus-pi-ast-edit",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "dependencies": {
+    "@ast-grep/lang-python": "^0.0.6",
+    "@ast-grep/napi": "^0.43.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.3.0",
+    "@sinclair/typebox": "*"
+  },
+  "files": [
+    "README.md",
+    "ast-edit.ts",
+    "ast-engine.ts",
+    "ast-grep.ts",
+    "index.ts",
+    "lib/",
+    "manifest.json",
+    "resolve.ts"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/locus-forge/locus-pi.git",
+    "directory": "packages/ast-structural-edit"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}
