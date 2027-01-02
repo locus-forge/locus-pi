@@ -1113,11 +1113,16 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
     );
   } catch (err) {
     const error = safeErrorMessage(err);
-    if (err instanceof WorkflowAgentExecutionError) {
-      failedChildResult = err.result;
+    let groupFailure: ReturnType<typeof workflowGroupFailureEnvelope>;
+    try {
+      if (err instanceof WorkflowAgentExecutionError) {
+        failedChildResult = err.result;
+      }
+      groupFailure = workflowGroupFailureEnvelope(err);
+    } catch {
+      // Hostile error proxies (e.g. throwing getPrototypeOf) cannot bypass finalization.
     }
     const journalLines = currentJournal(runtime);
-    const groupFailure = workflowGroupFailureEnvelope(err);
     unhandledGroupFailure = groupFailure !== undefined;
     return finishRun({
       ok: false,

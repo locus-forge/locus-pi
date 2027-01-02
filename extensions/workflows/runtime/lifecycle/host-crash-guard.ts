@@ -83,11 +83,11 @@ export async function runGuardedAgainstHostCrash<T>(
 ): Promise<T> {
   let firstFatal: Error | undefined;
   let sink!: (error: unknown) => void;
-  const fatal = new Promise<Error>((resolve) => {
+  const fatal = new Promise<{ error: Error }>((resolve) => {
     sink = (error: unknown) => {
       const normalized = toSafeError(error, "workflow run failed out-of-band: ");
       firstFatal ??= normalized;
-      resolve(normalized);
+      resolve({ error: normalized });
     };
   });
 
@@ -112,7 +112,7 @@ export async function runGuardedAgainstHostCrash<T>(
       );
     const raceWinner = await Promise.race([
       runOutcome.then((outcome) => ({ kind: "run" as const, outcome })),
-      fatal.then((error) => ({ kind: "fatal" as const, error })),
+      fatal.then(({ error }) => ({ kind: "fatal" as const, error })),
     ]);
     const graceMs = options.drainGraceMs ?? OUT_OF_BAND_DRAIN_GRACE_MS;
     if (raceWinner.kind === "run") {

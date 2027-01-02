@@ -239,4 +239,75 @@ describe("workflow runner — exit draining and drain-time containment", () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 15_000);
+
+  it("finalizes and releases the lease when entry throws a proxy whose getPrototypeOf throws", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "wf-hostile-proxy-"));
+    try {
+      writeWorkflow(
+        root,
+        "throw-hostile-proxy",
+        `export default function () { throw new Proxy({}, { getPrototypeOf() { throw new Error("proto trap"); } }); }\n`,
+      );
+      const h = createHarness(root);
+      const res = await runWorkflowScript({
+        pi: h.pi,
+        ctx: h.ctx,
+        signal: new AbortController().signal,
+        name: "throw-hostile-proxy",
+      });
+      expect(res.ok).toBe(false);
+      expect(res.disposition?.status).toBe("failed");
+      expect(res.error).toBe("[unprintable error]");
+      expect(findLeaseFiles(root)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it("triggers abort and bounded drain immediately for a thenable Error with a never-settling then()", async () => {
+    let outOfBandSeen: Error | undefined;
+    let undrained: [number, boolean] | undefined;
+    await expect(
+      runGuardedAgainstHostCrash(
+        () => {
+          const err = Object.assign(new Error("thenable-crash"), { then() {} });
+          void Promise.reject(err);
+          return new Promise(() => {});
+        },
+        {
+          drainGraceMs: 30,
+          onOutOfBandFailure: (error) => {
+            outOfBandSeen = error;
+          },
+          onUndrained: (graceMs, outOfBand) => {
+            undrained = [graceMs, outOfBand];
+          },
+        },
+      ),
+    ).rejects.toThrow("thenable-crash");
+    expect(outOfBandSeen?.message).toBe("thenable-crash");
+    expect(undrained).toEqual([30, true]);
+
+    const root = mkdtempSync(path.join(os.tmpdir(), "wf-thenable-error-"));
+    try {
+      writeWorkflow(
+        root,
+        "detached-thenable-error",
+        `export default async () => { const err = Object.assign(new Error("thenable-crash"), { then() {} }); Promise.reject(err); await new Promise((r) => setTimeout(r, 50)); return "ok"; };\n`,
+      );
+      const h = createHarness(root);
+      const res = await runWorkflowScript({
+        pi: h.pi,
+        ctx: h.ctx,
+        signal: new AbortController().signal,
+        name: "detached-thenable-error",
+      });
+      expect(res.ok).toBe(false);
+      expect(res.disposition?.status).toBe("failed");
+      expect(res.error).toContain("thenable-crash");
+      expect(findLeaseFiles(root)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 5_000);
 });
