@@ -236,6 +236,11 @@ describe("read-only repository checks", () => {
       const gitRead = capabilities.customTools?.find((tool) => tool.name === "git_read");
       expect(gitRead).toBeDefined();
 
+      const loopA = path.join(root, "loopA");
+      const loopB = path.join(root, "loopB");
+      symlinkSync(loopB, loopA);
+      symlinkSync(loopA, loopB);
+
       const blockedVectors: string[][] = [
         ["grep", `-Osh -c 'touch ${pwned}' #`, "pattern"],
         ["grep", "-O", "sh", "pattern"],
@@ -251,15 +256,31 @@ describe("read-only repository checks", () => {
         ["diff", "--no-index", "file.txt", "file.txt"],
         ["diff", "--ext-d", "HEAD"],
         ["diff", "--out=/tmp/x", "HEAD"],
+        ["diff", "--dirstat-by-file", "--output=/tmp/pwned"],
+        ["diff", "--dirstat-by-file", outsideFile, outsideFile2],
+        ["diff", "--stat", "--output=/tmp/pwned"],
+        ["diff", "--stat", outsideFile, outsideFile2],
+        ["diff", "-U", "--output=/tmp/pwned"],
+        ["diff", "-U", outsideFile, outsideFile2],
+        ["diff", "--unified", outsideFile, outsideFile2],
         ["diff", outsideFile, outsideFile2],
         ["diff", "../outside.txt", "file.txt"],
         ["diff", "link-outside.txt", "file.txt"],
+        ["diff", "loopA/file.txt"],
         ["ls-files", `--exclude-from=${outsideFile}`],
         ["ls-files", "-X", outsideFile],
         ["status", "-ccore.pager=sh"],
         ["log", "--config-env=core.pager=SHELL"],
         ["log", "--exec-path=/tmp"],
+        ["log", "--pretty", "--ext-diff"],
+        ["log", "-n", "--output=/tmp/pwned"],
         ["log", "--format=%G?"],
+        ["log", "--format=%+G?"],
+        ["log", "--format=%-GG"],
+        ["log", "--pretty=tformat:% GK"],
+        ["log", "--format=%%%G?"],
+        ["show", "--format=%+GS", "HEAD"],
+        ["diff-tree", "--format=%-G?", "HEAD"],
         ["status", "--git-dir=/tmp"],
         ["status", "--work-tree=/tmp"],
         ["status", "--upload-pack=sh"],
@@ -277,8 +298,13 @@ describe("read-only repository checks", () => {
         { args: ["grep", "-e", "--", "file.txt"], contains: "pattern --" },
         { args: ["grep", "-inW", "pattern", "file.txt"], contains: "pattern" },
         { args: ["diff", "--stat", "HEAD"] },
+        { args: ["diff", "--dirstat-by-file=lines", "HEAD"] },
+        { args: ["diff", "--unified=3", "HEAD"] },
+        { args: ["diff", "-U3", "HEAD"] },
         { args: ["log", "-n5", "--oneline"], contains: "fixture" },
+        { args: ["log", "-n", "1", "--oneline"], contains: "fixture" },
         { args: ["log", "--format=%H %s", "-1"], contains: "fixture" },
+        { args: ["log", "--format=%%G", "-1"], contains: "%G" },
         { args: ["ls-files", "--cached", "--others", "--exclude-standard"], contains: "file.txt" },
         { args: ["rev-parse", "--short", "HEAD"] },
         { args: ["branch", "--show-current"] },

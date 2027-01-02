@@ -1,4 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -266,5 +276,101 @@ describe("direct Fusion runner lifecycle", () => {
     expect(result.disposition.status).toBe("failed");
     expect(result.resultPersistence.ok).toBe(false);
     expect(existsSync(path.join(result.runDir, "runtime", "result.json"))).toBe(false);
+  });
+
+  it("refuses to delete an external sentinel when runtime becomes a symlink before corrective cleanup", async () => {
+    const root = fixtureRoot();
+    const outside = mkdtempSync(path.join(tmpdir(), "fusion-sentinel-"));
+    roots.push(outside);
+    const sentinel = path.join(outside, "result.json");
+    writeFileSync(sentinel, '{"sentinel":true}\n', "utf8");
+    const harness = createHarness(root, {
+      mode: "json",
+      models: [
+        { provider: "test", id: "alpha" },
+        { provider: "test", id: "beta" },
+        { provider: "test", id: "judge" },
+      ],
+    });
+    const originalWriteResultJson = resultModule.writeWorkflowResultJson;
+    let writeCount = 0;
+    vi.spyOn(resultModule, "writeWorkflowResultJson").mockImplementation((runDir, payload) => {
+      writeCount += 1;
+      if (writeCount === 2) {
+        const runtimeDir = path.join(runDir, "runtime");
+        renameSync(runtimeDir, `${runtimeDir}.orig`);
+        symlinkSync(outside, runtimeDir, "dir");
+        return {
+          ok: false,
+          path: path.join(runDir, "runtime", "result.json"),
+          code: "WORKFLOW_RESULT_WRITE_FAILED",
+          message: "symlinked runtime",
+        };
+      }
+      return originalWriteResultJson(runDir, payload);
+    });
+    vi.spyOn(workflowOutputModule, "releaseWorkflowRootLease").mockImplementationOnce(() => {
+      throw new Error("lease unlock failed");
+    });
+
+    const result = await runDirectFusion({
+      pi: harness.pi,
+      ctx: harness.ctx,
+      signal: new AbortController().signal,
+      question: "Pick one.",
+      mode: "tool-free",
+      members: [
+        { label: "m1", model: "test/alpha" },
+        { label: "m2", model: "test/beta" },
+      ],
+      judge: { label: "judge", model: "test/judge" },
+      createExecutor: answeringExecutor(),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.resultPersistence.ok).toBe(false);
+    expect(readFileSync(sentinel, "utf8")).toBe('{"sentinel":true}\n');
+  });
+
+  it("still rewrites run report and result.json to failed when onEvent throws", async () => {
+    const root = fixtureRoot();
+    const harness = createHarness(root, {
+      mode: "json",
+      models: [
+        { provider: "test", id: "alpha" },
+        { provider: "test", id: "beta" },
+        { provider: "test", id: "judge" },
+      ],
+    });
+    const reportSpy = vi.spyOn(runReportModule, "writeWorkflowRunReport");
+    vi.spyOn(workflowOutputModule, "releaseWorkflowRootLease").mockImplementationOnce(() => {
+      throw new Error("injected lease failure");
+    });
+
+    const result = await runDirectFusion({
+      pi: harness.pi,
+      ctx: harness.ctx,
+      signal: new AbortController().signal,
+      question: "Pick one.",
+      mode: "tool-free",
+      members: [
+        { label: "m1", model: "test/alpha" },
+        { label: "m2", model: "test/beta" },
+      ],
+      judge: { label: "judge", model: "test/judge" },
+      onEvent: (line) => {
+        if (line.kind === "error") throw new Error("observer boom");
+      },
+      createExecutor: answeringExecutor(),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.disposition.status).toBe("failed");
+    expect(reportSpy).toHaveBeenCalledTimes(2);
+    expect(reportSpy.mock.calls[1]?.[0]).toMatchObject({ status: "failed" });
+    const persisted = JSON.parse(readFileSync(path.join(result.runDir, "runtime", "result.json"), "utf8"));
+    expect(persisted.ok).toBe(false);
+    expect(persisted.disposition.status).toBe("failed");
+    expect(persisted.error).toContain("injected lease failure");
   });
 });

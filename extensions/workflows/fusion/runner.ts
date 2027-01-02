@@ -1,8 +1,8 @@
 /** Direct, package-owned Fusion execution with ordinary Workflow evidence. */
 
-import { rmSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "../../_shared/host/pi-api.js";
+import { removeWorkflowRunFile } from "../runtime/workflow-run-layout.js";
 import { getProjectRoot, getWorkingDirectory, isOneShotHostMode } from "../../_shared/host/pi-api.js";
 import type { WorkflowAgentBridgeOptions } from "../runtime/agent/bridge.js";
 import { createWorkflowAgentPreflight, createWorkflowAgentRunner } from "../runtime/agent/bridge.js";
@@ -118,8 +118,16 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
       source: "runtime",
       message,
     };
-    journalSink.write(line);
-    options.onEvent?.(line);
+    try {
+      journalSink.write(line);
+    } catch {
+      // Preserve mandatory persistence if journal append fails.
+    }
+    try {
+      options.onEvent?.(line);
+    } catch {
+      // Observer failures must never interrupt corrective failure persistence.
+    }
     return line;
   };
   const releaseLease = (): string | undefined => {
@@ -216,9 +224,9 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
       });
       if (!resultPersistence.ok) {
         try {
-          rmSync(workflowResultFile(runDir), { force: true });
+          removeWorkflowRunFile(runDir, workflowResultFile(runDir));
         } catch {
-          // Best-effort cleanup so a stale completed receipt cannot survive a failed rewrite.
+          // Best-effort confined cleanup so a stale completed receipt cannot survive a failed rewrite.
         }
       }
     }

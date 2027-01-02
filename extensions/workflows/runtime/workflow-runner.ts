@@ -734,6 +734,10 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
           ...(budget.totalAgents === undefined ? {} : { maxTotalAgentInvocations: budget.totalAgents }),
           ...(budget.runtimeMs === undefined ? {} : { runtimeMs: budget.runtimeMs }),
         }),
+        activeChildRuns: new Set<Promise<void>>(),
+        markUndrainedChild: (reason) => {
+          retainLeaseReason ??= reason;
+        },
         lease: rootLease,
         ...admission.coordinationDirectory,
         ancestry: [{ sourcePath: realpathSync(target.path), scriptSha256: scriptIdentity.scriptSha256 }],
@@ -1088,10 +1092,22 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
           if (!runAbort.signal.aborted) runAbort.abort(error);
         },
         ...(inheritedCoordination === undefined
-          ? { drain: (error) => executionCoordination.sharedExecution.close(error) }
+          ? {
+              drain: async (error) => {
+                await executionCoordination.sharedExecution.close(error);
+                while (
+                  executionCoordination.activeChildRuns !== undefined &&
+                  executionCoordination.activeChildRuns.size > 0
+                ) {
+                  await Promise.allSettled([...executionCoordination.activeChildRuns]);
+                }
+              },
+            }
           : {}),
         onUndrained: (graceMs) => {
-          retainLeaseReason = `Workflow workspace lease retained: active branches did not drain within ${graceMs}ms after an out-of-band failure.`;
+          const reason = `Workflow workspace lease retained: active branches did not drain within ${graceMs}ms after an out-of-band failure.`;
+          retainLeaseReason ??= reason;
+          inheritedCoordination?.markUndrainedChild?.(reason);
         },
       },
     );

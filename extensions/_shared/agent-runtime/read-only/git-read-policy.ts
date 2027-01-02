@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-const words = (text: string): ReadonlySet<string> => new Set(text.trim().split(/\s+/));
+const words = (text: string): ReadonlySet<string> => new Set(text.trim().split(/\s+/).filter(Boolean));
+const EMPTY_SET: ReadonlySet<string> = new Set();
 
 export const GIT_QUERY_SUBCOMMANDS: ReadonlySet<string> = words(
   "branch describe diff diff-files diff-index diff-tree grep log ls-files merge-base name-rev rev-parse show status",
@@ -12,15 +13,23 @@ export const GIT_DIFF_SUBCOMMANDS: ReadonlySet<string> = words("diff diff-files 
 const BLOCKED_OPTION_REASON = "git_read blocks output, configuration, pager, signature, and external-process options.";
 const BLOCKED_PATH_REASON = "git_read blocks paths outside the repository boundary.";
 const THRESHOLD_VALUE = /^\d+%?(?:\/\d+%?)?$/;
+const DIGITS_ONLY = /^\d+$/;
+const NON_EMPTY = /^.+$/;
 
 interface SubcommandOptionPolicy {
+  /** Bare `--flag` only; never consumes the next argv token. */
   boolFlags: ReadonlySet<string>;
-  valueFlags: ReadonlySet<string>;
-  optionalValueFlags: ReadonlySet<string>;
+  /** `--flag=value` only; never consumes the next argv token. */
+  attachedValueFlags: ReadonlySet<string>;
+  /** `--flag <value>` or `--flag=<value>` for flags that unconditionally consume one value in Git. */
+  separateValueFlags: ReadonlySet<string>;
+  separateValuePatterns?: ReadonlyMap<string, RegExp>;
   shortBoolFlags: ReadonlySet<string>;
+  /** Short flags that may consume either attached remainder or next separate argv token. */
   shortValueFlags: ReadonlySet<string>;
-  shortOptionalValueFlags?: ReadonlyMap<string, RegExp>;
-  allowNumericDash?: boolean;
+  shortValuePatterns?: ReadonlyMap<string, RegExp>;
+  /** Short flags that may consume an attached remainder only (never the next argv token). */
+  shortAttachedValueFlags?: ReadonlyMap<string, RegExp>;
 }
 
 const COMMON_DIFF_BOOL =
@@ -31,45 +40,50 @@ const COMMON_DIFF_BOOL =
   "function-context indent-heuristic no-indent-heuristic abbrev reverse pickaxe-all pickaxe-regex " +
   "ita-invisible-in-index ita-visible-in-index exit-code";
 
-const COMMON_DIFF_VALUE =
-  "unified inter-hunk-context diff-filter diff-algorithm src-prefix dst-prefix line-prefix anchored " +
-  "word-diff-regex submodule dirstat-by-file ws-error-highlight color-moved color-moved-ws relative " +
-  "find-renames find-copies abbrev stat ignore-submodules";
+const COMMON_DIFF_ATTACHED =
+  "stat numstat dirstat dirstat-by-file unified inter-hunk-context diff-filter diff-algorithm src-prefix " +
+  "dst-prefix line-prefix anchored word-diff word-diff-regex submodule ws-error-highlight color color-words " +
+  "color-moved color-moved-ws relative find-renames find-copies break-rewrites abbrev ignore-submodules";
 
-const COMMON_DIFF_OPTIONAL =
-  "stat numstat dirstat color color-words word-diff color-moved color-moved-ws find-renames find-copies " +
-  "break-rewrites relative ignore-submodules abbrev submodule";
+const DIFF_SHORT_ATTACHED = new Map<string, RegExp>([
+  ["M", THRESHOLD_VALUE],
+  ["C", THRESHOLD_VALUE],
+  ["B", THRESHOLD_VALUE],
+  ["U", DIGITS_ONLY],
+  ["l", DIGITS_ONLY],
+  ["S", NON_EMPTY],
+  ["G", NON_EMPTY],
+  ["L", NON_EMPTY],
+]);
 
 const DIFF_POLICY: SubcommandOptionPolicy = {
   boolFlags: words(`${COMMON_DIFF_BOOL} cached staged`),
-  valueFlags: words(COMMON_DIFF_VALUE),
-  optionalValueFlags: words(COMMON_DIFF_OPTIONAL),
-  shortBoolFlags: words("p s u w b R W M C B q"),
-  shortValueFlags: words("U S G l"),
-  shortOptionalValueFlags: new Map([
-    ["M", THRESHOLD_VALUE],
-    ["C", THRESHOLD_VALUE],
-    ["B", THRESHOLD_VALUE],
-  ]),
+  attachedValueFlags: words(COMMON_DIFF_ATTACHED),
+  separateValueFlags: EMPTY_SET,
+  shortBoolFlags: words("p s u w b R W U M C B q"),
+  shortValueFlags: EMPTY_SET,
+  shortAttachedValueFlags: DIFF_SHORT_ATTACHED,
 };
 
 const SUBCOMMAND_POLICIES: Readonly<Record<string, SubcommandOptionPolicy>> = {
   describe: {
     boolFlags: words("all tags long always exact-match first-parent broken contains debug dirty abbrev"),
-    valueFlags: words("match exclude abbrev candidates dirty mark"),
-    optionalValueFlags: words("dirty abbrev"),
-    shortBoolFlags: new Set(),
-    shortValueFlags: new Set(),
+    attachedValueFlags: words("match exclude abbrev candidates dirty mark"),
+    separateValueFlags: words("match exclude candidates"),
+    separateValuePatterns: new Map([["candidates", DIGITS_ONLY]]),
+    shortBoolFlags: EMPTY_SET,
+    shortValueFlags: EMPTY_SET,
   },
   diff: DIFF_POLICY,
   "diff-files": DIFF_POLICY,
   "diff-index": DIFF_POLICY,
   "diff-tree": {
     boolFlags: words(`${COMMON_DIFF_BOOL} root recursive no-commit-id oneline abbrev-commit no-abbrev-commit`),
-    valueFlags: words(`${COMMON_DIFF_VALUE} format pretty date`),
-    optionalValueFlags: words(`${COMMON_DIFF_OPTIONAL} format pretty`),
-    shortBoolFlags: words("p s u w b r t m q R W"),
-    shortValueFlags: words("U S G l"),
+    attachedValueFlags: words(`${COMMON_DIFF_ATTACHED} format pretty date`),
+    separateValueFlags: EMPTY_SET,
+    shortBoolFlags: words("p s u w b r t m q R W U"),
+    shortValueFlags: EMPTY_SET,
+    shortAttachedValueFlags: DIFF_SHORT_ATTACHED,
   },
   grep: {
     boolFlags: words(
@@ -79,10 +93,28 @@ const SUBCOMMAND_POLICIES: Readonly<Record<string, SubcommandOptionPolicy>> = {
         "recurse-submodules no-recurse-submodules text binary no-textconv no-messages no-exclude-standard " +
         "exclude-standard",
     ),
-    valueFlags: words("regexp max-count after-context before-context context threads color max-depth parent-basename"),
-    optionalValueFlags: words("color"),
+    attachedValueFlags: words(
+      "regexp max-count after-context before-context context threads color max-depth parent-basename",
+    ),
+    separateValueFlags: words(
+      "regexp max-count after-context before-context context threads max-depth parent-basename",
+    ),
+    separateValuePatterns: new Map([
+      ["max-count", DIGITS_ONLY],
+      ["after-context", DIGITS_ONLY],
+      ["before-context", DIGITS_ONLY],
+      ["context", DIGITS_ONLY],
+      ["threads", DIGITS_ONLY],
+      ["max-depth", DIGITS_ONLY],
+    ]),
     shortBoolFlags: words("n l L c o i w v E G F P H h z q I a W p s"),
     shortValueFlags: words("e m A B C"),
+    shortValuePatterns: new Map([
+      ["m", DIGITS_ONLY],
+      ["A", DIGITS_ONLY],
+      ["B", DIGITS_ONLY],
+      ["C", DIGITS_ONLY],
+    ]),
   },
   log: {
     boolFlags: words(
@@ -92,38 +124,39 @@ const SUBCOMMAND_POLICIES: Readonly<Record<string, SubcommandOptionPolicy>> = {
         "cherry-mark source parents children regexp-ignore-case fixed-strings extended-regexp all-match " +
         "invert-grep no-notes show-linear-break",
     ),
-    valueFlags: words(
-      `${COMMON_DIFF_VALUE} max-count skip min-parents max-parents since after until before author committer ` +
+    attachedValueFlags: words(
+      `${COMMON_DIFF_ATTACHED} max-count skip min-parents max-parents since after until before author committer ` +
         "grep format pretty date decorate encoding branches tags remotes glob exclude",
     ),
-    optionalValueFlags: words(`${COMMON_DIFF_OPTIONAL} decorate branches tags remotes format pretty`),
-    shortBoolFlags: words("p s u w b i F E m r q W R"),
-    shortValueFlags: words("n U S G L l"),
-    allowNumericDash: true,
+    separateValueFlags: EMPTY_SET,
+    shortBoolFlags: words("p s u w b i F E m r q W R U"),
+    shortValueFlags: words("n"),
+    shortValuePatterns: new Map([["n", DIGITS_ONLY]]),
+    shortAttachedValueFlags: DIFF_SHORT_ATTACHED,
   },
   "ls-files": {
     boolFlags: words(
       "cached deleted modified others ignored unmerged killed exclude-standard directory no-empty-directory " +
         "full-name error-unmatch stage sparse eol deduplicate recurse-submodules debug resolve-undo abbrev",
     ),
-    valueFlags: words("exclude abbrev format"),
-    optionalValueFlags: words("abbrev"),
+    attachedValueFlags: words("exclude abbrev format"),
+    separateValueFlags: words("exclude format"),
     shortBoolFlags: words("c d m o i u k t v s z"),
     shortValueFlags: words("x"),
   },
   "merge-base": {
     boolFlags: words("all is-ancestor independent octopus fork-point"),
-    valueFlags: new Set(),
-    optionalValueFlags: new Set(),
-    shortBoolFlags: new Set(),
-    shortValueFlags: new Set(),
+    attachedValueFlags: EMPTY_SET,
+    separateValueFlags: EMPTY_SET,
+    shortBoolFlags: EMPTY_SET,
+    shortValueFlags: EMPTY_SET,
   },
   "name-rev": {
     boolFlags: words("tags name-only always all undefined no-undefined"),
-    valueFlags: words("refs exclude"),
-    optionalValueFlags: new Set(),
-    shortBoolFlags: new Set(),
-    shortValueFlags: new Set(),
+    attachedValueFlags: words("refs exclude"),
+    separateValueFlags: words("refs exclude"),
+    shortBoolFlags: EMPTY_SET,
+    shortValueFlags: EMPTY_SET,
   },
   "rev-parse": {
     boolFlags: words(
@@ -131,28 +164,30 @@ const SUBCOMMAND_POLICIES: Readonly<Record<string, SubcommandOptionPolicy>> = {
         "is-inside-work-tree is-inside-git-dir is-bare-repository symbolic symbolic-full-name branches tags " +
         "remotes all revs-only no-revs flags no-flags sq sq-quote",
     ),
-    valueFlags: words("abbrev-ref short branches tags remotes exclude glob disambiguate prefix path-format"),
-    optionalValueFlags: words("short abbrev-ref branches tags remotes"),
+    attachedValueFlags: words("abbrev-ref short branches tags remotes exclude glob disambiguate prefix path-format"),
+    separateValueFlags: EMPTY_SET,
     shortBoolFlags: words("q"),
-    shortValueFlags: new Set(),
+    shortValueFlags: EMPTY_SET,
   },
   show: {
     boolFlags: words(`${COMMON_DIFF_BOOL} oneline abbrev-commit no-abbrev-commit`),
-    valueFlags: words(`${COMMON_DIFF_VALUE} format pretty date`),
-    optionalValueFlags: words(`${COMMON_DIFF_OPTIONAL} format pretty`),
-    shortBoolFlags: words("p s u w b q R W"),
-    shortValueFlags: words("n U S G l"),
+    attachedValueFlags: words(`${COMMON_DIFF_ATTACHED} format pretty date`),
+    separateValueFlags: EMPTY_SET,
+    shortBoolFlags: words("p s u w b q R W U"),
+    shortValueFlags: words("n"),
+    shortValuePatterns: new Map([["n", DIGITS_ONLY]]),
+    shortAttachedValueFlags: DIFF_SHORT_ATTACHED,
   },
   status: {
     boolFlags: words(
       "short branch show-stash ahead-behind no-ahead-behind porcelain long verbose ignored untracked-files " +
         "no-renames find-renames column no-column renames no-lock-index",
     ),
-    valueFlags: words("porcelain untracked-files ignore-submodules ignored find-renames column"),
-    optionalValueFlags: words("porcelain untracked-files ignore-submodules ignored find-renames column"),
+    attachedValueFlags: words("porcelain untracked-files ignore-submodules ignored find-renames column"),
+    separateValueFlags: EMPTY_SET,
     shortBoolFlags: words("s b v z u"),
-    shortValueFlags: new Set(),
-    shortOptionalValueFlags: new Map([["u", /^(?:no|normal|all)$/]]),
+    shortValueFlags: EMPTY_SET,
+    shortAttachedValueFlags: new Map([["u", /^(?:no|normal|all)$/]]),
   },
 };
 
@@ -161,10 +196,7 @@ export type GitReadValidation = { ok: true; args: string[] } | { ok: false; reas
 export function validateGitReadArgs(args: readonly string[], cwd: string): GitReadValidation {
   const subcommand = args[0]!;
   if (!GIT_QUERY_SUBCOMMANDS.has(subcommand)) {
-    return {
-      ok: false,
-      reason: `git_read blocks mutating or unsupported subcommand: ${subcommand}`,
-    };
+    return { ok: false, reason: `git_read blocks mutating or unsupported subcommand: ${subcommand}` };
   }
   if (subcommand === "branch") {
     if (args.length === 2 && args[1] === "--show-current") return { ok: true, args: [...args] };
@@ -185,22 +217,25 @@ export function validateGitReadArgs(args: readonly string[], cwd: string): GitRe
     if (!afterDoubleDash && arg.startsWith("--")) {
       const equals = arg.indexOf("=");
       const name = equals === -1 ? arg.slice(2) : arg.slice(2, equals);
-      const hasInlineValue = equals !== -1;
-      const inlineValue = hasInlineValue ? arg.slice(equals + 1) : undefined;
-      if (hasInlineValue) {
-        if (!policy.valueFlags.has(name) && !policy.optionalValueFlags.has(name)) {
+      if (equals !== -1) {
+        const value = arg.slice(equals + 1);
+        if (!policy.attachedValueFlags.has(name) && !policy.separateValueFlags.has(name)) {
           return { ok: false, reason: BLOCKED_OPTION_REASON };
         }
-        if ((name === "format" || name === "pretty") && inlineValue?.includes("%G")) {
+        const pattern = policy.separateValuePatterns?.get(name);
+        if (pattern !== undefined && !pattern.test(value)) return { ok: false, reason: BLOCKED_OPTION_REASON };
+        if (isFormatFlag(name) && hasForbiddenFormatPlaceholder(value)) {
           return { ok: false, reason: BLOCKED_OPTION_REASON };
         }
         continue;
       }
-      if (policy.optionalValueFlags.has(name) || policy.boolFlags.has(name)) continue;
-      if (policy.valueFlags.has(name)) {
+      if (policy.boolFlags.has(name)) continue;
+      if (policy.separateValueFlags.has(name)) {
         const next = rest[index + 1];
         if (next === undefined) return { ok: false, reason: BLOCKED_OPTION_REASON };
-        if ((name === "format" || name === "pretty") && next.includes("%G")) {
+        const pattern = policy.separateValuePatterns?.get(name);
+        if (pattern !== undefined && !pattern.test(next)) return { ok: false, reason: BLOCKED_OPTION_REASON };
+        if (isFormatFlag(name) && hasForbiddenFormatPlaceholder(next)) {
           return { ok: false, reason: BLOCKED_OPTION_REASON };
         }
         index += 1;
@@ -209,19 +244,21 @@ export function validateGitReadArgs(args: readonly string[], cwd: string): GitRe
       return { ok: false, reason: BLOCKED_OPTION_REASON };
     }
     if (!afterDoubleDash && arg.startsWith("-") && arg.length > 1) {
-      if (policy.allowNumericDash && /^-\d+$/.test(arg)) continue;
+      if (subcommand === "log" && /^-\d+$/.test(arg)) continue;
       const bundle = arg.slice(1);
       for (let charIndex = 0; charIndex < bundle.length; charIndex += 1) {
         const flag = bundle[charIndex]!;
         if (policy.shortValueFlags.has(flag)) {
-          if (charIndex + 1 < bundle.length) break;
-          if (index + 1 >= rest.length) return { ok: false, reason: BLOCKED_OPTION_REASON };
-          index += 1;
+          const value = charIndex + 1 < bundle.length ? bundle.slice(charIndex + 1) : rest[index + 1];
+          if (value === undefined) return { ok: false, reason: BLOCKED_OPTION_REASON };
+          const pattern = policy.shortValuePatterns?.get(flag);
+          if (pattern !== undefined && !pattern.test(value)) return { ok: false, reason: BLOCKED_OPTION_REASON };
+          if (charIndex + 1 === bundle.length) index += 1;
           break;
         }
-        const optionalPattern = policy.shortOptionalValueFlags?.get(flag);
-        if (optionalPattern !== undefined && charIndex + 1 < bundle.length) {
-          if (optionalPattern.test(bundle.slice(charIndex + 1))) break;
+        const attachedPattern = policy.shortAttachedValueFlags?.get(flag);
+        if (attachedPattern !== undefined && charIndex + 1 < bundle.length) {
+          if (attachedPattern.test(bundle.slice(charIndex + 1))) break;
         }
         if (!policy.shortBoolFlags.has(flag)) return { ok: false, reason: BLOCKED_OPTION_REASON };
       }
@@ -246,6 +283,14 @@ export function validateGitReadArgs(args: readonly string[], cwd: string): GitRe
     }
   }
   return { ok: true, args: [...args] };
+}
+
+function isFormatFlag(name: string): boolean {
+  return name === "format" || name === "pretty";
+}
+
+function hasForbiddenFormatPlaceholder(value: string): boolean {
+  return /%[^%a-zA-Z]*G/.test(value.replaceAll("%%", ""));
 }
 
 function findGitRepoRoot(startDir: string): string | undefined {
@@ -284,7 +329,12 @@ function isOperandInsideCwd(operand: string, realCwd: string, realRepoRoot: stri
 
 function isRealTargetInsideRoot(targetPath: string, realCwd: string, depth = 0): boolean {
   if (depth > 16) return false;
-  const stat = lstatSync(targetPath, { throwIfNoEntry: false });
+  let stat;
+  try {
+    stat = lstatSync(targetPath, { throwIfNoEntry: false });
+  } catch {
+    return false;
+  }
   if (stat === undefined) return true;
   try {
     return isInsideRoot(realpathSync(targetPath), realCwd);

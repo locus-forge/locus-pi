@@ -376,6 +376,11 @@ async function walkQuestions(
       }
       throw error;
     }
+    if (signal.aborted) return errorText(`${WORKFLOW_ASK_TOOL_NAME} aborted before the operator answered.`);
+    if (!isAskSessionGenerationCurrent(deps.ctx, generation)) {
+      deps.failCall(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE, "ask-unavailable");
+      return errorText(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE);
+    }
     if (result.status === "unavailable") {
       deps.failCall(WORKFLOW_ASK_NO_UI_MESSAGE, "ask-unavailable");
       return errorText(WORKFLOW_ASK_NO_UI_MESSAGE);

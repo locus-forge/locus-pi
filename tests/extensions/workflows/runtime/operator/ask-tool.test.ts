@@ -383,7 +383,12 @@ describe("workflow_ask — FIFO across concurrent children", () => {
     const callB = createWorkflowAskTool(second.deps).execute("b", ONE_QUESTION, signal());
     await vi.waitFor(() => expect(order).toEqual(["a-mounted", "b-mounted"]));
     releaseFirst?.({ status: "answered", kind: "option", answer: "sqlite", label: "sqlite" });
-    await Promise.all([callA, callB]);
+    const [resultA, resultB] = await Promise.all([callA, callB]);
+    expect(resultA.isError).toBe(true);
+    expect(first.records).toEqual([]);
+    expect(first.failures).toEqual([{ message: WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE, cause: "ask-unavailable" }]);
+    expect(resultB.isError).toBeUndefined();
+    expect(resultB.content[0]?.text).toContain("Answer: from-b");
   });
 
   it("aborts a queued caller immediately while preserving FIFO for later waiters", async () => {

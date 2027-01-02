@@ -47,10 +47,12 @@ export function installAgentInterruptGuard(
     const capturedSessionId = getSessionId(ctx);
     const capturedSignal = ctx.signal;
     const capturedParentTurn = options?.captureParentTurn?.();
-    const capturedRows = activeRows.map((row) => ({ id: row.id, startedAt: row.startedAt }));
-    const authorities = activeRows
-      .map((row) => agentLiveStore.captureCancellationAuthority(row.id))
-      .filter((authority): authority is NonNullable<typeof authority> => authority !== undefined);
+    const capturedRows = activeRows.map((row) => ({
+      id: row.id,
+      execution: agentLiveStore.captureExecutionAuthority(row.id),
+      authority: agentLiveStore.captureCancellationAuthority(row.id),
+      startedAt: row.startedAt,
+    }));
     void ctx.ui
       .confirm(
         "Interrupt agent operation?",
@@ -63,25 +65,28 @@ export function installAgentInterruptGuard(
           return;
         }
         let cancelledChildren = 0;
-        for (const authority of authorities) {
-          if (agentLiveStore.cancelWithAuthority(authority)) cancelledChildren += 1;
+        let stillActiveCapturedRows = 0;
+        for (const captured of capturedRows) {
+          const liveRow =
+            captured.execution !== undefined
+              ? agentLiveStore.rowForExecution(captured.execution)
+              : agentLiveStore.rows.get(captured.id);
+          const isActive =
+            liveRow !== undefined &&
+            (liveRow.status === "working" || liveRow.status === "queued") &&
+            (captured.execution !== undefined || liveRow.startedAt === captured.startedAt);
+          if (!isActive) continue;
+          stillActiveCapturedRows += 1;
+          if (captured.authority !== undefined && agentLiveStore.cancelWithAuthority(captured.authority)) {
+            cancelledChildren += 1;
+          }
         }
         const sameSession = getSessionId(ctx) === capturedSessionId;
         const sameParentTurn =
           options?.captureParentTurn === undefined || options.captureParentTurn() === capturedParentTurn;
         const sameSignal = capturedSignal === undefined || (ctx.signal === capturedSignal && !capturedSignal.aborted);
-        const rowsStillCurrent =
-          authorities.length > 0
-            ? cancelledChildren > 0
-            : capturedRows.some((captured) => {
-                const live = agentLiveStore.rows.get(captured.id);
-                return (
-                  live !== undefined &&
-                  (live.status === "working" || live.status === "queued") &&
-                  live.startedAt === captured.startedAt
-                );
-              });
-        const canAbortParent = !ctx.isIdle() && sameSession && sameParentTurn && sameSignal && rowsStillCurrent;
+        const canAbortParent =
+          !ctx.isIdle() && sameSession && sameParentTurn && sameSignal && stillActiveCapturedRows > 0;
         if (canAbortParent) ctx.abort?.();
         if (cancelledChildren > 0 || canAbortParent) {
           ctx.ui.notify("Agent cancellation requested.", "warning");

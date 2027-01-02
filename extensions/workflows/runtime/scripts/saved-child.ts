@@ -89,6 +89,8 @@ export interface WorkflowRunnerCoordination {
   /** Run-level no-operator mode. Lives on coordination so a saved child can
    *  neither drop nor weaken it: one run, one guarantee. */
   noOperator?: true;
+  activeChildRuns?: Set<Promise<void>>;
+  markUndrainedChild?: (reason: string) => void;
   expectedChildSource?: ExpectedWorkflowChildSource;
 }
 
@@ -395,10 +397,15 @@ export class SavedChildExecutionOwner {
       ...(this.options.coordination.noOperator === undefined
         ? {}
         : { noOperator: this.options.coordination.noOperator }),
+      ...(this.options.coordination.markUndrainedChild === undefined
+        ? {}
+        : { markUndrainedChild: this.options.coordination.markUndrainedChild }),
       expectedChildSource: { canonicalPath: source.path, scriptSha256: source.scriptSha256 },
     };
+    const activeChildRuns = this.options.coordination.activeChildRuns;
+    let trackedChild: Promise<void> | undefined;
     try {
-      return await this.options.launchChild({
+      const childPromise = this.options.launchChild({
         ...(source.target.kind === "name" ? { name: source.target.ref } : { scriptPath: source.target.ref }),
         // packageName is the legacy exact-Package selector. Let the child
         // source snapshot reject a newly introduced project shadow with the
@@ -409,6 +416,17 @@ export class SavedChildExecutionOwner {
         onRunStart: lifecycle.recordStarted,
         coordination: childCoordination,
       });
+      if (activeChildRuns !== undefined) {
+        trackedChild = childPromise.then(
+          () => undefined,
+          () => undefined,
+        );
+        activeChildRuns.add(trackedChild);
+        void trackedChild.finally(() => {
+          activeChildRuns.delete(trackedChild!);
+        });
+      }
+      return await childPromise;
     } catch (error) {
       lifecycle.recordThrownFailure();
       throw error;
