@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -60,6 +60,10 @@ describe("retired workflow output metadata", () => {
     ["aliased const re-export", 'const localMeta = { outputDir: "out" }; export { localMeta as meta };'],
     ["string-aliased re-export", 'const localMeta = { outputDir: "out" }; export { localMeta as "meta" };'],
     ["mutable let export", 'export let meta = { outputDir: "out" };'],
+    ["direct let export reassigned", 'export let meta; meta = { outputDir: "out" };'],
+    ["initialized direct let export reassigned", 'export let meta = {}; meta = { outputDir: "out" };'],
+    ["direct let export nullish-assigned", 'export let meta; meta ??= { outputDir: "out" };'],
+    ["direct var export reassigned", 'export var meta; meta = { outputDir: "out" };'],
     ["mutable var re-export", 'var localMeta = { outputDir: "out" }; export { localMeta as meta };'],
     ["split mutable assignment", 'let meta; meta = { outputDir: "out" }; export { meta };'],
     ["spread from top-level binding", 'const base = { outputDir: "out" }; export const meta = { ...base };'],
@@ -90,12 +94,39 @@ describe("retired workflow output metadata", () => {
     }
   });
 
-  it("rejects non-regular files safely without hanging", () => {
+  it("handles 22-layer diamond alias and spread chains in linear time without stack overflow", () => {
+    const aliasLines: string[] = ["globalThis.__retiredOutputImported = true;"];
+    for (let i = 0; i < 22; i += 1) aliasLines.push(`let a${i}; a${i} = a${i + 1}; a${i} = a${i + 1};`);
+    aliasLines.push('const a22 = { outputDir: "out" }; export { a0 as meta }; export default () => null;');
+    const aliasDiamond = writeFixture(aliasLines.join("\n"), "diamond-alias.workflow.mjs");
+    expect(() => assertWorkflowOutputDirRemoved(aliasDiamond.file)).toThrow(OUTPUT_DIR_ERROR);
+
+    const spreadLines: string[] = ["globalThis.__retiredOutputImported = true;"];
+    for (let i = 0; i < 22; i += 1) spreadLines.push(`const s${i} = { ...s${i + 1}, ...s${i + 1} };`);
+    spreadLines.push('const s22 = { outputDir: "out" }; export const meta = s0; export default () => null;');
+    const spreadDiamond = writeFixture(spreadLines.join("\n"), "diamond-spread.workflow.mjs");
+    expect(() => assertWorkflowOutputDirRemoved(spreadDiamond.file)).toThrow(OUTPUT_DIR_ERROR);
+    expect((globalThis as Record<string, unknown>).__retiredOutputImported).toBeUndefined();
+  });
+
+  it("rejects non-regular files and oversized regular files safely without hanging", () => {
     const { root } = writeFixture('export const meta = { description: "ok" };\n');
-    expect(() => assertWorkflowOutputDirRemoved(root)).toThrow(/not a regular file/u);
+    expect(() => assertWorkflowOutputDirRemoved(root)).toThrow(/not a regular file|EISDIR|EACCES/u);
     expect(readWorkflowMeta(root)).toEqual({
       description: "description unavailable",
       profile: "unclassified",
+      phases: [],
+    });
+
+    const oversized = writeFixture(
+      'export const meta = { description: "Bounded header.", profile: "standard" };\n',
+      "oversized.workflow.mjs",
+    );
+    truncateSync(oversized.file, 16 * 1024 * 1024 + 1);
+    expect(() => assertWorkflowOutputDirRemoved(oversized.file)).toThrow(/exceeds maximum 16777216-byte scan limit/u);
+    expect(readWorkflowMeta(oversized.file)).toEqual({
+      description: "Bounded header.",
+      profile: "standard",
       phases: [],
     });
 

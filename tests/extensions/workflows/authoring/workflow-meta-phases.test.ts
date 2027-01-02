@@ -130,6 +130,29 @@ describe("static meta.phases", () => {
     });
   });
 
+  it("resolves duplicate-const diamond alias chains in linear time and keeps mutable exports ignored", () => {
+    const lines: string[] = [];
+    for (let i = 0; i < 22; i += 1) lines.push(`const a${i} = a${i + 1}; const a${i} = a${i + 1};`);
+    lines.push(
+      'const a22 = { description: "Linear diamond.", profile: "standard", phases: [{ title: "done" }] };',
+      "export { a0 as meta };",
+      'throw new Error("must not execute");',
+    );
+    const diamond = fixture(lines.join("\n"));
+    expect(readWorkflowMeta(diamond)).toEqual({
+      description: "Linear diamond.",
+      profile: "standard",
+      phases: [{ title: "done" }],
+    });
+
+    const mutableExport = fixture('export let meta = { description: "Mutable.", profile: "standard" };\n');
+    expect(readWorkflowMeta(mutableExport)).toEqual({
+      description: "no description",
+      profile: "unclassified",
+      phases: [],
+    });
+  });
+
   it("discards the whole declaration when any entry is not literal", () => {
     const interpolated = fixture(
       'const x = "p"; export const meta = { description: "d.", phases: [{ title: `${x}lan` }] };\n',
