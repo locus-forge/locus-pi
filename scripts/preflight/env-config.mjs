@@ -80,7 +80,8 @@ function readFileSafe(filePath, root, maxBytes) {
   let fd;
   try {
     const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
-    fd = openSync(physicalPath, constants.O_RDONLY | noFollow);
+    const nonBlock = typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0;
+    fd = openSync(physicalPath, constants.O_RDONLY | noFollow | nonBlock);
     const stat = fstatSync(fd);
     if (!stat.isFile()) return fail("not-regular-file", `Not a regular file: ${filePath}`);
     if (stat.size > maxBytes)
@@ -201,11 +202,10 @@ export function resolveSavedWorkflowTarget(name, env) {
   throw new Error(`Workflow not found: ${name}`);
 }
 
-/** @param {string} raw @param {PreflightEnvOptions} env @returns {ResolvedTarget} */
-export function resolveWorkflowTargetInput(raw, env) {
-  if (hasNullByte(raw)) throw new Error("Workflow target contains a NUL byte");
-  const scriptLike = /\.mjs$/iu.test(raw) || /^[./\\]|\\/.test(raw) || raw.split("/").length > 2;
-  if (!scriptLike && isWorkflowSavedName(raw)) return resolveSavedWorkflowTarget(raw, env);
+/** Resolve a strictly project-confined scriptPath target (never falls back to saved/packaged names).
+ * @param {string} raw @param {PreflightEnvOptions} env @returns {ResolvedTarget} */
+export function resolveScriptPathTarget(raw, env) {
+  if (hasNullByte(raw) || !raw.trim()) throw new Error(`Invalid scriptPath: ${q(raw)}`);
   const root = path.resolve(env.projectRoot);
   return {
     kind: "scriptPath",
@@ -214,6 +214,14 @@ export function resolveWorkflowTargetInput(raw, env) {
     source: "project",
     allowedRoot: root,
   };
+}
+
+/** @param {string} raw @param {PreflightEnvOptions} env @returns {ResolvedTarget} */
+export function resolveWorkflowTargetInput(raw, env) {
+  if (hasNullByte(raw)) throw new Error("Workflow target contains a NUL byte");
+  const scriptLike = /\.mjs$/iu.test(raw) || /^[./\\]|\\/.test(raw) || raw.split("/").length > 2;
+  if (!scriptLike && isWorkflowSavedName(raw)) return resolveSavedWorkflowTarget(raw, env);
+  return resolveScriptPathTarget(raw, env);
 }
 
 /** @param {ResolvedTarget} parent @param {string} child @param {PreflightEnvOptions} env @returns {ResolvedTarget} */
@@ -290,7 +298,7 @@ export function loadModelRolesStateSync(opts) {
               typeof v === "string" ||
               (isObj(v) &&
                 typeof v.model === "string" &&
-                (v.thinking === undefined || THINKING_LEVELS.has(String(v.thinking))));
+                (v.thinking === undefined || (typeof v.thinking === "string" && THINKING_LEVELS.has(v.thinking))));
             if (!ok) throw new Error(`Invalid assignment for ${q(r)}`);
           }
         }

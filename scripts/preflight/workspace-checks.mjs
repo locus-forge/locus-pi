@@ -14,7 +14,7 @@ import {
   resolveOwnedChildTarget,
   resolvePackagedWorkflowTarget,
   resolveSavedWorkflowTarget,
-  resolveWorkflowTargetInput,
+  resolveScriptPathTarget,
 } from "./env-config.mjs";
 import { validateLocusJsonValue } from "./schema.mjs";
 
@@ -195,7 +195,7 @@ export function inspectPromptCalls(calls, file, emit) {
 function resolveChildRef(parent, kind, val, env) {
   if (kind === "child") return resolveOwnedChildTarget(parent, val, env);
   if (kind === "name") return resolveSavedWorkflowTarget(val, env);
-  return kind === "scriptPath" ? resolveWorkflowTargetInput(val, env) : resolvePackagedWorkflowTarget(val);
+  return kind === "scriptPath" ? resolveScriptPathTarget(val, env) : resolvePackagedWorkflowTarget(val);
 }
 
 /**
@@ -240,10 +240,10 @@ export function inspectInvokeCalls({
     if (inv.dynamicSpread) fDyn(`invokeWorkflow() dynamic spread (${inv.dynamicSpread}).`, inv.line);
     for (const unk of Object.keys(inv.fields))
       if (!INVOKE_ALLOWED.has(unk)) fErr("PF_CHILD_INVALID_INVOCATION", `Unknown field ${q(unk)}.`, inv.line);
-    const hasInput = Object.hasOwn(inv.fields, "input");
-    const hasInputValue = Object.hasOwn(inv.fields, "inputValue");
-    if (hasInput && hasInputValue) fErr("PF_CHILD_INPUT_MISMATCH", "input and inputValue conflict.", inv.line);
     const f = inv.fields;
+    const hasInput = Object.hasOwn(f, "input");
+    const hasInputValue = Object.hasOwn(f, "inputValue");
+    if (hasInput && hasInputValue) fErr("PF_CHILD_INPUT_MISMATCH", "input and inputValue conflict.", inv.line);
     /** @type {Array<["child" | "name" | "scriptPath" | "packageName", FieldVal | undefined]>} */
     const rawPairs = [
       ["child", f.child],

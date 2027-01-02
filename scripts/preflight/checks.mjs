@@ -31,7 +31,7 @@ const q = JSON.stringify;
 
 /** @typedef {import("./extract-ast.mjs").FieldVal} FieldVal */
 /** @typedef {{ severity: "error" | "warning" | "info", code: string, message: string, file?: string, line?: number, column?: number }} PreflightDiagnostic */
-/** @typedef {{ target: string, projectRoot?: string, cwd?: string, userHome?: string, modelRolesHome?: string, env?: NodeJS.ProcessEnv, input?: string, hasInputValue?: boolean, inputValue?: unknown, inspectChildren?: boolean, strictWarnings?: boolean, noOperator?: boolean }} PreflightOptions */
+/** @typedef {{ target: string, resolvedTarget?: import("./env-config.mjs").ResolvedTarget, projectRoot?: string, cwd?: string, userHome?: string, modelRolesHome?: string, env?: NodeJS.ProcessEnv, input?: string, hasInputValue?: boolean, inputValue?: unknown, inspectChildren?: boolean, strictWarnings?: boolean, noOperator?: boolean }} PreflightOptions */
 /** @typedef {{ modelRoles: ReturnType<typeof loadModelRolesStateSync>, agentCatalog: ReturnType<typeof loadAgentCatalogSync>, emit: (sev: "error" | "warning" | "info", code: string, msg: string, file?: string, line?: number, col?: number) => void }} CheckCtx */
 /** @typedef {{ kind: "concrete", provider: string, selector: string } | { kind: "inherit" } | { kind: "refused" } | { kind: "dynamic" }} TierOutcome */
 
@@ -96,8 +96,9 @@ function checkTier(ctx, f, file, line, orig) {
       ? ret(evalRole(raw, strict && !dReq, file, line, `${orig} modelRole`), agentDef)
       : refuse("PF_MODEL_OPTION_CONFLICT", `${orig}: modelRole must be string.`, agentDef);
   }
-  const first = agentDef?.model[0];
-  if (agentDef && first) {
+  if (!agentDef) return ret({ kind: "inherit" }, agentDef);
+  const first = agentDef.model[0];
+  if (first) {
     const leg = legacyNamespacedRoleToken(modelRoles, first);
     const agOrig = `agent ${q(agentDef.name)} frontmatter model`;
     if (leg !== undefined) {
@@ -213,25 +214,25 @@ export function runPreflight(options) {
 
   /** @param {"error" | "warning" | "info"} severity @param {string} code @param {string} message @param {string} [file] @param {number} [line] @param {number} [column] */
   const emit = (severity, code, message, file, line, column) => {
-    diagnostics.push({
-      severity,
-      code,
-      message,
+    const locFields = {
       ...(file !== undefined ? { file } : {}),
       ...(line !== undefined ? { line } : {}),
       ...(column !== undefined ? { column } : {}),
-    });
+    };
+    diagnostics.push({ severity, code, message, ...locFields });
   };
   const ctx = { modelRoles, agentCatalog, emit };
   if (modelRoles.configError) emit("error", "PF_MODEL_ROLES_CONFIG_ERROR", modelRoles.configError, modelRoles.path);
   for (const d of agentCatalog.diagnostics) emit("warning", "PF_AGENT_CATALOG_DIAGNOSTIC", d.message, d.filePath);
 
   /** @type {import("./env-config.mjs").ResolvedTarget | undefined} */
-  let rootTarget;
-  try {
-    rootTarget = resolveWorkflowTargetInput(options.target, envOpts);
-  } catch (e) {
-    emit("error", "PF_TARGET_NOT_FOUND", describeError(e));
+  let rootTarget = options.resolvedTarget;
+  if (!rootTarget) {
+    try {
+      rootTarget = resolveWorkflowTargetInput(options.target, envOpts);
+    } catch (e) {
+      emit("error", "PF_TARGET_NOT_FOUND", describeError(e));
+    }
   }
 
   /** @param {import("./env-config.mjs").ResolvedTarget} target @param {number} depth @param {Array<{ physicalPath: string, sha256: string }>} ancestry */
@@ -315,41 +316,37 @@ export function runPreflight(options) {
         fDyn(`agent() ask dynamic (${c.fields.ask.expr}).`, c.line);
       const { tier, agentDef } = checkTier(ctx, c.fields, file, c.line, "agent()");
       if (agentDef?.readOnly)
-        fWarn(
-          "PF_AGENT_READONLY_IGNORED",
-          `Agent ${q(agentDef.name)} readOnly ignored; children receive ["*"].`,
-          c.line,
-        );
+        fWarn("PF_AGENT_READONLY_IGNORED", `Agent ${q(agentDef.name)} readOnly ignored; children get ["*"].`, c.line);
       if (isSet("schema")) {
+        if (c.schemaSpec && !c.schemaSpec.ok) fErr("PF_AGENT_SCHEMA_INVALID", c.schemaSpec.error, c.line);
+        else if (c.schemaSpec?.ok) {
+          try {
+            normalizeLocusJsonSchema(c.schemaSpec.value);
+          } catch (e) {
+            fErr("PF_AGENT_SCHEMA_INVALID", describeError(e), c.line);
+          }
+        }
+        const need = 'needs "openai-codex"';
         if (tier.kind === "concrete" && tier.provider !== "openai-codex")
-          fErr(
-            "PF_SCHEMA_PROVIDER_UNSUPPORTED",
-            `agent({ schema }) resolved to ${q(tier.selector)}; requires "openai-codex".`,
-            c.line,
-          );
+          fErr("PF_SCHEMA_PROVIDER_UNSUPPORTED", `agent({ schema }) -> ${q(tier.selector)}; ${need}.`, c.line);
         else if (tier.kind === "inherit")
           fWarn(
             "PF_SCHEMA_PROVIDER_INHERITED",
-            'agent({ schema }) inherits model; runtime requires "openai-codex" (openai-codex-responses).',
+            `agent({ schema }) inherits model; runtime ${need} (openai-codex-responses).`,
             c.line,
           );
       }
     }
     checkFusionCalls(ctx, ast.fusionCalls, file);
     inspectPromptCalls(ast.promptFileCalls, file, emit);
-    inspectWorkspaceRequirements({
-      projectRoot,
-      file,
-      workspaceCalls: ast.workspaceCalls,
-      agentCalls: ast.agentCalls,
-      emit,
-    });
+    const { workspaceCalls, agentCalls, invokeWorkflowCalls: calls } = ast;
+    inspectWorkspaceRequirements({ projectRoot, file, workspaceCalls, agentCalls, emit });
     inspectInvokeCalls({
       target,
       file,
       depth,
       nextAnc,
-      calls: ast.invokeWorkflowCalls,
+      calls,
       envOpts,
       inspectChildren,
       inspectChild: inspectWorkflow,
@@ -370,23 +367,21 @@ export function runPreflight(options) {
     .filter((e) => e.assignment)
     .map((e) => e.role)
     .sort((a, b) => a.localeCompare(b));
+  const targetInfo = rootTarget
+    ? { ref: rootTarget.ref, kind: rootTarget.kind, source: rootTarget.source, path: rootTarget.path }
+    : { ref: options.target, kind: "unknown", source: "unknown", path: null };
+  const catalogNames = [...agentCatalog.definitions.keys()].sort((a, b) => a.localeCompare(b));
+  const roleInfo = { source: modelRoles.source, path: modelRoles.path, exists: modelRoles.exists, assignedRoles };
+  const agentInfo = {
+    searchedDirs: agentCatalog.searchedDirs,
+    count: agentCatalog.definitions.size,
+    names: catalogNames,
+  };
   return {
     ok: counts.errors === 0 && (!strictWarnings || counts.warnings === 0),
-    target: rootTarget
-      ? { ref: rootTarget.ref, kind: rootTarget.kind, source: rootTarget.source, path: rootTarget.path }
-      : { ref: options.target, kind: "unknown", source: "unknown", path: null },
+    target: targetInfo,
     inspectedFiles,
-    environment: {
-      projectRoot,
-      cwd,
-      userHome,
-      modelRoles: { source: modelRoles.source, path: modelRoles.path, exists: modelRoles.exists, assignedRoles },
-      agentCatalog: {
-        searchedDirs: agentCatalog.searchedDirs,
-        count: agentCatalog.definitions.size,
-        names: [...agentCatalog.definitions.keys()].sort((a, b) => a.localeCompare(b)),
-      },
-    },
+    environment: { projectRoot, cwd, userHome, modelRoles: roleInfo, agentCatalog: agentInfo },
     counts,
     diagnostics,
   };

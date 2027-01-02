@@ -121,6 +121,11 @@ describe("preflight model roles and packaged workflows", () => {
     expect(coldBatch.summary.ready).toBe(5);
 
     writeRolesConfig(fx.modelRolesHome, { version: 1, roles: { smol: "openai/gpt-5-mini" } });
+    // Shadow packaged live-smoke with broken project workflow: --all-packaged must still inspect packaged live-smoke.
+    writeFile(
+      path.join(fx.projectRoot, ".locus-pi", "workflows", "live-smoke.workflow.mjs"),
+      "export default async function broken( {\n",
+    );
     const readyRes = executeCli([
       "--all-packaged",
       "--json",
@@ -136,20 +141,28 @@ describe("preflight model roles and packaged workflows", () => {
     expect(readyBatch.summary.total).toBe(13);
     expect(readyBatch.summary.ready).toBe(13);
     expect(readyBatch.summary.failed).toBe(0);
+    const liveSmoke = readyBatch.reports.find((r: { target: { ref: string } }) => r.target.ref === "live-smoke");
+    expect(liveSmoke?.target.source).toBe("package");
+    expect(liveSmoke?.ok).toBe(true);
   });
 
-  it("fails closed on malformed role assignments (including default agent role), option conflicts, and pi/* in workflow source", () => {
+  it("fails closed on malformed role assignments (only named agent without model consults roles.agent), option conflicts, non-string thinking, and pi/* in workflow source", () => {
     const fx = createFixture();
     writeRolesConfig(fx.modelRolesHome, {
       version: 1,
       roles: { smol: "deepseek-v4-flash", agent: "bad-default-agent" },
     });
+    writeFile(
+      path.join(fx.projectRoot, ".agents", "agents", "plain.md"),
+      "---\nname: plain\ndescription: Agent without frontmatter model\n---\nPrompt\n",
+    );
     const wfPath = path.join(fx.projectRoot, "conflicts.workflow.mjs");
     writeFile(
       wfPath,
       [
         "export default async function (dsl) {",
         '  await dsl.agent("bare");',
+        '  await dsl.agent("named-no-model", { agent: "plain" });',
         '  await dsl.agent("opt-malformed", { modelRole: "smol" });',
         '  await dsl.agent("req-no-role", { requireModelRole: true });',
         '  await dsl.agent("req-and-model", { model: "openai/gpt-5", modelRole: "slow", requireModelRole: true });',
@@ -170,6 +183,7 @@ describe("preflight model roles and packaged workflows", () => {
     });
     expect(report.ok).toBe(false);
     const codes = report.diagnostics.map((d) => d.code);
+    // Bare agent() short-circuits to inherit (model.ts:134); named agent without frontmatter model + smol fail closed.
     expect(codes.filter((c) => c === "PF_ROLE_MALFORMED_ASSIGNMENT")).toHaveLength(2);
     expect(codes.filter((c) => c === "PF_MODEL_OPTION_CONFLICT")).toHaveLength(3);
     expect(codes.filter((c) => c === "PF_MODEL_SELECTOR_INVALID")).toHaveLength(2);
@@ -179,6 +193,31 @@ describe("preflight model roles and packaged workflows", () => {
       ),
     ).toBe(true);
     expect(codes).toContain("PF_ROLE_OPTIONAL_UNASSIGNED");
+
+    const bareOnly = path.join(fx.projectRoot, "bare-only.workflow.mjs");
+    writeFile(bareOnly, 'export default async (dsl) => { await dsl.agent("bare"); };\n');
+    const bareOk = runPreflight({
+      target: "bare-only.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(bareOk.ok).toBe(true);
+
+    writeRolesConfig(fx.modelRolesHome, {
+      version: 1,
+      roles: { smol: { model: "openai/gpt-5", thinking: ["high"] } },
+    });
+    const badThinking = runPreflight({
+      target: "bare-only.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(badThinking.ok).toBe(false);
+    expect(badThinking.diagnostics.some((d) => d.code === "PF_MODEL_ROLES_CONFIG_ERROR")).toBe(true);
 
     const warnOnlyPath = path.join(fx.projectRoot, "warn-only.workflow.mjs");
     writeRolesConfig(fx.modelRolesHome, { version: 1, roles: {} });
@@ -291,10 +330,24 @@ describe("preflight agent catalog, schema provider gate, and fusion checks", () 
     expect(report.diagnostics.filter((d) => d.code === "PF_SCHEMA_PROVIDER_INHERITED")).toHaveLength(1);
 
     writeRolesConfig(fx.modelRolesHome, { version: 1, roles: { agent: "anthropic/claude-sonnet-4" } });
+    writeFile(
+      path.join(fx.projectRoot, ".agents", "agents", "nomodel.md"),
+      "---\nname: nomodel\ndescription: Inherits default agent role\n---\nBody\n",
+    );
     const bareSchemaPath = path.join(fx.projectRoot, "bare-schema.workflow.mjs");
     writeFile(
       bareSchemaPath,
-      'export default async (dsl) => { await dsl.agent("bare", { schema: { type: "string" } }); };\n',
+      [
+        'const FROZEN = Object.freeze({ type: "string" });',
+        'const BASE = { type: "string" };',
+        "const CHAINED = BASE;",
+        "export default async (dsl) => {",
+        '  await dsl.agent("bare", { schema: { type: "string" } });',
+        '  await dsl.agent("named-default-role", { agent: "nomodel", schema: { type: "string" } });',
+        '  await dsl.agent("frozen-schema", { model: "openai-codex/gpt-5.3-codex", schema: FROZEN });',
+        '  await dsl.agent("chained-schema", { model: "openai-codex/gpt-5.3-codex", schema: CHAINED });',
+        "};",
+      ].join("\n"),
     );
     const bareReport = runPreflight({
       target: "bare-schema.workflow.mjs",
@@ -304,10 +357,12 @@ describe("preflight agent catalog, schema provider gate, and fusion checks", () 
       env: {},
     });
     expect(bareReport.ok).toBe(false);
-    expect(bareReport.diagnostics.some((d) => d.code === "PF_SCHEMA_PROVIDER_UNSUPPORTED")).toBe(true);
+    expect(bareReport.diagnostics.filter((d) => d.code === "PF_SCHEMA_PROVIDER_INHERITED")).toHaveLength(1);
+    expect(bareReport.diagnostics.filter((d) => d.code === "PF_SCHEMA_PROVIDER_UNSUPPORTED")).toHaveLength(1);
+    expect(bareReport.diagnostics.filter((d) => d.code === "PF_AGENT_SCHEMA_INVALID")).toHaveLength(2);
   });
 
-  it("rejects Fusion tool-free legs whose agent profile requires evidence", () => {
+  it("rejects Fusion tool-free legs whose agent profile requires evidence and treats spread members as dynamic", () => {
     const fx = createFixture();
     writeFile(
       path.join(fx.projectRoot, ".agents", "agents", "ev-agent.md"),
@@ -346,5 +401,25 @@ describe("preflight agent catalog, schema provider gate, and fusion checks", () 
     });
     expect(report.ok).toBe(false);
     expect(report.diagnostics.some((d) => d.code === "PF_FUSION_EVIDENCE_CONFLICT")).toBe(true);
+
+    const spreadPath = path.join(fx.projectRoot, "fusion-spread.workflow.mjs");
+    writeFile(
+      spreadPath,
+      [
+        "export default async function (dsl, input) {",
+        '  await dsl.fusion("dyn", { members: [...input], judge: { model: "openai/gpt-5-mini" } });',
+        "}",
+      ].join("\n"),
+    );
+    const spreadReport = runPreflight({
+      target: "fusion-spread.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(spreadReport.ok).toBe(true);
+    expect(spreadReport.diagnostics.some((d) => d.code === "PF_DYNAMIC_UNVERIFIED")).toBe(true);
+    expect(spreadReport.diagnostics.some((d) => d.code === "PF_MODEL_OPTION_CONFLICT")).toBe(false);
   });
 });

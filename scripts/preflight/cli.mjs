@@ -266,7 +266,7 @@ export function executeCli(argv) {
 
   if (args.allPackaged) {
     const targets = listAllPackagedWorkflows();
-    const reports = targets.map((t) => runPreflight({ ...baseOptions, target: t.ref }));
+    const reports = targets.map((t) => runPreflight({ ...baseOptions, target: t.ref, resolvedTarget: t }));
     const summary = {
       total: reports.length,
       ready: reports.filter((r) => r.ok).length,

@@ -26,15 +26,18 @@ export function graphemeLength(value) {
   return n;
 }
 
+const isJsonPrimitive = (/** @type {unknown} */ v) =>
+  v === null || typeof v === "boolean" || typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
+
 /** @param {unknown} v @returns {string} */
 export function canonicalJson(v) {
   if (v === null || typeof v === "boolean" || typeof v === "string") return q(v);
-  if (typeof v === "number") return q(Object.is(v, -0) ? 0 : v);
+  if (typeof v === "number") return Number.isFinite(v) ? q(Object.is(v, -0) ? 0 : v) : "<non-json>";
   if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
-  const r = /** @type {Record<string, unknown>} */ (v);
-  return `{${Object.keys(r)
+  if (!isPlainObject(v)) return "<non-json>";
+  return `{${Object.keys(v)
     .sort()
-    .map((k) => `${q(k)}:${canonicalJson(r[k])}`)
+    .map((k) => `${q(k)}:${canonicalJson(v[k])}`)
     .join(",")}}`;
 }
 
@@ -84,13 +87,13 @@ export function normalizeLocusJsonSchema(schema) {
       const bad =
         !Array.isArray(vals) ||
         vals.length === 0 ||
-        vals.some((v) => (v !== null && typeof v === "object") || (typeof v === "number" && !Number.isFinite(v))) ||
+        vals.some((v) => !isJsonPrimitive(v)) ||
         new Set(vals.map(canonicalJson)).size !== vals.length;
       if (bad) fail(`${at}.enum`, "enum must contain distinct JSON primitives");
     }
     if (type === "array" && Object.hasOwn(node, "items")) check(node.items, `${at}.items`);
     if (type === "object") {
-      const props = node.properties === undefined ? {} : node.properties;
+      const props = Object.hasOwn(node, "properties") ? node.properties : {};
       if (!isPlainObject(props)) fail(`${at}.properties`, "expected an object");
       for (const [k, child] of Object.entries(props)) check(child, `${at}.properties[${q(k)}]`);
       if (Object.hasOwn(node, "required")) {
@@ -121,6 +124,13 @@ export function validateLocusJsonValue(schema, value) {
     if (typeof lo === "number" && n < lo) errors.push(`${at}: ${lbl} ${n} < ${lo}`);
     if (typeof hi === "number" && n > hi) errors.push(`${at}: ${lbl} ${n} > ${hi}`);
   };
+  /** @param {unknown} v @param {string} at */
+  function checkJsonData(v, at) {
+    if (isJsonPrimitive(v)) return;
+    if (Array.isArray(v)) return void v.forEach((el, i) => checkJsonData(el, `${at}/${i}`));
+    if (isPlainObject(v)) return void Object.entries(v).forEach(([k, c]) => checkJsonData(c, `${at}/${k}`));
+    errors.push(`${at || "$"}: must be valid JSON (got ${v === undefined ? "undefined" : typeof v})`);
+  }
   /** @param {Record<string, unknown>} node @param {unknown} val @param {string} at */
   function visit(node, val, at) {
     const [type, p] = [String(node.type), at || "$"];
@@ -139,7 +149,7 @@ export function validateLocusJsonValue(schema, value) {
       range(val.length, node.minItems, node.maxItems, "array length", p);
       if (isPlainObject(node.items)) {
         val.forEach((el, i) => visit(/** @type {Record<string, unknown>} */ (node.items), el, `${at}/${i}`));
-      }
+      } else val.forEach((el, i) => checkJsonData(el, `${at}/${i}`));
     } else if (type === "object") {
       if (!isPlainObject(val)) return void errors.push(`${p}: must be object`);
       const props = isPlainObject(node.properties) ? node.properties : {};
@@ -151,7 +161,7 @@ export function validateLocusJsonValue(schema, value) {
           visit(/** @type {Record<string, unknown>} */ (props[k]), child, `${at}/${k}`);
         } else if (node.additionalProperties === false) {
           errors.push(`${at}/${k}: additional property ${q(k)} is not allowed`);
-        }
+        } else checkJsonData(child, `${at}/${k}`);
       }
     }
     if (Array.isArray(node.enum) && !node.enum.some((a) => canonicalJson(a) === canonicalJson(val))) {
@@ -317,4 +327,55 @@ export function decodeJsEscape(seq) {
   const hx = /^(?:u([0-9a-f]{4})|x([0-9a-f]{2}))$/iu.exec(b);
   if (hx) return String.fromCharCode(Number.parseInt(hx[1] ?? hx[2] ?? "0", 16));
   return /^[\n\r\u2028\u2029]+$/.test(b) ? "" : b;
+}
+
+/** @typedef {import("@ast-grep/napi").SgNode} SgNode */
+const AST_PUNCT = new Set(["{", "}", "[", "]", "(", ")", ",", "comment"]);
+const NESTED_PAT = new Set(["formal_parameters", "array_pattern", "object_pattern", "rest_pattern"]);
+export const nonPunct = (/** @type {SgNode} */ n) => n.children().filter((c) => !AST_PUNCT.has(String(c.kind())));
+
+/** @param {SgNode | null | undefined} node */
+export function unwrapParens(node) {
+  let cur = node ?? undefined;
+  while (cur?.kind() === "parenthesized_expression") cur = nonPunct(cur)[0];
+  return cur;
+}
+
+/** @param {SgNode | null | undefined} n */
+export function staticString(n) {
+  if (!n || (n.kind() !== "string" && n.kind() !== "template_string")) return undefined;
+  let out = "";
+  for (const ch of n.children()) {
+    const ck = ch.kind();
+    if (ck === "string_fragment")
+      out += n.kind() === "template_string" ? ch.text().replace(/\r\n?/gu, "\n") : ch.text();
+    else if (ck === "escape_sequence") out += decodeJsEscape(ch.text());
+    else if (ck === "template_substitution") return undefined;
+  }
+  return out;
+}
+
+/** @param {SgNode | null | undefined} n */
+export function staticKey(n) {
+  if (!n || n.kind() === "computed_property_name") return undefined;
+  if (n.kind() === "string") return staticString(n);
+  if (n.kind() === "number") {
+    const v = Number(n.text().replaceAll("_", ""));
+    return Number.isFinite(v) ? String(v) : undefined;
+  }
+  return n.text().replace(/\\u(?:\{[0-9a-f]+\}|[0-9a-f]{4})/giu, decodeJsEscape);
+}
+
+/** @param {SgNode} m */
+export const memberKey = (m) =>
+  m.kind() === "pair" ? staticKey(m.field("key")) : m.kind() === "shorthand_property_identifier" ? m.text() : undefined;
+
+/** @param {SgNode | null | undefined} pat @returns {SgNode[]} */
+export function patternIds(pat) {
+  if (!pat) return [];
+  const k = String(pat.kind());
+  if (k === "identifier" || k === "shorthand_property_identifier_pattern" || k === "undefined") return [pat];
+  if (k === "assignment_pattern" || k === "object_assignment_pattern") return patternIds(pat.field("left"));
+  if (k === "pair_pattern") return patternIds(pat.field("value"));
+  return NESTED_PAT.has(k) ? pat.children().flatMap(patternIds) : [];
 }

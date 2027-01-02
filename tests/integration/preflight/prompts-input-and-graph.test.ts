@@ -69,7 +69,7 @@ describe("preflight promptFile confinement and template variable checks", () => 
     expect(report.diagnostics.filter((d) => d.code === "PF_PROMPT_PATH_INVALID")).toHaveLength(7);
   });
 
-  it("validates strict {{VAR}} matching and flags dynamic paths/vars as info", () => {
+  it("validates strict {{VAR}} matching, undefined vars argument, and flags dynamic paths/vars as info", () => {
     const fx = createFixture();
     const wfDir = path.join(fx.projectRoot, "wf");
     writeFile(path.join(wfDir, "review.prompt.md"), "Check {{TARGET_FILE}} for {{RULE_1}}.\n");
@@ -79,6 +79,7 @@ describe("preflight promptFile confinement and template variable checks", () => 
         "export default async function (dsl, input) {",
         '  dsl.promptFile("review.prompt.md", { TARGET_FILE: "a.ts", RULE_1: "ok" });',
         '  dsl.promptFile("review.prompt.md", { TARGET_FILE: "a.ts", EXTRA: "x" });',
+        '  dsl.promptFile("review.prompt.md", undefined);',
         "  dsl.promptFile(input, { TARGET_FILE: input });",
         '  dsl.promptFile("review.prompt.md", input);',
         "}",
@@ -93,20 +94,20 @@ describe("preflight promptFile confinement and template variable checks", () => 
       env: {},
     });
     expect(report.ok).toBe(false);
-    expect(report.diagnostics.filter((d) => d.code === "PF_PROMPT_VAR_MISSING")).toHaveLength(1);
+    expect(report.diagnostics.filter((d) => d.code === "PF_PROMPT_VAR_MISSING")).toHaveLength(3);
     expect(report.diagnostics.filter((d) => d.code === "PF_PROMPT_VAR_UNUSED")).toHaveLength(1);
     expect(report.diagnostics.filter((d) => d.code === "PF_DYNAMIC_UNVERIFIED")).toHaveLength(2);
   });
 });
 
-describe("preflight meta.inputSchema, grapheme lengths, and TASK_PLAN_REFS", () => {
-  it("extracts top-level frozen const schema, validates grapheme length and JSON subset constraints", () => {
+describe("preflight meta.inputSchema, grapheme lengths, undefined hardening, and TASK_PLAN_REFS", () => {
+  it("accepts one top-level literal const schema, rejects Object.freeze/chained const/undefined, and checks grapheme lengths", () => {
     const fx = createFixture();
     const wfPath = path.join(fx.projectRoot, "typed.workflow.mjs");
     writeFile(
       wfPath,
       [
-        "const INPUT_SCHEMA = Object.freeze({",
+        "const INPUT_SCHEMA = {",
         '  type: "object",',
         "  additionalProperties: false,",
         '  required: ["icon", "count"],',
@@ -114,7 +115,7 @@ describe("preflight meta.inputSchema, grapheme lengths, and TASK_PLAN_REFS", () 
         '    icon: { type: "string", minLength: 1, maxLength: 1 },',
         '    count: { type: "integer", minimum: 1 },',
         "  },",
-        "});",
+        "};",
         'export const meta = { name: "typed", inputSchema: INPUT_SCHEMA };',
         'export default async (dsl) => { await dsl.agent("ok", { model: "openai/gpt-5" }); };',
       ].join("\n"),
@@ -155,6 +156,34 @@ describe("preflight meta.inputSchema, grapheme lengths, and TASK_PLAN_REFS", () 
     });
     expect(conflict.ok).toBe(false);
     expect(conflict.diagnostics.some((d) => d.code === "PF_INPUT_CONFLICT")).toBe(true);
+
+    // Runtime parity (workflow-source-structured.ts:81-101): reject Object.freeze, chained consts, and undefined in schema.
+    for (const [name, src] of [
+      [
+        "frozen.workflow.mjs",
+        'const S = Object.freeze({ type: "object" });\nexport const meta = { inputSchema: S };\n',
+      ],
+      [
+        "chained.workflow.mjs",
+        'const A = { type: "object" };\nconst B = A;\nexport const meta = { inputSchema: B };\n',
+      ],
+      ["undef-enum.workflow.mjs", 'export const meta = { inputSchema: { type: "string", enum: [undefined] } };\n'],
+      ["undef-prop.workflow.mjs", 'export const meta = { inputSchema: { type: "object", properties: undefined } };\n'],
+    ] as const) {
+      writeFile(path.join(fx.projectRoot, name), `${src}export default async () => {};\n`);
+      const res = runPreflight({
+        target: name,
+        projectRoot: fx.projectRoot,
+        userHome: fx.userHome,
+        modelRolesHome: fx.modelRolesHome,
+        env: {},
+      });
+      expect(res.ok, name).toBe(false);
+      expect(
+        res.diagnostics.some((d) => d.code === "PF_INPUT_SCHEMA_INVALID"),
+        name,
+      ).toBe(true);
+    }
   });
 
   it("enforces non-empty --input on packaged task/plan strictly when source === package && kind === name", () => {
@@ -308,5 +337,69 @@ describe("preflight invokeWorkflow child graph contract", () => {
     });
     expect(selfCycle.ok).toBe(false);
     expect(selfCycle.diagnostics.some((d) => d.code === "PF_CHILD_CYCLE")).toBe(true);
+  });
+
+  it("handles explicit undefined options, rejects undefined in JSON inputValue, and confines invokeWorkflow scriptPath to projectRoot", () => {
+    const fx = createFixture();
+    writeFile(
+      path.join(fx.modelRolesHome, "model-roles", "config.json"),
+      JSON.stringify({ version: 1, roles: { smol: "openai/gpt-5-mini" } }),
+    );
+    writeFile(
+      path.join(fx.projectRoot, "undef-ok.workflow.mjs"),
+      [
+        "export default async function (dsl) {",
+        '  await dsl.agent("a", { model: undefined, modelRole: "smol", requireModelRole: true });',
+        '  await dsl.agent("b", { model: "openai/gpt-5", workspaceHandle: undefined, attempts: 2 });',
+        '  await dsl.invokeWorkflow({ child: undefined, packageName: "live-smoke", keys: ["k"], key: "k" });',
+        "}",
+      ].join("\n"),
+    );
+    const ok = runPreflight({
+      target: "undef-ok.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(ok.ok).toBe(true);
+
+    writeFile(
+      path.join(fx.projectRoot, "typed-child.workflow.mjs"),
+      'export const meta = { inputSchema: { type: "object" } };\nexport default async () => {};\n',
+    );
+    writeFile(
+      path.join(fx.projectRoot, "undef-json.workflow.mjs"),
+      [
+        "export default async function (dsl) {",
+        '  await dsl.invokeWorkflow({ scriptPath: "typed-child.workflow.mjs", inputValue: { a: undefined }, keys: ["a", "b"], key: "a" });',
+        '  await dsl.invokeWorkflow({ scriptPath: "typed-child.workflow.mjs", inputValue: undefined, keys: ["a", "b"], key: "b" });',
+        "}",
+      ].join("\n"),
+    );
+    const badJson = runPreflight({
+      target: "undef-json.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(badJson.ok).toBe(false);
+    expect(badJson.diagnostics.filter((d) => d.code === "PF_CHILD_INPUT_MISMATCH")).toHaveLength(2);
+
+    // scriptPath must NOT fall back to saved/packaged workflow names like "live-smoke".
+    writeFile(
+      path.join(fx.projectRoot, "bad-script-path.workflow.mjs"),
+      'export default async (dsl) => { await dsl.invokeWorkflow({ scriptPath: "live-smoke", keys: ["a"], key: "a" }); };\n',
+    );
+    const badSp = runPreflight({
+      target: "bad-script-path.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(badSp.ok).toBe(false);
+    expect(badSp.diagnostics.some((d) => d.code === "PF_CHILD_TARGET_NOT_FOUND")).toBe(true);
   });
 });

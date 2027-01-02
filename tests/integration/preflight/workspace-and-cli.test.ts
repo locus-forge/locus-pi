@@ -281,4 +281,100 @@ describe("preflight --no-operator, size boundaries, syntax errors, and CLI contr
 
     expect(sanitizeMarkdownCell("a|b\r\nc\x00\x07d")).toBe("a&#124;b cd");
   });
+
+  it("isolates non-DSL parameters, bounds 26-layer diamond const expansion, and rejects POSIX FIFOs without hanging", () => {
+    const fx = createFixture();
+    // Defect #3: 2nd parameter `input` must never share DSL parameter binding id.
+    writeFile(
+      path.join(fx.projectRoot, "non-dsl-param.workflow.mjs"),
+      [
+        "export default async function (dsl, input) {",
+        '  input.agent("not-dsl", { model: "invalid" });',
+        "  const { workspace } = input;",
+        '  workspace("x", "no-such-ref");',
+        '  await dsl.agent("real", { model: "openai/gpt-5" });',
+        "}",
+      ].join("\n"),
+    );
+    const paramRes = runPreflight({
+      target: "non-dsl-param.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(paramRes.ok).toBe(true);
+    expect(paramRes.counts.errors).toBe(0);
+
+    // Defect #2: 26-layer diamond const DAG must bail out cleanly well under 1 second.
+    const layers = ["const a0 = { v: 1 };"];
+    for (let i = 1; i <= 26; i += 1) layers.push(`const a${i} = { x: a${i - 1}, y: a${i - 1} };`);
+    writeFile(
+      path.join(fx.projectRoot, "diamond.workflow.mjs"),
+      [
+        ...layers,
+        "export default async function (dsl) {",
+        '  await dsl.agent("boom", { model: "openai/gpt-5", label: a26 });',
+        "}",
+      ].join("\n"),
+    );
+    const t0 = Date.now();
+    const diamond = runPreflight({
+      target: "diamond.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(diamond.ok).toBe(true);
+
+    // Defect #1: POSIX FIFOs must fail immediately with O_NONBLOCK instead of hanging.
+    if (process.platform !== "win32") {
+      const wfFifo = path.join(fx.projectRoot, "pipe.workflow.mjs");
+      const promptFifo = path.join(fx.projectRoot, "pipe.prompt.md");
+      const jsonFifo = path.join(fx.projectRoot, "pipe.json");
+      const mk = spawnSync("mkfifo", [wfFifo, promptFifo, jsonFifo], { encoding: "utf8" });
+      if (mk.status === 0) {
+        const tPipe = Date.now();
+        const wfRes = runPreflight({
+          target: "pipe.workflow.mjs",
+          projectRoot: fx.projectRoot,
+          userHome: fx.userHome,
+          modelRolesHome: fx.modelRolesHome,
+          env: {},
+        });
+        expect(wfRes.ok).toBe(false);
+        expect(wfRes.diagnostics.some((d) => d.code === "PF_TARGET_INVALID")).toBe(true);
+
+        writeFile(
+          path.join(fx.projectRoot, "reads-pipe.workflow.mjs"),
+          'export default async (dsl) => { dsl.promptFile("pipe.prompt.md"); };\n',
+        );
+        const promptRes = runPreflight({
+          target: "reads-pipe.workflow.mjs",
+          projectRoot: fx.projectRoot,
+          userHome: fx.userHome,
+          modelRolesHome: fx.modelRolesHome,
+          env: {},
+        });
+        expect(promptRes.ok).toBe(false);
+        expect(promptRes.diagnostics.some((d) => d.code === "PF_PROMPT_PATH_INVALID")).toBe(true);
+
+        const cliRes = runCli([
+          "live-smoke",
+          "--input-json-file",
+          jsonFifo,
+          "--project-root",
+          fx.projectRoot,
+          "--user-home",
+          fx.userHome,
+          "--model-roles-home",
+          fx.modelRolesHome,
+        ]);
+        expect(cliRes.status).toBe(2);
+        expect(Date.now() - tPipe).toBeLessThan(2000);
+      }
+    }
+  });
 });
