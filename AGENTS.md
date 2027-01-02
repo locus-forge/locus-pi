@@ -95,7 +95,7 @@ allowlist.
 - Run `npm run check:fast` for the local inner loop.
 - Run `npm run check` for the full deterministic repository checks. Automatic
   checks on `dev` run `check:fast` and `check:release`. Pull requests also check
-  branch policy and directory sizes. GitHub runs the full suite on `main` and during stable publication.
+  branch policy and directory sizes. GitHub runs the full suite on `main` and during stable and preview publication.
 - Run `npm run check:push` before opening or updating a pull request; it checks
   directory sizes, runs the Locus line ratchet when installed, and verifies
   a dry-run package. The installed pre-push hook runs this command. See the [CI guide](scripts/README.md#ci-gates)

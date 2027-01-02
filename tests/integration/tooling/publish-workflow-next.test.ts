@@ -71,8 +71,6 @@ describe.skipIf(process.platform === "win32")("publish.yml next preview offline 
     }
     expect(steps.find((step) => step.uses?.startsWith("actions/setup-node@"))?.with).toEqual({
       "node-version": "22.19.0",
-      cache: "npm",
-      "cache-dependency-path": "dev-source/package-lock.json",
     });
     expect(steps.some((step) => step.uses?.startsWith("actions/upload-artifact@"))).toBe(false);
     const commands = steps.filter((step) => step.run);

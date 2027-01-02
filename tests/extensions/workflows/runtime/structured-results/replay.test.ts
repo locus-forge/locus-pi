@@ -27,6 +27,7 @@ async function resume(
     covered: true,
     inputSha256: "c".repeat(64),
   },
+  hostVersion = VERSION,
 ) {
   const root = mkdtempSync(path.join(tmpdir(), "structured-replay-"));
   let calls = 0;
@@ -35,7 +36,7 @@ async function resume(
   const runtime = createWorkflowRuntime({
     runId: "resume",
     replaySourceRunId: "source",
-    structuredReplayHostVersion: async () => VERSION,
+    structuredReplayHostVersion: async () => hostVersion,
     structuredSourceIdentity: identity,
     replay: createWorkflowReplayController({ runDir: root, recorded }),
     agentRunner: async () => {
@@ -69,6 +70,23 @@ describe("immutable committed v4 replay on existing record owner", () => {
     expect(result.error).toBeUndefined();
     expect(result.value).toBe("known");
     expect(result.calls).toBe(0);
+  });
+  it("requires Pi 1.8.0 or later to replay structured results without a new child", async () => {
+    const options = { schema: { type: "null" } };
+    const first = await structuredSdk(options, [rawTurn(['{"value":null}'])]);
+    expect(first.error).toBeUndefined();
+    for (const version of ["1.7.9", "1.8.0-rc.1"]) {
+      const result = await resume(first.replayRecord, options, undefined, version);
+      expect(result.error, version).toMatchObject({ message: expect.stringContaining("Pi >=1.8.0") });
+      expect(result.calls).toBe(0);
+    }
+    for (const version of ["1.8.0", "1.8.0+build", "2.0.0"]) {
+      expect(await resume(first.replayRecord, options, undefined, version), version).toEqual({
+        value: null,
+        error: undefined,
+        calls: 0,
+      });
+    }
   });
   it.each(["codex-responses-v1", "codex-responses-v2"])(
     "refuses unproven old observer receipt %s",
@@ -193,7 +211,7 @@ it.each(["old-observer", "missing-receipt", "host-version", "schema"] as const)(
         replaySourceRunId: "source",
         replay,
         structuredSourceIdentity: { covered: true, sha256: "a".repeat(64), inputSha256: "c".repeat(64) },
-        structuredReplayHostVersion: async () => (mode === "host-version" ? "0.84.3" : "1.0.0"),
+        structuredReplayHostVersion: async () => (mode === "host-version" ? "0.84.3" : "1.8.0"),
         agentRunner: async (req) => {
           calls++;
           return completed(req, "FRESH");
