@@ -49,6 +49,7 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
    *  agent host and the workflow runtime arm deadlines through it, so it sits at the lowest
    *  layer either of them can reach. */
   runtime: [
+    "background-run-registry",
     "session-core",
     "artifacts",
     "event-bus",
@@ -90,6 +91,8 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
     "output-acceptance/agent-output-admission",
     "output-acceptance/agent-output-contract",
     "ui/fleet-menu",
+    "ui/fleet-progress",
+    "ui/tool-card-primitives",
   ],
 };
 
@@ -98,6 +101,9 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
 // ---------------------------------------------------------------------------
 
 const WORKFLOW_READ_FACADE = "extensions/workflows/run/run-read.ts";
+/** Rule 8 grants access to one exact target, never its directory or its siblings. */
+export const ALLOWED_CROSS_FEATURE_IMPORTS = [{ from: "extensions/agents", target: WORKFLOW_READ_FACADE }] as const;
+
 const WORKFLOW_LOCATION_FACADE = "extensions/workflows/runtime/workflow-output.ts";
 const WORKFLOW_AGENT_BRIDGE_FACADE = "extensions/workflows/runtime/agent/bridge.ts";
 
@@ -171,6 +177,12 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
     owner: "extensions/model",
     facade: "extensions/model/index.ts",
     reason: "Selector choices and capability labels are model-extension presentation, not shared routing policy.",
+  },
+  {
+    module: "extensions/workflows/runtime/scripts/input-identity.ts",
+    owner: "extensions/workflows",
+    facade: WORKFLOW_READ_FACADE,
+    reason: "Durable launch identities belong to workflow persistence and stay outside inline input validation.",
   },
   {
     module: "extensions/workflows/runtime/dsl/input.ts",
@@ -321,14 +333,11 @@ interface PureModuleEntry {
   readonly reason: string;
 }
 
-/** Host-bound builtins a declared pure module may not reach through value imports. */
-export const PURE_MODULE_FORBIDDEN_BUILTINS: ReadonlySet<string> = new Set([
-  "node:fs",
-  "node:fs/promises",
-  "node:child_process",
-  "node:path",
-  "node:os",
-  "node:process",
+/** Exhaustive bare value dependencies for the pure closures. */
+export const PURE_MODULE_ALLOWED_BARE_IMPORTS: ReadonlySet<string> = new Set([
+  "typebox/compile", // JSON schema validation
+  "node:async_hooks", // branch-local context in DSL groups
+  "@earendil-works/pi-tui", // terminal width and text layout
 ]);
 
 // Rule 7 follows value imports transitively through DSL calls, groups and Fusion.
@@ -384,7 +393,7 @@ export const REGISTRIES: readonly RegistryEntry[] = [
   { symbol: "locus-pi.fleet-viewed-row.v1", owner: "extensions/_shared/agent-runtime/ui/fleet-menu.ts" },
   { symbol: "locus-pi.command-ui-lifecycle.v7", owner: "extensions/_shared/operator/command-ui.ts" },
   { symbol: "locus-pi.operator-status.v1", owner: "extensions/_shared/operator/operator-status.ts" },
-  { symbol: "locus-pi.workflow-background-runs.v1", owner: "extensions/workflows/run/background-run-registry.ts" },
+  { symbol: "locus-pi.workflow-background-runs.v1", owner: "extensions/_shared/runtime/background-run-registry.ts" },
   { symbol: "locus-pi.active-agent-session-viewers.v1", owner: "extensions/agents/fleet/session-viewer.ts" },
   { symbol: "locus-pi.viewer-external-rows.v1", owner: "extensions/_shared/operator/viewer-geometry.ts" },
 ];
@@ -396,19 +405,76 @@ export const REGISTRIES: readonly RegistryEntry[] = [
 export interface MutableStateEntry {
   readonly file: string;
   readonly binding: string;
+  readonly scope: "module" | "process";
   readonly note: string;
 }
 
 /** Plain mutable module bindings whose process semantics require an explicit owner. */
 export const MUTABLE_MODULE_STATE: readonly MutableStateEntry[] = [
   {
+    file: "extensions/_shared/agent-runtime/ui/live-panel.ts",
+    binding: "AGENT_LIVE_TREE_LAYOUT",
+    scope: "module",
+    note: "Weakly associates rendered tree positions with live row objects.",
+  },
+  {
+    file: "extensions/_shared/operator/operator-interaction.ts",
+    binding: "queuesByOwner",
+    scope: "module",
+    note: "Serializes inline interactions per UI owner and channel.",
+  },
+  {
+    file: "extensions/_shared/runtime/event-bus.ts",
+    binding: "events",
+    scope: "module",
+    note: "Buffers recent development events until eviction or reset.",
+  },
+  {
     file: "extensions/agents/catalog/catalog.ts",
     binding: "agentCatalog",
-    note: "the resolved agent catalog; agents/catalog/catalog.ts#refreshAgents is the only writer and rebuilds it from disk on every discovery pass.",
+    scope: "module",
+    note: "refreshAgents rebuilds the resolved agent catalog from disk.",
+  },
+  {
+    file: "extensions/agents/fleet/screens/interrupt-guard.ts",
+    binding: "guardByUi",
+    scope: "module",
+    note: "Replaces the previous interrupt subscription for each UI.",
+  },
+  {
+    file: "extensions/agents/run/run-launcher.ts",
+    binding: "agentRunSeq",
+    scope: "module",
+    note: "Allocates distinct live row suffixes for task and slash launches.",
+  },
+  {
+    file: "extensions/agents/run/run-launcher.ts",
+    binding: "commandRuns",
+    scope: "module",
+    note: "Tracks launches through preflight so shutdown can abort and await them.",
+  },
+  {
+    file: "extensions/ast-structural-edit/ast-engine.ts",
+    binding: "previews",
+    scope: "module",
+    note: "Keeps structural edit previews until application or discard.",
   },
   {
     file: "extensions/ast-structural-edit/ast-engine.ts",
     binding: "pythonRegistered",
-    note: "a module-level guard for one-shot ast-grep dynamic language registration.",
+    scope: "module",
+    note: "Guards one-time ast-grep Python registration in this module instance.",
+  },
+  {
+    file: "extensions/workflows/runtime/agent/ask-tool.ts",
+    binding: "liveAskQueueTail",
+    scope: "process",
+    note: "Serializes live child questions for the single host editor slot.",
+  },
+  {
+    file: "extensions/workflows/runtime/workflow-runner.ts",
+    binding: "activeRuns",
+    scope: "process",
+    note: "Routes process errors to active runs and removes listeners after the last run.",
   },
 ];

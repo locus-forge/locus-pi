@@ -1,4 +1,5 @@
-import { snapshotWorkflowInput, prepareWorkflowTypedInput, type WorkflowInputValue } from "../dsl/input.js";
+import { snapshotWorkflowInput, type WorkflowInputValue } from "../dsl/input.js";
+import { prepareWorkflowTypedInput } from "./input-identity.js";
 import { workflowSourceInputSchema } from "../../source/workflow-source-structured.js";
 import { hasPriorCompletedTypedChild } from "./launch-binding.js";
 import { workflowTargetIdentityKey } from "./saved-name.js";

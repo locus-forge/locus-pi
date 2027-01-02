@@ -59,10 +59,10 @@ export type {
 } from "../source/workflow-source-diagnostics.js";
 
 /** The two names the one visible default run export may carry. */
-const STANDARD_RUN_NAMES = new Set(["run", "runWorkflow"]);
+const STANDARD_RUN_NAMES: ReadonlySet<string> = new Set(["run", "runWorkflow"]);
 
 /** The statement kinds the run body may spell directly inside a block. */
-const STANDARD_STATEMENTS = new Set([
+const STANDARD_STATEMENTS: ReadonlySet<string> = new Set([
   "break_statement",
   "continue_statement",
   "empty_statement",
@@ -169,7 +169,7 @@ export function standardWorkflowSourceShapeDiagnostics(source: string): Workflow
   return diagnostics.values();
 }
 
-const ORCHESTRATION_ONLY_FORBIDDEN_DSL_METHODS = new Set([
+const ORCHESTRATION_ONLY_FORBIDDEN_DSL_METHODS: ReadonlySet<string> = new Set([
   "consumeTextArtifact",
   "continuationArtifacts",
   "now",

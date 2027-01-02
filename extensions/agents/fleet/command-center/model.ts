@@ -232,7 +232,7 @@ export function commandCenterRows(
 }
 
 /** The main conversation is a navigation destination, never an execution row. */
-const mainConversationRow: CenterRow = { key: "main", kind: "main", text: "Main conversation" };
+const mainConversationRow: Readonly<CenterRow> = { key: "main", kind: "main", text: "Main conversation" };
 
 /** Navigation projection: main and optional side-chat destinations lead the activity tree. */
 export function commandCenterNavigationRows(

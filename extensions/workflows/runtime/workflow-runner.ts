@@ -4,12 +4,8 @@ import {
   projectWorkflowActivityHandoff,
   projectWorkflowActivityPhase,
 } from "../../_shared/agent-runtime/activity-store.js";
-import {
-  snapshotWorkflowInput,
-  workflowTypedInputProjection,
-  type WorkflowInputValue,
-  type WorkflowTypedInput,
-} from "./dsl/input.js";
+import { snapshotWorkflowInput, type WorkflowInputValue, type WorkflowTypedInput } from "./dsl/input.js";
+import { workflowTypedInputProjection } from "./scripts/input-identity.js";
 import { canonicalWorkflowJSON, normalizeWorkflowStructuredContract } from "./structured-results/schema.js";
 import { assertDataflowWorkflowSource } from "../source/profiles/workflow-source-dataflow.js";
 import { readWorkflowStructuredCoverage } from "./lifecycle/run-resume.js";

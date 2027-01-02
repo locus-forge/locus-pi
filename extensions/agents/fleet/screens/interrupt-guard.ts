@@ -7,7 +7,7 @@ import {
 import { isEscapePress } from "../../../_shared/operator/input/operator-keys.js";
 import { fleetMenuState } from "../../../_shared/agent-runtime/ui/fleet-menu.js";
 import { getProjectRoot, getSessionId, type ExtensionContext } from "../../../_shared/host/pi-api.js";
-import { workflowBackgroundRunRegistry } from "../../../workflows/run/background-run-registry.js";
+import { workflowBackgroundRunRegistry } from "../../../_shared/runtime/background-run-registry.js";
 import { hasActiveAgentSessionViewer } from "../session-viewer.js";
 
 const guardByUi = new WeakMap<object, () => void>();

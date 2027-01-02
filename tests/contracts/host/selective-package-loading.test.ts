@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { realpathSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,6 +31,33 @@ afterEach(() => {
 });
 
 describe(`selective package loading through installed Pi ${VERSION}`, () => {
+  it("starts agents without loading workflow internals", () => {
+    // Pi reloads extensions with its own module cache. Trace the entrypoint in a
+    // fresh Node process so earlier profiles and test helpers cannot mask a load.
+    const source = `
+      import { registerHooks } from "node:module";
+      const root = new URL("./extensions/", import.meta.url).href;
+      const loaded = [];
+      registerHooks({
+        load(url, context, next) {
+          if (url.startsWith(root)) loaded.push(url.slice(root.length));
+          return next(url, context);
+        },
+      });
+      await import("./extensions/agents/index.ts");
+      process.stdout.write(JSON.stringify(loaded));
+    `;
+    const modules: string[] = JSON.parse(
+      execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", source], {
+        cwd: packageRoot,
+        encoding: "utf8",
+      }),
+    );
+    expect(modules).toContain("agents/index.ts");
+    expect(modules).toContain("agents/fleet/drill-command.ts");
+    expect(modules.filter((file) => file.startsWith("workflows/"))).toEqual([]);
+  });
+
   it.each([
     ["workflows-only", ["workflows"]],
     ["agents-only", ["agents"]],

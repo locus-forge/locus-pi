@@ -44,11 +44,13 @@ Extension-specific documentation is co-located in `extensions/<name>/README.md`.
 
 Shared infrastructure under `extensions/_shared/` does not create a feature dependency. A direct feature dependency exists only when one `extensions/<feature>/` directory imports another feature directory.
 
-The current direct feature graph has one edge:
+The only feature dependency is `agents → workflows`. The agent drill loads the read-only facade `extensions/workflows/run/run-read.ts` when a slotted row needs a saved phase or earlier rounds. Starting agents alone loads no workflow modules. Shared code owns the project root, background run registry, tool card primitives and fleet rendering. The agents extension connects the fleet component to the operator widget.
 
-- `agents → workflows`, partly through the read-only persisted-run facade
+Run `npm run check:layers` to check the boundaries declared in `scripts/lib/extension-layer-ledger.ts`.
 
-`scripts/check-extension-layers.ts` enforces the shared-layer ownership and import direction rules. It also enforces that the workflow DSL core (`extensions/workflows/runtime/workflow-runtime.ts`) reaches operator handoff and result semantics only through the fs-free contract modules `outcome/handoff-contract.ts` and `outcome/disposition.ts`, never through their durable counterparts, so no `node:fs` dependency enters the core's value-import closure.
+- **Rule 5** checks exported and private top-level bindings in every extension TypeScript file. Use readonly types, `as const` or frozen values for fixed tables. Declare mutable state, including weak collections, in `MUTABLE_MODULE_STATE` with its file, binding, scope and purpose.
+- **Rule 7** follows transitive value imports from `PURE_MODULES`. Only `typebox/compile`, `node:async_hooks` and `@earendil-works/pi-tui` are allowed as bare imports. Type-only edges are excluded. The DSL validates input in `dsl/input.ts`, while durable launches compute saved identities in `scripts/input-identity.ts`. Handoff and result semantics stay in `outcome/handoff-contract.ts` and `outcome/disposition.ts` so the core stays independent of filesystem access.
+- **Rule 8** checks relative imports between features against `ALLOWED_CROSS_FEATURE_IMPORTS`, including type imports, literal dynamic imports and re-exports. A facade entry grants access only to that file from the named feature.
 
 ## Workflow runtime owners
 

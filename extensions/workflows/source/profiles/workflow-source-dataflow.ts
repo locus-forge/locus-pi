@@ -38,21 +38,24 @@ import {
 } from "./workflow-source-profile.js";
 import { validateDataflowAgentOptions } from "../workflow-source-agent-options.js";
 
-const DATA_METHODS = new Set([
+const CALLBACK_METHODS: ReadonlySet<string> = new Set([
   "map",
   "filter",
   "reduce",
   "flatMap",
+  "find",
+  "findIndex",
+  "some",
+  "every",
+]);
+const DATA_METHODS: ReadonlySet<string> = new Set([
+  ...CALLBACK_METHODS,
   "slice",
   "concat",
   "join",
   "at",
   "includes",
   "indexOf",
-  "find",
-  "findIndex",
-  "some",
-  "every",
   "trim",
   "split",
   "startsWith",
@@ -60,8 +63,7 @@ const DATA_METHODS = new Set([
   "toLowerCase",
   "toUpperCase",
 ]);
-const CALLBACK_METHODS = new Set(["map", "filter", "reduce", "flatMap", "find", "findIndex", "some", "every"]);
-const INTRINSICS = new Map([
+const INTRINSICS: ReadonlyMap<string, readonly string[]> = new Map([
   ["JSON", ["parse", "stringify"]],
   ["Array", ["isArray"]],
   ["Object", ["keys", "values", "entries", "hasOwn"]],
@@ -70,7 +72,7 @@ const INTRINSICS = new Map([
   ["Boolean", []],
   ["Error", []],
 ]);
-const FORBIDDEN_DSL = new Set([
+const FORBIDDEN_DSL: ReadonlySet<string> = new Set([
   "consumeTextArtifact",
   "continuationArtifacts",
   "now",
@@ -80,8 +82,8 @@ const FORBIDDEN_DSL = new Set([
   "workspace",
   "workspaceDir",
 ]);
-const ASYNC_DSL = new Set(["agent", "invokeWorkflow", "parallel", "pipeline", "workflow"]);
-const FUNCTIONS = new Set(["arrow_function", "function_declaration", "function_expression"]);
+const ASYNC_DSL: ReadonlySet<string> = new Set(["agent", "invokeWorkflow", "parallel", "pipeline", "workflow"]);
+const FUNCTIONS: ReadonlySet<string> = new Set(["arrow_function", "function_declaration", "function_expression"]);
 
 /** This profile is an inspectable source contract for trusted Node code, not a security sandbox. */
 export function dataflowWorkflowSourceDiagnostics(source: string): WorkflowSourceDiagnostic[] {

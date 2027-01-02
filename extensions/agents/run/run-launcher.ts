@@ -39,7 +39,7 @@ import { setOperatorWidget } from "../../_shared/operator/widget-render.js";
 import { appendProjectError } from "../../_shared/host/error-journal.js";
 import { getProjectRoot, getSessionId } from "../../_shared/host/pi-api.js";
 import { errorMessage } from "../../_shared/host/error-text.js";
-import { installWorkflowProgress } from "../../workflows/operator/progress-widget.js";
+import { installAgentFleetProgress } from "../operator/agent-progress-widget.js";
 import { resolveAgentSelection } from "../catalog/catalog.js";
 import type { CommandApprovalTier } from "../command/command-parser.js";
 import { AGENTS_WIDGET_KEY, emitAgentEventLine } from "../operator/operator-surface.js";
@@ -405,7 +405,7 @@ async function executeAgentRunCommandOwned(
   const modelRoleResolution = resolveAgentModelPreference(modelRoles, agent.model ?? []);
   const liveModel = resolveLiveModelDisplay({ pi, ctx, assignment: modelRoleResolution.assignment });
   const hasUI = ctx.hasUI === true;
-  const panel = hasUI ? installWorkflowProgress(ctx, AGENTS_WIDGET_KEY, `run ${resolvedAgent}`, "agent") : undefined;
+  const panel = hasUI ? installAgentFleetProgress(ctx, AGENTS_WIDGET_KEY, `run ${resolvedAgent}`, "agent") : undefined;
   if (hasUI) pinTransientUiKey(pi, AGENTS_WIDGET_KEY);
   try {
     const boundary = await runAgentLiveTask({

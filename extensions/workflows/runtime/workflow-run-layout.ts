@@ -24,8 +24,9 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { LOCUS_PI_ROOT_DIRNAME, locusPiRootDir } from "../../_shared/host/files.js";
 
-export const WORKFLOW_ROOT_DIRNAME = ".locus-pi";
+export const WORKFLOW_ROOT_DIRNAME = LOCUS_PI_ROOT_DIRNAME;
 export const WORKFLOW_SAVED_SOURCE_DIRNAME = "workflows";
 export const WORKFLOW_SAVED_SOURCE_RELATIVE_ROOT = [WORKFLOW_ROOT_DIRNAME, WORKFLOW_SAVED_SOURCE_DIRNAME].join("/");
 export const WORKFLOW_RUNS_DIRNAME = "runs";
@@ -64,16 +65,14 @@ export function isWorkflowArtifactDisplayName(value: unknown): value is string {
   const trimmed = value.trim();
   return trimmed !== "." && trimmed !== "..";
 }
-const TASK_WORKSPACE_TARGET_NAMES = new Set(["task/draft", "task/plan", "task/plan-light"]);
+const TASK_WORKSPACE_TARGET_NAMES: ReadonlySet<string> = new Set(["task/draft", "task/plan", "task/plan-light"]);
 
 /** One owner for the Package task workflows that create or reuse planning evidence. */
 export function isTaskWorkspaceName(workflowName: string): boolean {
   return TASK_WORKSPACE_TARGET_NAMES.has(workflowName);
 }
 
-export function workflowRootDir(projectRoot: string): string {
-  return path.join(projectRoot, WORKFLOW_ROOT_DIRNAME);
-}
+export const workflowRootDir = locusPiRootDir;
 
 export function workflowRunsRootDir(projectRoot: string): string {
   return path.join(workflowRootDir(projectRoot), WORKFLOW_RUNS_DIRNAME);

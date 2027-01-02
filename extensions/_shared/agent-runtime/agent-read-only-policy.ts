@@ -67,7 +67,7 @@ const SAFE_TOOLS = READ_ONLY_SAFE_TOOLS;
 // reviewed project. Query commands read it; `update`/`rebuild` refresh only
 // that external cache. `clear` and `watch` are destructive or long-lived, so
 // they stay unreachable from a read-only session.
-const AST_INDEX_COMMANDS = new Set([
+const AST_INDEX_COMMANDS: ReadonlySet<string> = new Set([
   "api",
   "call-tree",
   "callers",
@@ -92,7 +92,7 @@ const AST_INDEX_COMMANDS = new Set([
 ]);
 const MAX_AST_INDEX_MILLISECONDS = 120_000;
 const MAX_REPOSITORY_CHECK_MILLISECONDS = 5 * 60_000;
-const GIT_QUERY_SUBCOMMANDS = new Set([
+const GIT_QUERY_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "branch",
   "describe",
   "diff",
@@ -108,7 +108,7 @@ const GIT_QUERY_SUBCOMMANDS = new Set([
   "show",
   "status",
 ]);
-const GIT_DIFF_SUBCOMMANDS = new Set(["diff", "diff-files", "diff-index", "diff-tree", "log", "show"]);
+const GIT_DIFF_SUBCOMMANDS: readonly string[] = ["diff", "diff-files", "diff-index", "diff-tree", "log", "show"];
 const MAX_ARGS = 80;
 const MAX_ARG_LENGTH = 4_096;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -570,7 +570,7 @@ function createGitReadTool(cwd: string): ReadOnlyAgentCustomTool {
         "-c",
         "core.hooksPath=/dev/null",
         subcommand!,
-        ...(GIT_DIFF_SUBCOMMANDS.has(subcommand!) ? ["--no-ext-diff", "--no-textconv"] : []),
+        ...(GIT_DIFF_SUBCOMMANDS.includes(subcommand!) ? ["--no-ext-diff", "--no-textconv"] : []),
         ...rest,
       ];
       return executeGit(cwd, hardenedArgs, validation.args, signal);
