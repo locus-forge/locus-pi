@@ -162,7 +162,7 @@ describe("native Pi HTML export route (/api/runs/<evidenceRunId>/calls/<callId>/
       [{ Host: host, Origin: "null", Cookie: cookie }, 403, "GET"],
       [{ Host: host, Origin: server.origin, Cookie: cookie }, 405, "POST"],
       [{ Host: host }, 401, "GET"],
-      [{ Host: host, Cookie: "locus_viewer_root=wrong" }, 401, "GET"],
+      [{ Host: host, Cookie: `locus_viewer_${server.port}_root=wrong` }, 401, "GET"],
     ] as const) {
       expect((await rawRequest(server.port, target, headers, method)).status).toBe(expected);
     }
