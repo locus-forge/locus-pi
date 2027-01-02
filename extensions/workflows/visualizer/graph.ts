@@ -201,11 +201,15 @@ export function extractWorkflowGraph(source: string, ref: string, depth: 0 | 1 =
     } else if (kind === "workflow") {
       node.lanes = [walk(first)];
     } else if (kind === "invokeWorkflow") {
-      const child = staticStringValue(property(first, "child"));
+      const selectors = ["child", "name", "packageName", "scriptPath"] as const;
+      const staticSel = selectors.find((k) => staticStringValue(property(first, k)) !== undefined);
+      const targetExpr = property(first, staticSel ?? selectors.find((k) => property(first, k)) ?? "child");
+      const child = staticSel ? staticStringValue(targetExpr) : undefined;
       const key = staticStringValue(property(first, "key"));
       if (child) node.child = child;
+      if (staticSel && staticSel !== "child" && child) node.options = { ...node.options, [staticSel]: child };
       if (key) node.key = key;
-      node.title = child ?? property(first, "child")?.text() ?? "Saved workflow";
+      node.title = child ?? targetExpr?.text() ?? "Saved workflow";
       if (depth === 1) node.badge = "unsupported (depth > 1)";
       else if (!child) node.badge = "Dynamic child";
     } else if (kind === "parallel" || kind === "pipeline") {
@@ -469,7 +473,8 @@ export function sourceGraph(projectRoot: string, ref: string, workingDirectory =
   }
   const graph = read(result.target, 0, "root");
   for (const node of flattenGraph(graph.nodes)) {
-    if (!node.child || node.badge) continue;
+    if (!node.child || node.badge || node.options?.name || node.options?.packageName || node.options?.scriptPath)
+      continue;
     try {
       const child = read(
         resolveOwnedWorkflowChild(result.target, node.child, projectRoot, workingDirectory),

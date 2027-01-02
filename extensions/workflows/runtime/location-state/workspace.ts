@@ -415,7 +415,7 @@ function assertExistingDirectoryWithoutSymlinks(root: string, target: string): v
 
 export function isWorkflowPathWithinRoot(root: string, target: string): boolean {
   const relative = path.relative(path.resolve(root), path.resolve(target));
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 /** Narrow a thrown value to one errno-coded filesystem failure. */
