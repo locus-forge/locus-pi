@@ -367,11 +367,10 @@ function isOperandInsideCwd(operand: string, realCwd: string, realRepoRoot: stri
     if (magic.includes("top") && (realRepoRoot === undefined || realCwd !== realRepoRoot)) return false;
     candidate = candidate.slice(closeIndex + 1);
   } else if (candidate.startsWith(":")) {
-    const shortMatch = /^([/!^]+)(.*)$/s.exec(candidate.slice(1));
-    if (shortMatch !== null) {
-      if (shortMatch[1]!.includes("/") && (realRepoRoot === undefined || realCwd !== realRepoRoot)) return false;
-      candidate = shortMatch[2]!;
-    }
+    const shortMatch = /^([/!^]*):?(.*)$/s.exec(candidate.slice(1));
+    if (shortMatch === null) return false;
+    if (shortMatch[1]!.includes("/") && (realRepoRoot === undefined || realCwd !== realRepoRoot)) return false;
+    candidate = shortMatch[2]!;
   }
   if (candidate === "") return true;
   if (candidate === "~" || candidate.startsWith("~/") || candidate.startsWith("~\\")) return false;

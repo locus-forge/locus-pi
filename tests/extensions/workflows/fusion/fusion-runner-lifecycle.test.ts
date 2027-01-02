@@ -373,4 +373,47 @@ describe("direct Fusion runner lifecycle", () => {
     expect(persisted.disposition.status).toBe("failed");
     expect(persisted.error).toContain("injected lease failure");
   });
+
+  it("regenerates run report as failed when mandatory result.json persistence fails and lease release succeeds", async () => {
+    const root = fixtureRoot();
+    const harness = createHarness(root, {
+      mode: "json",
+      models: [
+        { provider: "test", id: "alpha" },
+        { provider: "test", id: "beta" },
+        { provider: "test", id: "judge" },
+      ],
+    });
+    const reportSpy = vi.spyOn(runReportModule, "writeWorkflowRunReport");
+    vi.spyOn(resultModule, "writeWorkflowResultJson").mockImplementation((runDir) => ({
+      ok: false,
+      path: path.join(runDir, "runtime", "result.json"),
+      code: "WORKFLOW_RESULT_WRITE_FAILED",
+      message: "initial disk full",
+    }));
+
+    const result = await runDirectFusion({
+      pi: harness.pi,
+      ctx: harness.ctx,
+      signal: new AbortController().signal,
+      question: "Pick one.",
+      mode: "tool-free",
+      members: [
+        { label: "m1", model: "test/alpha" },
+        { label: "m2", model: "test/beta" },
+      ],
+      judge: { label: "judge", model: "test/judge" },
+      createExecutor: answeringExecutor(),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.disposition.status).toBe("failed");
+    expect(result.error).toContain("initial disk full");
+    expect(reportSpy).toHaveBeenCalledTimes(2);
+    expect(reportSpy.mock.calls[1]?.[0]).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("initial disk full"),
+    });
+    expect(findLeaseFiles(root)).toEqual([]);
+  });
 });

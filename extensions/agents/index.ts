@@ -111,10 +111,7 @@ export default function agents(pi: ExtensionAPI): void {
     refreshAgents(getProjectRoot(ctx));
     await refreshModelRoleHint(getProjectRoot(ctx));
   });
-  pi.on("agent_start", () => {
-    parentTurnEpoch += 1;
-  });
-  pi.on("agent_end", () => {
+  pi.on("agent_settled", () => {
     parentTurnEpoch += 1;
   });
   pi.registerCommand("exit", {

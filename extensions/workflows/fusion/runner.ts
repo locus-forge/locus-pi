@@ -110,7 +110,7 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
   let error: string | undefined;
   const failureLines: WorkflowJournalLine[] = [];
   let leaseReleased = false;
-  const recordErrorLine = (message: string): WorkflowJournalLine => {
+  const recordErrorLine = (message: string, isolateObserver = false): WorkflowJournalLine => {
     const line: WorkflowJournalLine = {
       ts: new Date().toISOString(),
       runId,
@@ -118,6 +118,11 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
       source: "runtime",
       message,
     };
+    if (!isolateObserver) {
+      journalSink.write(line);
+      options.onEvent?.(line);
+      return line;
+    }
     try {
       journalSink.write(line);
     } catch {
@@ -212,9 +217,9 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
       finalError ??= releaseError;
       finalOk = false;
       disposition = { status: "failed" };
-      journal.push(recordErrorLine(releaseError));
+      journal.push(recordErrorLine(releaseError, true));
       report = writeRunReport("failed", finalError);
-      if (!report.ok) journal.push(recordErrorLine(`Fusion run report was not written: ${report.message}`));
+      if (!report.ok) journal.push(recordErrorLine(`Fusion run report was not written: ${report.message}`, true));
       resultPersistence = writeWorkflowResultJson(runDir, {
         ...resultPayload,
         ok: false,
@@ -229,6 +234,13 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
           // Best-effort confined cleanup so a stale completed receipt cannot survive a failed rewrite.
         }
       }
+    } else if (!resultPersistence.ok) {
+      finalError ??= resultPersistence.message;
+      finalOk = false;
+      disposition = { status: "failed" };
+      journal.push(recordErrorLine(resultPersistence.message, true));
+      report = writeRunReport("failed", finalError);
+      if (!report.ok) journal.push(recordErrorLine(`Fusion run report was not written: ${report.message}`, true));
     }
     const persistenceError = resultPersistence.ok ? undefined : resultPersistence.message;
     const returnedError = finalError ?? persistenceError;
@@ -251,7 +263,7 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
     const releaseError = releaseLease();
     if (releaseError !== undefined) {
       try {
-        recordErrorLine(releaseError);
+        recordErrorLine(releaseError, true);
       } catch {
         // Preserve the original escaping failure from the try block.
       }

@@ -259,17 +259,15 @@ interface ResolvedSavedChildSource {
 
 /** Owns validation, checkpoint reuse, and recursive execution for one root run. */
 export class SavedChildExecutionOwner {
-  readonly invoke = async (input: WorkflowSavedChildInvocation): Promise<WorkflowSavedChildResult> => {
-    const active = this.options.coordination.activeChildRuns;
+  readonly invoke = (input: WorkflowSavedChildInvocation): Promise<WorkflowSavedChildResult> => {
     const invocation = this.executeInvocation(input);
-    if (active !== undefined) {
-      const tracked = invocation.then(
-        () => undefined,
-        () => undefined,
-      );
-      active.add(tracked);
-      void tracked.finally(() => active.delete(tracked));
-    }
+    const active = this.options.coordination.activeChildRuns;
+    let tracked!: Promise<void>;
+    const done = (): void => {
+      active?.delete(tracked);
+    };
+    tracked = invocation.then(done, done);
+    active?.add(tracked);
     return invocation;
   };
   closeAdmission(): void {

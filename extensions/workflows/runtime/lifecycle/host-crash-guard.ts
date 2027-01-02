@@ -16,7 +16,7 @@ export const OUT_OF_BAND_DRAIN_GRACE_MS = 2_000;
 export interface HostCrashGuardOptions {
   onOutOfBandFailure?: (error: Error) => void;
   drain?: (error: Error) => Promise<void>;
-  onUndrained?: (graceMs: number) => void;
+  onUndrained?: (graceMs: number, outOfBand: boolean) => void;
   drainGraceMs?: number;
 }
 
@@ -89,12 +89,21 @@ export async function runGuardedAgainstHostCrash<T>(
       runOutcome.then((outcome) => ({ kind: "run" as const, outcome })),
       fatal.then((error) => ({ kind: "fatal" as const, error })),
     ]);
+    const graceMs = options.drainGraceMs ?? OUT_OF_BAND_DRAIN_GRACE_MS;
     if (raceWinner.kind === "run") {
+      if (options.drain !== undefined) {
+        const drainReason = raceWinner.outcome.ok
+          ? new Error("workflow entry has settled")
+          : raceWinner.outcome.error instanceof Error
+            ? raceWinner.outcome.error
+            : new Error(String(raceWinner.outcome.error));
+        const drained = await awaitBoundedDrain(() => options.drain!(drainReason), graceMs);
+        if (!drained) options.onUndrained?.(graceMs, false);
+      }
       if (raceWinner.outcome.ok) return raceWinner.outcome.value;
       throw raceWinner.outcome.error;
     }
     options.onOutOfBandFailure?.(raceWinner.error);
-    const graceMs = options.drainGraceMs ?? OUT_OF_BAND_DRAIN_GRACE_MS;
     if (!runSettled || options.drain !== undefined) {
       const drained = await awaitBoundedDrain(async () => {
         await Promise.all([
@@ -108,7 +117,7 @@ export async function runGuardedAgainstHostCrash<T>(
               ]),
         ]);
       }, graceMs);
-      if (!drained || !runSettled) options.onUndrained?.(graceMs);
+      if (!drained || !runSettled) options.onUndrained?.(graceMs, true);
     }
     throw raceWinner.error;
   } finally {

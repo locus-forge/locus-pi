@@ -337,11 +337,22 @@ describe("read-only repository checks", () => {
         ["diff", "--", ":!/file.txt"],
         ["diff", "--", ":^/file.txt"],
         ["diff", "--", ":(top)file.txt"],
+        ["diff", "--", "::../file.txt"],
+        ["diff", "--", ":../file.txt"],
+        ["diff", "--", ":!:../file.txt"],
+        ["diff", "--", ":/:file.txt"],
+        ["diff", "--", ":^/:file.txt"],
         ["grep", "pattern", "--", ":/file.txt"],
       ]) {
         const result = await nestedGitRead.execute("nested-blocked", { args }, new AbortController().signal);
         expect(result, JSON.stringify(args)).toMatchObject({ isError: true, details: { blocked: true } });
       }
+      const nestedAllowed = await nestedGitRead.execute(
+        "nested-allowed",
+        { args: ["diff", "--", "::nested.txt"] },
+        new AbortController().signal,
+      );
+      expect(nestedAllowed.isError).not.toBe(true);
     } finally {
       rmSync(outsideDir, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });

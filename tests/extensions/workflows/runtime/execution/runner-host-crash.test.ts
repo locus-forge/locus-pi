@@ -432,4 +432,64 @@ describe("workflow runner — host-crash containment (Iskhod-1)", () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 15_000);
+
+  it("retains the root lease when a caught rejection returns { ok: false } while a saved child hangs", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "wf-returned-saved-child-"));
+    let releaseChild: (() => void) | undefined;
+    try {
+      let markChildReady!: () => void;
+      const childReady = new Promise<void>((r) => (markChildReady = r));
+      (globalThis as Record<string, unknown>).__locusReturnedChildGate = {
+        ready: () => markChildReady(),
+        wait: () => new Promise<void>((r) => (releaseChild = r)),
+      };
+      writeWorkflow(
+        root,
+        "hung-returned-child",
+        `export default async () => { globalThis.__locusReturnedChildGate.ready(); await globalThis.__locusReturnedChildGate.wait(); return "done"; };\n`,
+      );
+      writeWorkflow(
+        root,
+        "parent-returned-fail",
+        `export default async (dsl) => { try { await Promise.all([dsl.agent("fast", { label: "fast" }), dsl.invokeWorkflow({ name: "hung-returned-child", key: "k1", keys: ["k1"] })]); } catch { return { ok: false }; } };\n`,
+      );
+      const h = createHarness(root);
+      const res = await runWorkflowScript({
+        pi: h.pi,
+        ctx: h.ctx,
+        signal: new AbortController().signal,
+        name: "parent-returned-fail",
+        createExecutor: (): AgentExecutor => ({
+          run: () => childReady.then(() => Promise.reject(new Error("caught-fast-failure"))),
+        }),
+      });
+      expectLeaseRetained(res, root, "did not drain");
+    } finally {
+      releaseChild?.();
+      delete (globalThis as Record<string, unknown>).__locusReturnedChildGate;
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it("contains an immediate detached invalid invokeWorkflow rejection when the parent throws", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "wf-detached-invalid-child-"));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      writeWorkflow(
+        root,
+        "parent-detached-child",
+        `export default async (dsl) => { dsl.invokeWorkflow({ name: "missing-child", key: "k1", keys: ["k1"] }); throw new Error("parent-boom"); };\n`,
+      );
+      const res = await runNamed(root, "parent-detached-child");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(res.ok).toBe(false);
+      expect(res.error).toContain("parent-boom");
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.removeListener("unhandledRejection", onUnhandled);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

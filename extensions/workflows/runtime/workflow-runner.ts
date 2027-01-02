@@ -14,11 +14,7 @@ import { canonicalWorkflowJSON, normalizeWorkflowStructuredContract } from "./st
 import { assertDataflowWorkflowSource } from "../source/profiles/workflow-source-dataflow.js";
 import { readWorkflowStructuredCoverage } from "./lifecycle/run-resume.js";
 import { readAgentSdkHostVersion } from "../../_shared/agent-runtime/agent-sdk-host.js";
-import {
-  awaitBoundedDrain,
-  OUT_OF_BAND_DRAIN_GRACE_MS,
-  runGuardedAgainstHostCrash,
-} from "./lifecycle/host-crash-guard.js";
+import { runGuardedAgainstHostCrash } from "./lifecycle/host-crash-guard.js";
 /**
  * workflow-runner.ts — Constrained script loader + executor (trusted-script loader).
  *
@@ -1065,7 +1061,6 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   }
 
   let result: unknown;
-  let rootDrainStarted = false;
   const drainRootWork = async (reason: unknown): Promise<void> => {
     savedChildren.closeAdmission();
     if (!runAbort.signal.aborted) runAbort.abort(reason);
@@ -1106,28 +1101,17 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
           savedChildren.closeAdmission();
           if (!runAbort.signal.aborted) runAbort.abort(error);
         },
-        ...(inheritedCoordination === undefined
-          ? {
-              drain: (error) => {
-                rootDrainStarted = true;
-                return drainRootWork(error);
-              },
-            }
-          : {}),
-        onUndrained: (graceMs) => {
-          const reason = `Workflow workspace lease retained: active branches did not drain within ${graceMs}ms after an out-of-band failure.`;
+        ...(inheritedCoordination === undefined ? { drain: (error) => drainRootWork(error) } : {}),
+        onUndrained: (graceMs, outOfBand) => {
+          const reason = outOfBand
+            ? `Workflow workspace lease retained: active branches did not drain within ${graceMs}ms after an out-of-band failure.`
+            : `Workflow workspace lease retained: active branches did not drain within ${graceMs}ms after workflow exit.`;
           retainLeaseReason ??= reason;
           inheritedCoordination?.markUndrainedChild?.(reason);
         },
       },
     );
   } catch (err) {
-    if (inheritedCoordination === undefined && !rootDrainStarted) {
-      const drained = await awaitBoundedDrain(() => drainRootWork(err));
-      if (!drained) {
-        retainLeaseReason ??= `Workflow workspace lease retained: active branches did not drain within ${OUT_OF_BAND_DRAIN_GRACE_MS}ms after run failure.`;
-      }
-    }
     const error = err instanceof Error ? err.message : String(err);
     if (err instanceof WorkflowAgentExecutionError) {
       failedChildResult = err.result;
@@ -1147,6 +1131,8 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       scriptIdentity,
       ...resultMetadata(),
     });
+  } finally {
+    savedChildren.closeAdmission();
   }
 
   const journalLines = currentJournal(runtime);

@@ -747,9 +747,9 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
     return result;
   }
 
-  async function invokeWorkflow(input: WorkflowSavedChildInvocation): Promise<WorkflowSavedChildResult> {
+  function invokeWorkflow(input: WorkflowSavedChildInvocation): Promise<WorkflowSavedChildResult> {
     if (options.invokeWorkflow === undefined) {
-      throw new Error("saved child workflow invocation is not configured by the workflow runner");
+      return Promise.reject(new Error("saved child workflow invocation is not configured by the workflow runner"));
     }
     return options.invokeWorkflow(input);
   }
