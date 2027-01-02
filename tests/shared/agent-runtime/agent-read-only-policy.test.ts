@@ -225,11 +225,15 @@ describe("read-only repository checks", () => {
       git(root, "init", "--quiet");
       git(root, "config", "user.email", "git-read@example.test");
       git(root, "config", "user.name", "Git Read Test");
+      git(root, "config", "pretty.sigalias", "%G?");
+      git(root, "config", "log.showSignature", "true");
       writeFileSync(path.join(root, "file.txt"), "FOO\npattern --\n", "utf8");
+      mkdirSync(path.join(root, "sub"), { recursive: true });
+      writeFileSync(path.join(root, "sub", "nested.txt"), "nested pattern\n", "utf8");
       writeFileSync(outsideFile, "secret\n", "utf8");
       writeFileSync(outsideFile2, "secret2\n", "utf8");
       symlinkSync(outsideFile, symlinkToOutside);
-      git(root, "add", "file.txt");
+      git(root, "add", "file.txt", "sub/nested.txt");
       git(root, "commit", "--quiet", "-m", "fixture");
 
       const capabilities = createReadOnlyAgentSessionCapabilities(root, ["read", "git_read"]);
@@ -251,6 +255,8 @@ describe("read-only repository checks", () => {
         ["grep", "--open-files-in-p=sh", "pattern"],
         ["grep", "--no-index", "pattern", "file.txt"],
         ["grep", "--no-ind", "pattern", "file.txt"],
+        ["grep", "--regexp", "pattern"],
+        ["grep", "--parent-basename", "x", "pattern"],
         ["grep", "-f", outsideFile, "pattern"],
         ["grep", `--file=${outsideFile}`, "pattern"],
         ["diff", "--no-index", "file.txt", "file.txt"],
@@ -273,14 +279,19 @@ describe("read-only repository checks", () => {
         ["log", "--config-env=core.pager=SHELL"],
         ["log", "--exec-path=/tmp"],
         ["log", "--pretty", "--ext-diff"],
+        ["log", "--pretty=sigalias"],
+        ["log", "--format=sigalias"],
         ["log", "-n", "--output=/tmp/pwned"],
         ["log", "--format=%G?"],
         ["log", "--format=%+G?"],
         ["log", "--format=%-GG"],
         ["log", "--pretty=tformat:% GK"],
         ["log", "--format=%%%G?"],
-        ["show", "--format=%+GS", "HEAD"],
-        ["diff-tree", "--format=%-G?", "HEAD"],
+        ["log", "--format=%<(10)%C(red)%%G?"],
+        ["log", "--format=%<(10)%C(red)%%%%G?"],
+        ["log", "--format=%<(20)%C(red)%%%G?"],
+        ["show", "--format=%C(red)%+G?", "HEAD"],
+        ["diff-tree", "--format=%<(10)%-G?", "HEAD"],
         ["status", "--git-dir=/tmp"],
         ["status", "--work-tree=/tmp"],
         ["status", "--upload-pack=sh"],
@@ -301,8 +312,11 @@ describe("read-only repository checks", () => {
         { args: ["diff", "--dirstat-by-file=lines", "HEAD"] },
         { args: ["diff", "--unified=3", "HEAD"] },
         { args: ["diff", "-U3", "HEAD"] },
+        { args: ["log", "-1"], contains: "fixture" },
         { args: ["log", "-n5", "--oneline"], contains: "fixture" },
         { args: ["log", "-n", "1", "--oneline"], contains: "fixture" },
+        { args: ["log", "--pretty=oneline", "-1"], contains: "fixture" },
+        { args: ["log", "--format=%h %% %s (%an, %as)", "-1"], contains: "fixture" },
         { args: ["log", "--format=%H %s", "-1"], contains: "fixture" },
         { args: ["log", "--format=%%G", "-1"], contains: "%G" },
         { args: ["ls-files", "--cached", "--others", "--exclude-standard"], contains: "file.txt" },
@@ -314,6 +328,19 @@ describe("read-only repository checks", () => {
         const result = await gitRead!.execute("allowed", { args }, new AbortController().signal);
         expect(result.isError, JSON.stringify(args)).not.toBe(true);
         if (contains !== undefined) expect(result.content[0]?.text, JSON.stringify(args)).toContain(contains);
+      }
+
+      const nestedCaps = createReadOnlyAgentSessionCapabilities(path.join(root, "sub"), ["read", "git_read"]);
+      const nestedGitRead = nestedCaps.customTools?.find((tool) => tool.name === "git_read")!;
+      for (const args of [
+        ["diff", "--", ":/file.txt"],
+        ["diff", "--", ":!/file.txt"],
+        ["diff", "--", ":^/file.txt"],
+        ["diff", "--", ":(top)file.txt"],
+        ["grep", "pattern", "--", ":/file.txt"],
+      ]) {
+        const result = await nestedGitRead.execute("nested-blocked", { args }, new AbortController().signal);
+        expect(result, JSON.stringify(args)).toMatchObject({ isError: true, details: { blocked: true } });
       }
     } finally {
       rmSync(outsideDir, { recursive: true, force: true });

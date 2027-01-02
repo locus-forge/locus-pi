@@ -14,7 +14,11 @@ import { canonicalWorkflowJSON, normalizeWorkflowStructuredContract } from "./st
 import { assertDataflowWorkflowSource } from "../source/profiles/workflow-source-dataflow.js";
 import { readWorkflowStructuredCoverage } from "./lifecycle/run-resume.js";
 import { readAgentSdkHostVersion } from "../../_shared/agent-runtime/agent-sdk-host.js";
-import { runGuardedAgainstHostCrash } from "./lifecycle/host-crash-guard.js";
+import {
+  awaitBoundedDrain,
+  OUT_OF_BAND_DRAIN_GRACE_MS,
+  runGuardedAgainstHostCrash,
+} from "./lifecycle/host-crash-guard.js";
 /**
  * workflow-runner.ts — Constrained script loader + executor (trusted-script loader).
  *
@@ -1061,6 +1065,16 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   }
 
   let result: unknown;
+  let rootDrainStarted = false;
+  const drainRootWork = async (reason: unknown): Promise<void> => {
+    savedChildren.closeAdmission();
+    if (!runAbort.signal.aborted) runAbort.abort(reason);
+    await executionCoordination.sharedExecution.close(reason);
+    const active = executionCoordination.activeChildRuns;
+    while (active !== undefined && active.size > 0) {
+      await Promise.allSettled([...active]);
+    }
+  };
   try {
     // runGuarded contains BOTH awaited throws (already covered) AND out-of-band
     // failures: a detached promise rejection or an uncaught exception thrown from
@@ -1089,18 +1103,14 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
         ),
       {
         onOutOfBandFailure: (error) => {
+          savedChildren.closeAdmission();
           if (!runAbort.signal.aborted) runAbort.abort(error);
         },
         ...(inheritedCoordination === undefined
           ? {
-              drain: async (error) => {
-                await executionCoordination.sharedExecution.close(error);
-                while (
-                  executionCoordination.activeChildRuns !== undefined &&
-                  executionCoordination.activeChildRuns.size > 0
-                ) {
-                  await Promise.allSettled([...executionCoordination.activeChildRuns]);
-                }
+              drain: (error) => {
+                rootDrainStarted = true;
+                return drainRootWork(error);
               },
             }
           : {}),
@@ -1112,6 +1122,12 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       },
     );
   } catch (err) {
+    if (inheritedCoordination === undefined && !rootDrainStarted) {
+      const drained = await awaitBoundedDrain(() => drainRootWork(err));
+      if (!drained) {
+        retainLeaseReason ??= `Workflow workspace lease retained: active branches did not drain within ${OUT_OF_BAND_DRAIN_GRACE_MS}ms after run failure.`;
+      }
+    }
     const error = err instanceof Error ? err.message : String(err);
     if (err instanceof WorkflowAgentExecutionError) {
       failedChildResult = err.result;

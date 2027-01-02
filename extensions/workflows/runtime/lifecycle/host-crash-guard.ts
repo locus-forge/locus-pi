@@ -29,6 +29,35 @@ function routeOutOfBandFailure(error: unknown): void {
   for (const reject of [...activeRuns]) reject(error);
 }
 
+export async function awaitBoundedDrain(
+  work: () => Promise<void>,
+  graceMs = OUT_OF_BAND_DRAIN_GRACE_MS,
+): Promise<boolean> {
+  let settled = false;
+  const drainPromise = Promise.resolve()
+    .then(work)
+    .then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      drainPromise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, graceMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  return settled;
+}
+
 export async function runGuardedAgainstHostCrash<T>(
   run: () => Promise<T>,
   options: HostCrashGuardOptions = {},
@@ -65,35 +94,21 @@ export async function runGuardedAgainstHostCrash<T>(
       throw raceWinner.outcome.error;
     }
     options.onOutOfBandFailure?.(raceWinner.error);
-    let drainSettled = options.drain === undefined;
-    const drainPromise =
-      options.drain === undefined
-        ? undefined
-        : Promise.resolve()
-            .then(() => options.drain!(raceWinner.error))
-            .then(
-              () => {
-                drainSettled = true;
-              },
-              () => {
-                drainSettled = true;
-              },
-            );
-    if (!runSettled || !drainSettled) {
-      const graceMs = options.drainGraceMs ?? OUT_OF_BAND_DRAIN_GRACE_MS;
-      const pending = drainPromise === undefined ? [runOutcome] : [runOutcome, drainPromise];
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          Promise.all(pending),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, graceMs);
-          }),
+    const graceMs = options.drainGraceMs ?? OUT_OF_BAND_DRAIN_GRACE_MS;
+    if (!runSettled || options.drain !== undefined) {
+      const drained = await awaitBoundedDrain(async () => {
+        await Promise.all([
+          runOutcome,
+          ...(options.drain === undefined
+            ? []
+            : [
+                Promise.resolve()
+                  .then(() => options.drain!(raceWinner.error))
+                  .catch(() => undefined),
+              ]),
         ]);
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
-      }
-      if (!runSettled || !drainSettled) options.onUndrained?.(graceMs);
+      }, graceMs);
+      if (!drained || !runSettled) options.onUndrained?.(graceMs);
     }
     throw raceWinner.error;
   } finally {

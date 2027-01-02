@@ -93,12 +93,8 @@ const SUBCOMMAND_POLICIES: Readonly<Record<string, SubcommandOptionPolicy>> = {
         "recurse-submodules no-recurse-submodules text binary no-textconv no-messages no-exclude-standard " +
         "exclude-standard",
     ),
-    attachedValueFlags: words(
-      "regexp max-count after-context before-context context threads color max-depth parent-basename",
-    ),
-    separateValueFlags: words(
-      "regexp max-count after-context before-context context threads max-depth parent-basename",
-    ),
+    attachedValueFlags: words("max-count after-context before-context context threads color max-depth"),
+    separateValueFlags: words("max-count after-context before-context context threads max-depth"),
     separateValuePatterns: new Map([
       ["max-count", DIGITS_ONLY],
       ["after-context", DIGITS_ONLY],
@@ -224,7 +220,7 @@ export function validateGitReadArgs(args: readonly string[], cwd: string): GitRe
         }
         const pattern = policy.separateValuePatterns?.get(name);
         if (pattern !== undefined && !pattern.test(value)) return { ok: false, reason: BLOCKED_OPTION_REASON };
-        if (isFormatFlag(name) && hasForbiddenFormatPlaceholder(value)) {
+        if (isFormatFlag(name) && !isValidFormatOption(subcommand, name, value)) {
           return { ok: false, reason: BLOCKED_OPTION_REASON };
         }
         continue;
@@ -235,7 +231,7 @@ export function validateGitReadArgs(args: readonly string[], cwd: string): GitRe
         if (next === undefined) return { ok: false, reason: BLOCKED_OPTION_REASON };
         const pattern = policy.separateValuePatterns?.get(name);
         if (pattern !== undefined && !pattern.test(next)) return { ok: false, reason: BLOCKED_OPTION_REASON };
-        if (isFormatFlag(name) && hasForbiddenFormatPlaceholder(next)) {
+        if (isFormatFlag(name) && !isValidFormatOption(subcommand, name, next)) {
           return { ok: false, reason: BLOCKED_OPTION_REASON };
         }
         index += 1;
@@ -289,8 +285,67 @@ function isFormatFlag(name: string): boolean {
   return name === "format" || name === "pretty";
 }
 
-function hasForbiddenFormatPlaceholder(value: string): boolean {
-  return /%[^%a-zA-Z]*G/.test(value.replaceAll("%%", ""));
+const BUILTIN_PRETTY_FORMATS = words("oneline short medium full fuller reference email raw");
+const SAFE_SINGLE_PLACEHOLDERS = new Set("HhTtPpsfbBdDemnS");
+const SAFE_TWO_CHAR_PLACEHOLDER = /^[ac][nNeElLdDrtIish]/;
+const SAFE_HEX_ESCAPE = /^x[0-9a-fA-F]{2}/;
+const SAFE_LS_FILES_ATOM = /^%\([a-zA-Z0-9:._-]+\)/;
+
+function isValidFormatOption(subcommand: string, name: string, value: string): boolean {
+  if (subcommand === "ls-files") return isSafeLsFilesFormat(value);
+  if (BUILTIN_PRETTY_FORMATS.has(value)) return true;
+  if (value.startsWith("format:") || value.startsWith("tformat:")) {
+    return isSafePrettyFormatBody(value.slice(value.indexOf(":") + 1));
+  }
+  return name === "format" && value.includes("%") && isSafePrettyFormatBody(value);
+}
+
+function isSafePrettyFormatBody(body: string): boolean {
+  for (let i = 0; i < body.length;) {
+    if (body[i] !== "%") {
+      i += 1;
+      continue;
+    }
+    const rest = body.slice(i + 1);
+    if (rest.startsWith("%")) {
+      i += 2;
+      continue;
+    }
+    const hex = SAFE_HEX_ESCAPE.exec(rest);
+    if (hex !== null) {
+      i += 1 + hex[0].length;
+      continue;
+    }
+    const offset = rest[0] === "+" || rest[0] === "-" || rest[0] === " " ? 1 : 0;
+    const afterMod = rest.slice(offset);
+    if (SAFE_TWO_CHAR_PLACEHOLDER.test(afterMod)) {
+      i += 1 + offset + 2;
+      continue;
+    }
+    if (afterMod.length > 0 && SAFE_SINGLE_PLACEHOLDERS.has(afterMod[0]!)) {
+      i += 1 + offset + 1;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function isSafeLsFilesFormat(value: string): boolean {
+  for (let i = 0; i < value.length;) {
+    if (value[i] !== "%") {
+      i += 1;
+      continue;
+    }
+    if (value[i + 1] === "%") {
+      i += 2;
+      continue;
+    }
+    const atom = SAFE_LS_FILES_ATOM.exec(value.slice(i));
+    if (atom === null) return false;
+    i += atom[0].length;
+  }
+  return true;
 }
 
 function findGitRepoRoot(startDir: string): string | undefined {
@@ -311,8 +366,12 @@ function isOperandInsideCwd(operand: string, realCwd: string, realRepoRoot: stri
     const magic = candidate.slice(2, closeIndex).split(",");
     if (magic.includes("top") && (realRepoRoot === undefined || realCwd !== realRepoRoot)) return false;
     candidate = candidate.slice(closeIndex + 1);
-  } else if (candidate.startsWith(":!") || candidate.startsWith(":^")) {
-    candidate = candidate.slice(2);
+  } else if (candidate.startsWith(":")) {
+    const shortMatch = /^([/!^]+)(.*)$/s.exec(candidate.slice(1));
+    if (shortMatch !== null) {
+      if (shortMatch[1]!.includes("/") && (realRepoRoot === undefined || realCwd !== realRepoRoot)) return false;
+      candidate = shortMatch[2]!;
+    }
   }
   if (candidate === "") return true;
   if (candidate === "~" || candidate.startsWith("~/") || candidate.startsWith("~\\")) return false;
