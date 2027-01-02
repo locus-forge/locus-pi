@@ -68,7 +68,11 @@ export function safeErrorMessage(error: unknown): string {
 }
 
 function toSafeError(error: unknown, prefix = ""): Error {
-  if (error instanceof Error) return error;
+  try {
+    if (error instanceof Error) return error;
+  } catch {
+    // Fall through to safe normalization when instanceof traps on hostile proxies.
+  }
   const text = safeErrorMessage(error);
   return new Error(prefix === "" ? text : `${prefix}${text}`);
 }

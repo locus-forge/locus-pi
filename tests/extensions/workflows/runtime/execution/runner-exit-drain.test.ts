@@ -223,6 +223,18 @@ describe("workflow runner — exit draining and drain-time containment", () => {
       expect(detachedRes.ok).toBe(false);
       expect(detachedRes.disposition?.status).toBe("failed");
       expect(detachedRes.error).toContain("[unprintable error]");
+
+      writeWorkflow(root, "top-level-null-proto", `throw Object.create(null);\nexport default () => "ok";\n`);
+      const loadRes = await runWorkflowScript({
+        pi: h.pi,
+        ctx: h.ctx,
+        signal: new AbortController().signal,
+        name: "top-level-null-proto",
+      });
+      expect(loadRes.ok).toBe(false);
+      expect(loadRes.disposition?.status).toBe("failed");
+      expect(loadRes.error).toBe("[unprintable error]");
+      expect(findLeaseFiles(root)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

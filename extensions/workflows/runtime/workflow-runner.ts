@@ -640,7 +640,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       });
     }
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     emitPrelude({ ts: new Date().toISOString(), runId, kind: "error", source: "runtime", message: error });
     return finishRun({ ok: false, result: undefined, journal: currentJournal(), error, ...resultMetadata() });
   }
@@ -771,7 +771,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
           : ` parentItemKey=${JSON.stringify(coordination.parentItemKey)}`),
     });
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     return failExecution(error);
   }
   const executionCoordination = coordination;
@@ -795,7 +795,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       return failExecution(`saved child workflow source changed before execution: ${JSON.stringify(target.ref)}`);
     }
   } catch (error) {
-    return failExecution(error instanceof Error ? error.message : String(error));
+    return failExecution(safeErrorMessage(error));
   }
   if (opts.signal.aborted) return failExecution("Workflow launch cancelled before execution.");
 
@@ -809,7 +809,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
     try {
       assertWorkflowHandoffClaimEligibility(opts.operatorHandoffClaim, { target, scriptIdentity });
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
+      const error = safeErrorMessage(err);
       return failExecution(error);
     }
   }
@@ -824,7 +824,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       ...(interruptedRecovery ? { interruptedRecovery: true } : {}),
     });
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     emitPrelude({ ts: new Date().toISOString(), runId, kind: "error", source: "runtime", message: error });
     return failExecution(error);
   }
@@ -881,7 +881,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   try {
     artifactStore = createWorkflowArtifactStore({ projectRoot, runId, runDir });
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     return failExecution(error);
   }
   if (opts.continuation !== undefined) {
@@ -897,7 +897,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
         continuation: continuationProjection,
       });
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
+      const error = safeErrorMessage(err);
       emitPrelude({ ts: new Date().toISOString(), runId, kind: "error", source: "runtime", message: error });
       return failExecution(error);
     }
@@ -908,7 +908,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       handoffClaimBound = true;
       projectWorkflowActivityHandoff(opts.operatorHandoffClaim.sourceRunId, "running");
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
+      const error = safeErrorMessage(err);
       emitPrelude({ ts: new Date().toISOString(), runId, kind: "error", source: "runtime", message: error });
       return failExecution(error);
     }
@@ -1034,7 +1034,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       runId,
     );
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     return failExecution(error);
   }
 
