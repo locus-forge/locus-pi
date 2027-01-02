@@ -3,7 +3,16 @@
  * Never imports or evaluates user workflow JavaScript.
  */
 import { Lang, parse } from "@ast-grep/napi";
-import { memberKey, nonPunct, patternIds, staticKey, staticString, unwrapParens } from "./schema.mjs";
+import {
+  callArgs,
+  firstParam,
+  memberKey,
+  nonPunct,
+  patternIds,
+  staticKey,
+  staticString,
+  unwrapParens,
+} from "./schema.mjs";
 
 /** @typedef {import("@ast-grep/napi").SgNode} SgNode */
 /** @typedef {{ kind: "literal", value: unknown } | { kind: "dynamic", expr: string }} FieldVal */
@@ -11,7 +20,7 @@ import { memberKey, nonPunct, patternIds, staticKey, staticString, unwrapParens 
 /** @typedef {{ line: number, fields: Record<string, FieldVal>, isDynamic: boolean, expr: string }} LegInfo */
 /** @typedef {{ kind: "none" } | { kind: "dynamic", expr: string } | { kind: "keys", keys: string[], dynamicExpr: string }} PromptVars */
 /** @typedef {{ name: string, isConst: boolean, dn?: SgNode, isTop: boolean, isTopStrict: boolean, end: number, bid: number }} Binding */
-/** @typedef {{ steps: number, max: number }} StepBudget */
+/** @typedef {{ steps: number, max: number, file: { steps: number, max: number } }} StepBudget */
 /** @typedef {{ ok: true, value: unknown } | { ok: false, error: string }} SchemaSpec */
 /** @typedef {{ parseErrors: Array<{ line: number, column: number, snippet: string }>, meta: ReturnType<typeof extractMeta>, agentCalls: Array<{ line: number, fields: Record<string, FieldVal>, schemaSpec?: SchemaSpec, dynamicExpr: string }>, fusionCalls: Array<{ line: number, mode?: FieldVal, fields: Record<string, FieldVal>, members?: { kind: "literal", items: LegInfo[] } | { kind: "dynamic", expr: string }, judge?: LegInfo, dynamicExpr: string }>, promptFileCalls: Array<{ line: number, path: FieldVal, vars: PromptVars }>, invokeWorkflowCalls: Array<{ line: number, isDynamicArg: boolean, expr: string, fields: Record<string, FieldVal>, dynamicSpread: string }>, workspaceCalls: Array<{ line: number, label?: FieldVal, ref?: FieldVal }>, awaitOperatorCalls: Array<{ line: number }> }} WorkflowAst */
 
@@ -21,34 +30,24 @@ const FN_KINDS = ["function_declaration", "function_expression", "arrow_function
 const BLOCK_KINDS = ["statement_block", "switch_body", "for_statement", "for_in_statement"];
 
 const lineOf = (/** @type {SgNode} */ n) => n.range().start.line + 1;
-const callArgs = (/** @type {SgNode} */ c) => {
-  const a = c.children().find((x) => x.kind() === "arguments");
-  return a ? nonPunct(a) : [];
-};
-const firstParam = (/** @type {SgNode} */ fn) => {
-  const p = fn.field("parameters") ?? fn.field("parameter");
-  const raw = !p ? undefined : p.kind() === "formal_parameters" ? nonPunct(p)[0] : p;
-  return raw?.kind() === "assignment_pattern" ? (raw.field("left") ?? undefined) : raw;
-};
 const toVals = (/** @type {ObjInfo["fields"]} */ m) => Object.fromEntries([...m].map(([k, v]) => [k, v.val]));
 const toField = (/** @type {{ ok: true, value: unknown } | { ok: false, expr: string }} */ r) =>
   /** @type {FieldVal} */ (r.ok ? { kind: "literal", value: r.value } : { kind: "dynamic", expr: r.expr });
 const isUndef = (/** @type {SgNode | null | undefined} */ n, /** @type {ReturnType<typeof buildLexicalIndex>} */ lex) =>
   Boolean(n && (n.kind() === "undefined" || (n.kind() === "identifier" && n.text() === "undefined")) && !lex.lookup(n));
+const hitCap = (/** @type {StepBudget} */ b) => ++b.steps > b.max || ++b.file.steps > b.file.max;
+const subBudget = (/** @type {{ steps: number, max: number }} */ file, max = 4000) => ({ steps: 0, max, file });
 
 /** @param {SgNode} root @param {SgNode[]} fns @param {SgNode[]} decls */
 function buildLexicalIndex(root, fns, decls) {
   /** @type {Map<number, Binding[]>} */
   const byScope = new Map();
-  const add = (
-    /** @type {number} */ sid,
-    /** @type {SgNode[]} */ ids,
-    /** @type {Omit<Binding, "name" | "bid">} */ m,
-  ) => {
+  /** @param {number} sid @param {SgNode[]} ids @param {Omit<Binding, "name" | "bid">} m */
+  function add(sid, ids, m) {
     const list = byScope.get(sid) ?? [];
     for (const id of ids) list.push({ name: id.text(), bid: id.id(), ...m });
     byScope.set(sid, list);
-  };
+  }
   const owner = (/** @type {SgNode} */ n, /** @type {boolean} */ isVar) =>
     n.ancestors().find((a) => (isVar ? FN_KINDS : BLOCK_KINDS).includes(String(a.kind()))) ?? root;
   const plain = { isConst: false, isTop: false, isTopStrict: false, end: 0 };
@@ -67,13 +66,8 @@ function buildLexicalIndex(root, fns, decls) {
     const isTop = isTopStrict || (sc.id() === root.id() && par?.kind() === "export_statement");
     const isConst =
       p?.kind() === "lexical_declaration" && p.children()[0]?.text() === "const" && nm?.kind() === "identifier";
-    add(sc.id(), patternIds(nm), {
-      isConst,
-      isTop,
-      isTopStrict,
-      end: d.range().end.index,
-      ...(isConst ? { dn: d } : {}),
-    });
+    const rec = { isConst, isTop, isTopStrict, end: d.range().end.index, ...(isConst ? { dn: d } : {}) };
+    add(sc.id(), patternIds(nm), rec);
   }
   for (const n of root.findAll({ rule: { any: [{ kind: "for_in_statement" }, { kind: "catch_clause" }] } }))
     add(n.id(), patternIds(n.field(n.kind() === "catch_clause" ? "parameter" : "left")), plain);
@@ -96,9 +90,9 @@ function buildLexicalIndex(root, fns, decls) {
 function resolveNode(node, lex, mode, seen, budget) {
   let cur = unwrapParens(node);
   const vis = new Set(seen);
-  if (mode === "strict") return { node: cur, seen: vis, exhausted: ++budget.steps > budget.max };
+  if (mode === "strict") return { node: cur, seen: vis, exhausted: hitCap(budget) };
   for (;;) {
-    if (++budget.steps > budget.max) return { node: undefined, seen: vis, exhausted: true };
+    if (hitCap(budget)) return { node: undefined, seen: vis, exhausted: true };
     while (cur?.kind() === "call_expression") {
       const c = unwrapParens(cur.children().find((x) => x.kind() !== "arguments" && x.kind() !== "comment"));
       const obj = c?.kind() === "member_expression" ? c.field("object") : undefined;
@@ -117,29 +111,31 @@ function resolveNode(node, lex, mode, seen, budget) {
   }
 }
 
-/** @param {SgNode | null | undefined} input @param {ReturnType<typeof buildLexicalIndex>} lex @param {"any" | "top" | "strict"} mode @param {Set<number>} seen @param {StepBudget} budget @returns {ObjInfo} */
-function inspectObject(input, lex, mode, seen, budget) {
+/** @param {SgNode | null | undefined} input @param {ReturnType<typeof buildLexicalIndex>} lex @param {"any" | "top" | "strict"} mode @param {Set<number>} seen @param {StepBudget} budget @param {boolean} [top] @returns {ObjInfo} */
+function inspectObject(input, lex, mode, seen, budget, top = false) {
   /** @type {ObjInfo["fields"]} */
   const fields = new Map();
-  if (++budget.steps > budget.max) return { ok: false, fields, expr: "<expansion limit>" };
+  if (hitCap(budget)) return { ok: false, fields, expr: "<expansion limit>" };
   const { node, seen: vis, exhausted } = resolveNode(input, lex, mode, seen, budget);
   if (exhausted) return { ok: false, fields, expr: "<expansion limit>" };
   if (!node || isUndef(node, lex)) return { ok: false, fields, expr: "" };
   if (node.kind() !== "object") return { ok: false, fields, expr: node.text().slice(0, 80) };
   let spreadExpr = "";
   for (const ch of nonPunct(node)) {
-    if (budget.steps > budget.max) return { ok: false, fields, expr: "<expansion limit>" };
+    if (!top && (budget.steps > budget.max || budget.file.steps > budget.file.max))
+      return { ok: false, fields, expr: "<expansion limit>" };
+    const b = top ? subBudget(budget.file) : budget;
     const k = memberKey(ch);
     if (k !== undefined && k !== "__proto__") {
       if (mode === "strict" && (ch.kind() !== "pair" || fields.has(k))) {
         spreadExpr = ch.text().slice(0, 60);
         continue;
       }
-      const val = readLiteral(ch.kind() === "pair" ? ch.field("value") : ch, lex, mode, vis, budget);
+      const val = readLiteral(ch.kind() === "pair" ? ch.field("value") : ch, lex, mode, vis, b);
       fields.set(k, { val: toField(val), node: ch });
     } else if (mode !== "strict" && ch.kind() === "spread_element") {
       const arg = ch.children().find((c) => c.kind() !== "..." && c.kind() !== "comment");
-      const sp = inspectObject(arg, lex, mode, vis, budget);
+      const sp = inspectObject(arg, lex, mode, vis, b, top);
       if (sp.ok) {
         for (const [sk, sv] of sp.fields) fields.set(sk, sv);
         if (sp.expr) spreadExpr = sp.expr;
@@ -151,7 +147,7 @@ function inspectObject(input, lex, mode, seen, budget) {
 
 /** @param {SgNode | null | undefined} input @param {ReturnType<typeof buildLexicalIndex>} lex @param {"any" | "top" | "strict"} mode @param {Set<number>} seen @param {StepBudget} budget @returns {{ ok: true, value: unknown } | { ok: false, expr: string }} */
 function readLiteral(input, lex, mode, seen, budget) {
-  if (++budget.steps > budget.max) return { ok: false, expr: "<expansion limit>" };
+  if (hitCap(budget)) return { ok: false, expr: "<expansion limit>" };
   const { node, seen: vis, exhausted } = resolveNode(input, lex, mode, seen, budget);
   if (exhausted) return { ok: false, expr: "<expansion limit>" };
   if (!node) return { ok: false, expr: "undefined" };
@@ -267,8 +263,8 @@ function buildDslMatcher(root, fns, decls, calls, lex) {
   return matchDsl;
 }
 
-/** @param {SgNode} root @param {ReturnType<typeof buildLexicalIndex>} lex @param {string} source @param {StepBudget} budget */
-function extractMeta(root, lex, source, budget) {
+/** @param {SgNode} root @param {ReturnType<typeof buildLexicalIndex>} lex @param {string} source @param {{ steps: number, max: number }} fileBudget */
+function extractMeta(root, lex, source, fileBudget) {
   /** @type {{ found: boolean, name?: string, profile?: string, endByte: number, line?: number, inputSchema: { present: boolean, value?: unknown, error?: string, line?: number }, removedFields: Array<{ field: string, line: number }> }} */
   const meta = { found: false, endByte: 0, inputSchema: { present: false }, removedFields: [] };
   let schemaDecls = 0;
@@ -286,7 +282,7 @@ function extractMeta(root, lex, source, budget) {
       const k = memberKey(m);
       if (k === "outputDir") meta.removedFields.push({ field: "outputDir", line: lineOf(m) });
       if (m.kind() === "pair" && (k === "name" || k === "profile")) {
-        const lit = readLiteral(m.field("value"), lex, "top", new Set(), budget);
+        const lit = readLiteral(m.field("value"), lex, "top", new Set(), subBudget(fileBudget));
         if (lit.ok && typeof lit.value === "string") meta[k] = lit.value;
       }
     }
@@ -298,7 +294,7 @@ function extractMeta(root, lex, source, budget) {
     if (pairs.length !== 1 || members.some((m) => m.kind() !== "pair")) {
       meta.inputSchema = { present: true, error: "meta.inputSchema requires one explicit static declaration", line };
     } else {
-      const spec = readSchemaSpec(pairs[0]?.field("value"), lex, budget, "meta.inputSchema");
+      const spec = readSchemaSpec(pairs[0]?.field("value"), lex, subBudget(fileBudget), "meta.inputSchema");
       meta.inputSchema = { present: true, ...(spec.ok ? { value: spec.value } : { error: spec.error }), line };
     }
   }
@@ -326,11 +322,12 @@ export function extractWorkflowAst(source) {
   const calls = root.findAll({ rule: { kind: "call_expression" } });
   const lex = buildLexicalIndex(root, fns, decls);
   const matchDsl = buildDslMatcher(root, fns, decls, calls, lex);
-  const budget = { steps: 0, max: 8000 };
+  const fb = { steps: 0, max: 200_000 };
+  const sub = () => subBudget(fb);
   /** @type {WorkflowAst} */
   const out = {
     parseErrors,
-    meta: extractMeta(root, lex, source, budget),
+    meta: extractMeta(root, lex, source, fb),
     agentCalls: [],
     fusionCalls: [],
     promptFileCalls: [],
@@ -338,13 +335,13 @@ export function extractWorkflowAst(source) {
     workspaceCalls: [],
     awaitOperatorCalls: [],
   };
-  const readObj = (/** @type {SgNode | null | undefined} */ n) => inspectObject(n, lex, "any", new Set(), budget);
-  const readLeg = (/** @type {SgNode | null | undefined} */ n, /** @type {number} */ fb) => {
+  const readObj = (/** @type {SgNode | null | undefined} */ n) => inspectObject(n, lex, "any", new Set(), sub(), true);
+  const readLeg = (/** @type {SgNode | null | undefined} */ n, /** @type {number} */ line) => {
     const o = readObj(n);
     const [fields, expr] = [o.ok ? toVals(o.fields) : {}, o.expr || "undefined"];
-    return { line: n ? lineOf(n) : fb, fields, isDynamic: !o.ok || Boolean(o.expr), expr };
+    return { line: n ? lineOf(n) : line, fields, isDynamic: !o.ok || Boolean(o.expr), expr };
   };
-  const litField = (/** @type {SgNode | undefined} */ n) => toField(readLiteral(n, lex, "any", new Set(), budget));
+  const litField = (/** @type {SgNode | undefined} */ n) => toField(readLiteral(n, lex, "any", new Set(), sub()));
   for (const call of calls) {
     const method = matchDsl(call);
     if (!method || method === "workflow") continue;
@@ -355,7 +352,7 @@ export function extractWorkflowAst(source) {
       const hasSc = sc && !(sc.val.kind === "literal" && sc.val.value === undefined);
       const spec = hasSc
         ? sc.node.kind() === "pair"
-          ? readSchemaSpec(sc.node.field("value"), lex, budget, "agent schema")
+          ? readSchemaSpec(sc.node.field("value"), lex, sub(), "agent schema")
           : { ok: /** @type {const} */ (false), error: "agent schema requires an explicit static schema property" }
         : undefined;
       const fields = toVals(o.fields);
@@ -365,7 +362,7 @@ export function extractWorkflowAst(source) {
       const [mE, jE, mode] = [o.fields.get("members"), o.fields.get("judge"), o.fields.get("mode")?.val];
       let members;
       if (mE) {
-        const { node: arr } = resolveNode(mE.node.field("value") ?? mE.node, lex, "any", new Set(), budget);
+        const { node: arr } = resolveNode(mE.node.field("value") ?? mE.node, lex, "any", new Set(), sub());
         const elems = arr?.kind() === "array" ? nonPunct(arr) : undefined;
         const okLit = elems && !elems.some((el) => el.kind() === "spread_element");
         const expr = arr && elems ? arr.text().slice(0, 80) : mE.val.kind === "dynamic" ? mE.val.expr : "members";

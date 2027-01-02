@@ -121,10 +121,14 @@ describe("preflight model roles and packaged workflows", () => {
     expect(coldBatch.summary.ready).toBe(5);
 
     writeRolesConfig(fx.modelRolesHome, { version: 1, roles: { smol: "openai/gpt-5-mini" } });
-    // Shadow packaged live-smoke with broken project workflow: --all-packaged must still inspect packaged live-smoke.
+    // Shadow packaged live-smoke and post-code-review locally: --all-packaged must still inspect packaged files + children.
     writeFile(
       path.join(fx.projectRoot, ".locus-pi", "workflows", "live-smoke.workflow.mjs"),
       "export default async function broken( {\n",
+    );
+    writeFile(
+      path.join(fx.projectRoot, ".locus-pi", "workflows", "post-code-review.workflow.mjs"),
+      "export default async () => {};\n",
     );
     const readyRes = executeCli([
       "--all-packaged",
@@ -141,9 +145,35 @@ describe("preflight model roles and packaged workflows", () => {
     expect(readyBatch.summary.total).toBe(13);
     expect(readyBatch.summary.ready).toBe(13);
     expect(readyBatch.summary.failed).toBe(0);
+    expect(readyBatch.summary.errors).toBe(0);
     const liveSmoke = readyBatch.reports.find((r: { target: { ref: string } }) => r.target.ref === "live-smoke");
     expect(liveSmoke?.target.source).toBe("package");
     expect(liveSmoke?.ok).toBe(true);
+    const pcr = readyBatch.reports.find((r: { target: { ref: string } }) => r.target.ref === "post-code-review");
+    expect(pcr?.target.source).toBe("package");
+    expect(pcr?.ok).toBe(true);
+    expect(pcr?.inspectedFiles).toHaveLength(8);
+
+    // Also verify folder-style local post-code-review shadow cannot hijack packaged children.
+    rmSync(path.join(fx.projectRoot, ".locus-pi", "workflows", "post-code-review.workflow.mjs"));
+    writeFile(
+      path.join(fx.projectRoot, ".locus-pi", "workflows", "post-code-review", "post-code-review.workflow.mjs"),
+      "export default async () => {};\n",
+    );
+    const folderShadowRes = executeCli([
+      "--all-packaged",
+      "--json",
+      "--project-root",
+      fx.projectRoot,
+      "--user-home",
+      fx.userHome,
+      "--model-roles-home",
+      fx.modelRolesHome,
+    ]);
+    expect(folderShadowRes.exitCode).toBe(0);
+    const folderBatch = JSON.parse(folderShadowRes.stdout);
+    expect(folderBatch.summary.ready).toBe(13);
+    expect(folderBatch.summary.errors).toBe(0);
   });
 
   it("fails closed on malformed role assignments (only named agent without model consults roles.agent), option conflicts, non-string thinking, and pi/* in workflow source", () => {
@@ -421,5 +451,28 @@ describe("preflight agent catalog, schema provider gate, and fusion checks", () 
     expect(spreadReport.ok).toBe(true);
     expect(spreadReport.diagnostics.some((d) => d.code === "PF_DYNAMIC_UNVERIFIED")).toBe(true);
     expect(spreadReport.diagnostics.some((d) => d.code === "PF_MODEL_OPTION_CONFLICT")).toBe(false);
+
+    writeRolesConfig(fx.modelRolesHome, { version: 1, roles: { smol: "openai/gpt-5-mini" } });
+    const undefFusionPath = path.join(fx.projectRoot, "fusion-undef.workflow.mjs");
+    writeFile(
+      undefFusionPath,
+      [
+        "export default async function (dsl) {",
+        '  await dsl.fusion("f", {',
+        '    members: [{ model: undefined, modelRole: "smol" }, { model: "openai/gpt-5" }],',
+        '    judge: { model: "anthropic/claude-sonnet-4", modelRole: undefined },',
+        "  });",
+        "}",
+      ].join("\n"),
+    );
+    const undefFusion = runPreflight({
+      target: "fusion-undef.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(undefFusion.ok).toBe(true);
+    expect(undefFusion.counts.errors).toBe(0);
   });
 });

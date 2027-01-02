@@ -333,6 +333,15 @@ export function decodeJsEscape(seq) {
 const AST_PUNCT = new Set(["{", "}", "[", "]", "(", ")", ",", "comment"]);
 const NESTED_PAT = new Set(["formal_parameters", "array_pattern", "object_pattern", "rest_pattern"]);
 export const nonPunct = (/** @type {SgNode} */ n) => n.children().filter((c) => !AST_PUNCT.has(String(c.kind())));
+export const callArgs = (/** @type {SgNode} */ c) => {
+  const a = c.children().find((x) => x.kind() === "arguments");
+  return a ? nonPunct(a) : [];
+};
+export const firstParam = (/** @type {SgNode} */ fn) => {
+  const p = fn.field("parameters") ?? fn.field("parameter");
+  const raw = !p ? undefined : p.kind() === "formal_parameters" ? nonPunct(p)[0] : p;
+  return raw?.kind() === "assignment_pattern" ? (raw.field("left") ?? undefined) : raw;
+};
 
 /** @param {SgNode | null | undefined} node */
 export function unwrapParens(node) {

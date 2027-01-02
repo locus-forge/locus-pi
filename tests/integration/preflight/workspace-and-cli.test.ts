@@ -306,7 +306,7 @@ describe("preflight --no-operator, size boundaries, syntax errors, and CLI contr
     expect(paramRes.ok).toBe(true);
     expect(paramRes.counts.errors).toBe(0);
 
-    // Defect #2: 26-layer diamond const DAG must bail out cleanly well under 1 second.
+    // Defect #2 / per-expression budget: 26-layer diamond in one property must NOT blind sibling properties or trailing calls.
     const layers = ["const a0 = { v: 1 };"];
     for (let i = 1; i <= 26; i += 1) layers.push(`const a${i} = { x: a${i - 1}, y: a${i - 1} };`);
     writeFile(
@@ -314,7 +314,8 @@ describe("preflight --no-operator, size boundaries, syntax errors, and CLI contr
       [
         ...layers,
         "export default async function (dsl) {",
-        '  await dsl.agent("boom", { model: "openai/gpt-5", label: a26 });',
+        '  await dsl.agent("boom", { label: a26, model: "invalid" });',
+        '  dsl.promptFile("../../etc/passwd.prompt.md");',
         "}",
       ].join("\n"),
     );
@@ -327,7 +328,38 @@ describe("preflight --no-operator, size boundaries, syntax errors, and CLI contr
       env: {},
     });
     expect(Date.now() - t0).toBeLessThan(1000);
-    expect(diamond.ok).toBe(true);
+    expect(diamond.ok).toBe(false);
+    expect(diamond.diagnostics.some((d) => d.code === "PF_MODEL_SELECTOR_INVALID")).toBe(true);
+    expect(diamond.diagnostics.some((d) => d.code === "PF_PROMPT_PATH_INVALID")).toBe(true);
+
+    // Large valid workflow reusing a 35-field schema across meta + 12 agent calls must not starve or blind trailing invalid call.
+    const props = Array.from({ length: 35 }, (_, i) => `    f${i}: { type: "string" },`).join("\n");
+    const calls = Array.from(
+      { length: 12 },
+      (_, i) => `  await dsl.agent("s${i}", { model: "openai-codex/gpt-5.3-codex", schema: REPORT_SCHEMA });`,
+    );
+    writeFile(
+      path.join(fx.projectRoot, "large-schema.workflow.mjs"),
+      [
+        'const REPORT_SCHEMA = {\n  type: "object",\n  properties: {\n' + props + "\n  },\n};",
+        'export const meta = { name: "large-schema", inputSchema: REPORT_SCHEMA };',
+        "export default async function (dsl) {",
+        ...calls,
+        '  await dsl.agent("bad-final", { model: "not-a-model", requireModelRole: true });',
+        "}",
+      ].join("\n"),
+    );
+    const largeRes = runPreflight({
+      target: "large-schema.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(largeRes.ok).toBe(false);
+    expect(largeRes.diagnostics.some((d) => d.code === "PF_AGENT_SCHEMA_INVALID")).toBe(false);
+    expect(largeRes.diagnostics.some((d) => d.code === "PF_INPUT_SCHEMA_INVALID")).toBe(false);
+    expect(largeRes.diagnostics.some((d) => d.code === "PF_MODEL_OPTION_CONFLICT")).toBe(true);
 
     // Defect #1: POSIX FIFOs must fail immediately with O_NONBLOCK instead of hanging.
     if (process.platform !== "win32") {

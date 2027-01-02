@@ -234,10 +234,12 @@ export function resolveOwnedChildTarget(parent, child, env) {
     path.resolve(nsDir, `${parent.ref}${WORKFLOW_ENTRY_SUFFIX}`) !== path.resolve(parent.path)
   )
     throw new Error(`invokeWorkflow child requires folder-owned root: ${q(parent.ref)}`);
-  const res = resolveSavedWorkflowTarget(`${parent.ref}/${child}`, env);
-  if (res.source !== parent.source || path.resolve(path.dirname(res.path)) !== path.resolve(nsDir))
-    throw new Error(`Owned namespace changed for child ${q(child)}`);
-  return res;
+  if (parent.source === "package") return resolvePackagedWorkflowTarget(`${parent.ref}/${child}`);
+  const s = { dir: path.dirname(nsDir), source: parent.source, root: parent.allowedRoot };
+  const match = readNamespace(s, parent.ref, env.userHome)?.find((t) => t.ref === `${parent.ref}/${child}`);
+  if (!match || path.resolve(path.dirname(match.path)) !== path.resolve(nsDir))
+    throw new Error(`Child ${q(child)} not found in ${q(parent.ref)}`);
+  return match;
 }
 
 /** @returns {ResolvedTarget[]} */

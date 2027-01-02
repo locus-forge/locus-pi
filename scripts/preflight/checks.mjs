@@ -147,9 +147,10 @@ function checkFusionCalls(ctx, calls, file) {
     const checkLeg = (leg, orig, isJ) => {
       if (leg.isDynamic) fDyn(`${orig} dynamic (${leg.expr}).`, leg.line);
       else {
+        const isDef = (/** @type {FieldVal | undefined} */ x) =>
+          x !== undefined && !(x.kind === "literal" && x.value === undefined);
         const [mF, rF] = [leg.fields.model, leg.fields.modelRole];
-        if ((mF !== undefined) === (rF !== undefined))
-          fErr("PF_MODEL_OPTION_CONFLICT", `${orig} needs model or modelRole.`, leg.line);
+        if (isDef(mF) === isDef(rF)) fErr("PF_MODEL_OPTION_CONFLICT", `${orig} needs model or modelRole.`, leg.line);
         const sel =
           mF?.kind === "literal" && typeof mF.value === "string"
             ? `model:${mF.value.trim()}`
