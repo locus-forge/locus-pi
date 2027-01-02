@@ -49,6 +49,7 @@ import {
   readWorkflowCatalogSource,
   type WorkflowBrowserIntent,
 } from "../catalog/workflow-catalog.js";
+import { isOneShotCommandMode } from "../launch/launch-guard.js";
 import type { WorkflowCommandLauncher } from "../launch/workflow-command-launcher.js";
 import { handleWorkflowRunCommand } from "./run.js";
 import { createWorkflowDoctor } from "./skill-doctor/doctor.js";
@@ -348,25 +349,19 @@ export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommand
 
     const parsedContinue = parseContinueCommand(text);
     if (parsedContinue !== null) {
-      if (parsedContinue.runId === undefined || parsedContinue.invalidOptions) {
-        setOperatorWidget(
-          ctx,
-          "workflows",
-          workflowWarningBlock(
-            parsedContinue.invalidOptions
-              ? "Use either --answer <text> or --decline."
-              : "Workflow continuation requires a source run id.",
-            "Retry: /workflows continue <runId> [--answer <text> | --decline]",
-          ),
-        );
-        return;
-      }
-      if (parsedContinue.missingAnswer === true) {
-        setOperatorWidget(
-          ctx,
-          "workflows",
-          workflowWarningBlock("Missing text after --answer.", "Retry: /workflows continue <runId> --answer <text>"),
-        );
+      const warning =
+        parsedContinue.runId === undefined || parsedContinue.invalidOptions
+          ? workflowWarningBlock(
+              parsedContinue.invalidOptions
+                ? "Use either --answer <text> or --decline."
+                : "Workflow continuation requires a source run id.",
+              "Retry: /workflows continue <runId> [--answer <text> | --decline]",
+            )
+          : parsedContinue.missingAnswer === true
+            ? workflowWarningBlock("Missing text after --answer.", "Retry: /workflows continue <runId> --answer <text>")
+            : undefined;
+      if (warning !== undefined) {
+        setOperatorWidget(ctx, "workflows", warning);
         return;
       }
       const result = await pumpCurrentHandoffs(ctx, parsedContinue);
@@ -382,6 +377,7 @@ export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommand
         return;
       }
       presentWorkflowHandoffPumpResult(ctx, result);
+      if (result.status === "started" && isOneShotCommandMode(ctx)) await commandLauncher.awaitActive();
       return;
     }
 
