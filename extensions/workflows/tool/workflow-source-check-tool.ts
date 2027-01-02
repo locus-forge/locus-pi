@@ -34,6 +34,7 @@ const WorkflowSourceCheckParams = Type.Object(
   { additionalProperties: false },
 );
 const MAX_WORKFLOW_SOURCE_BYTES = 512 * 1024;
+const SYNTAX_CHECK_TIMEOUT_MS = 10_000;
 
 export function registerWorkflowSourceCheckTool(pi: ExtensionAPI): void {
   registerToolWithErrorResults(pi, {
@@ -61,7 +62,10 @@ export function registerWorkflowSourceCheckTool(pi: ExtensionAPI): void {
       try {
         const projectRoot = getProjectRoot(ctx);
         const sourcePath = confinedProjectFile(projectRoot, valid.value.path);
-        const displayPath = path.relative(projectRoot, sourcePath).split(path.sep).join("/");
+        const displayPath = path
+          .relative(realpathSync(path.resolve(projectRoot)), sourcePath)
+          .split(path.sep)
+          .join("/");
         const mode = valid.value.mode ?? "compatibility";
         const source = readFileSync(sourcePath, "utf8");
         const diagnostics = checkWorkflowSourceText(source, mode);
@@ -130,8 +134,13 @@ export function checkWorkflowSourceText(
     input: source,
     encoding: "utf8",
     maxBuffer: 1024 * 1024,
+    timeout: SYNTAX_CHECK_TIMEOUT_MS,
   });
-  if (syntax.status !== 0)
+  const timedOut = (syntax.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+  if (timedOut || syntax.status !== 0) {
+    const detail = timedOut
+      ? `timed out after ${SYNTAX_CHECK_TIMEOUT_MS}ms (ETIMEDOUT)`
+      : `${syntax.error?.message ?? (syntax.stderr || syntax.signal)}`;
     diagnostics.push({
       code: "WF_SOURCE_PARSE",
       severity: "error",
@@ -139,8 +148,9 @@ export function checkWorkflowSourceText(
       column: 1,
       endLine: 1,
       endColumn: 1,
-      message: `Node syntax check failed: ${syntax.error?.message ?? syntax.stderr ?? syntax.signal}`,
+      message: `Node syntax check failed: ${detail}`,
     });
+  }
   return diagnostics;
 }
 
@@ -161,7 +171,7 @@ function confinedProjectFile(projectRoot: string, relativePath: string): string 
   if (sourceStat.size > MAX_WORKFLOW_SOURCE_BYTES) {
     throw new Error(`source exceeds the ${MAX_WORKFLOW_SOURCE_BYTES}-byte validation limit`);
   }
-  return lexicalFile;
+  return physicalFile;
 }
 
 function assertWithin(root: string, candidate: string, message: string): void {

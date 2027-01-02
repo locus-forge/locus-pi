@@ -244,7 +244,7 @@ describe("capability-gated loopback workflow viewer HTTP+SSE server", () => {
 
     // Exchange capability for run-scoped HttpOnly SameSite=Strict cookie and verify /api/state + SSE.
     const { cookie } = await authenticate(server, url);
-    expect(cookie.startsWith("locus_viewer_root=")).toBe(true);
+    expect(cookie.startsWith(`locus_viewer_${server.port}_root=`)).toBe(true);
     run.log("agent_start", { callId: "call-0001" });
     run.live("call-0001", conversation("live message"));
     const stateRes = await rawRequest({

@@ -219,8 +219,12 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
       lastStateJson = serialized;
       const frame = `event: state\ndata: ${serialized}\n\n`;
       for (const client of [...sseClients]) {
-        if (client.writableEnded || client.destroyed) sseClients.delete(client);
-        else client.write(frame);
+        try {
+          if (client.writableEnded || client.destroyed) sseClients.delete(client);
+          else client.write(frame);
+        } catch {
+          sseClients.delete(client);
+        }
       }
     } catch {
       // Transient partial write; next tick reconciles.
@@ -291,9 +295,8 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
       if (req.method !== "POST") return sendJson(res, 405, { error: "Method not allowed" });
       if (originHeader !== expectedOrigin) return sendJson(res, 403, { error: "Forbidden" });
       const parsed = await readJsonBody(req);
-      if (parsed.status !== 200) {
+      if (parsed.status !== 200)
         return sendJson(res, parsed.status, { error: parsed.status === 413 ? "Payload too large" : "Bad request" });
-      }
       const candidate =
         typeof parsed.body === "object" && parsed.body !== null && !Array.isArray(parsed.body)
           ? (parsed.body as Record<string, unknown>).capability
@@ -311,9 +314,8 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
 
     if (req.method !== "GET") return sendJson(res, 405, { error: "Method not allowed" });
     const providedCookie = parseCookie(req.headers.cookie, cookieName);
-    if (providedCookie === undefined || !timingSafeEqualStrings(providedCookie, sessionToken)) {
+    if (!providedCookie || !timingSafeEqualStrings(providedCookie, sessionToken))
       return sendJson(res, 401, { error: "Unauthorized" });
-    }
     touchIdle();
 
     if (subPath === "/api/state") {
@@ -420,7 +422,7 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
       const safeRunId = assertWorkflowRunId(next.runId);
       binding = { ...next, runId: safeRunId };
       runPrefix = `/runs/${encodeURIComponent(safeRunId)}`;
-      cookieName = `locus_viewer_${safeRunId}`;
+      cookieName = `locus_viewer_${port}_${safeRunId}`;
       activeUrl = `${expectedOrigin}${runPrefix}/#${capability}`;
       if (mode === "live") {
         try {
@@ -476,9 +478,7 @@ export async function startWorkflowViewerServer(options: LiveViewerServerOptions
       for (const client of [...sseClients]) {
         try {
           if (!client.writableEnded && !client.destroyed) client.end();
-        } catch {
-          // Best-effort socket shutdown.
-        }
+        } catch {}
       }
       sseClients.clear();
       closePromise = new Promise<void>((resolve) => {

@@ -57,8 +57,17 @@ export async function askMultiQuestion(
   signal: AbortSignal,
 ): Promise<AskSelection> {
   const selected = new Set<string>();
+  const deadlineAt = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
   while (true) {
     if (signal.aborted) return { selectedOptions: [...selected], cancelled: true, timedOut: false };
+    const remainingMs = deadlineAt !== undefined ? deadlineAt - Date.now() : undefined;
+    if (remainingMs !== undefined && remainingMs <= 0) {
+      return {
+        selectedOptions: selected.size ? [...selected] : getAutoSelectionOnTimeout(optionLabels, question.recommended),
+        cancelled: false,
+        timedOut: true,
+      };
+    }
     const choices = optionLabels.map((label) => `${selected.has(label) ? CHECKED_PREFIX : UNCHECKED_PREFIX}${label}`);
     if (selected.size > 0) choices.push(DONE_OPTION);
     choices.push(OTHER_OPTION);
@@ -68,7 +77,7 @@ export async function askMultiQuestion(
       ctx,
       selectTitle(`${prefix}${question.question}`),
       choices,
-      timeoutMs,
+      remainingMs,
       signal,
     );
     if (choice.timedOut) {
@@ -102,8 +111,14 @@ async function selectWithTimeout(
   timeoutMs: number | undefined,
   signal: AbortSignal,
 ): Promise<{ value?: string; cancelled: boolean; timedOut: boolean }> {
-  const select = ctx.ui.select(title, labels);
-  const result = await raceWithTimeout(select, timeoutMs, signal);
+  if (signal.aborted) return { cancelled: true, timedOut: false };
+  const attemptController = new AbortController();
+  const select = Promise.resolve(ctx.ui.select(title, labels, { signal: attemptController.signal }));
+  // Prevent late rejection of an abandoned select dialog from causing unhandledRejection.
+  select.catch(() => {});
+  const result = await raceWithTimeout(select, timeoutMs, signal, (reason) => {
+    if (!attemptController.signal.aborted) attemptController.abort(reason);
+  });
   if (result.timedOut) return { cancelled: false, timedOut: true };
   if (result.aborted) return { cancelled: true, timedOut: false };
   const normalized = normalizeSelectReturn(result.value);
@@ -136,16 +151,28 @@ async function raceWithTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number | undefined,
   signal: AbortSignal,
+  onCancel?: (reason?: unknown) => void,
 ): Promise<{ value?: T; timedOut: boolean; aborted: boolean }> {
-  if (signal.aborted) return { timedOut: false, aborted: true };
+  if (signal.aborted) {
+    onCancel?.(signal.reason);
+    return { timedOut: false, aborted: true };
+  }
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let abort: (() => void) | undefined;
   try {
     return await Promise.race([
       promise.then((value) => ({ value, timedOut: false, aborted: false })),
       new Promise<{ timedOut: boolean; aborted: boolean }>((resolve) => {
-        if (timeoutMs !== undefined) timeout = setTimeout(() => resolve({ timedOut: true, aborted: false }), timeoutMs);
-        abort = () => resolve({ timedOut: false, aborted: true });
+        if (timeoutMs !== undefined) {
+          timeout = setTimeout(() => {
+            resolve({ timedOut: true, aborted: false });
+            onCancel?.(new Error("Selection timed out"));
+          }, timeoutMs);
+        }
+        abort = () => {
+          resolve({ timedOut: false, aborted: true });
+          onCancel?.(signal.reason);
+        };
         signal.addEventListener("abort", abort, { once: true });
       }),
     ]);

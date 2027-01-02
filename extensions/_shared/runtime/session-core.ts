@@ -189,6 +189,7 @@ export class MemorySessionStore {
     if (input.projectRoot !== undefined) session.projectRoot = input.projectRoot;
     if (input.workingDirectory !== undefined) session.workingDirectory = input.workingDirectory;
     if (input.parentSessionId !== undefined) session.parentSessionId = input.parentSessionId;
+    this.onSessionCreated(session);
     this.sessions.set(id, session);
     const payload: SessionEntryPayloadByType["session_init"] = {};
     if (input.projectRoot !== undefined) payload.projectRoot = input.projectRoot;
@@ -268,6 +269,8 @@ export class MemorySessionStore {
     return lines.join("\n");
   }
 
+  protected onSessionCreated(_session: SessionRecord): void {}
+
   protected hydrateSession(session: SessionRecord): void {
     this.sessions.set(session.id, session);
   }
@@ -294,10 +297,8 @@ export class JsonlSessionStore extends MemorySessionStore {
     this.load();
   }
 
-  override createSession(input: CreateSessionInput = {}): SessionRecord {
-    const session = super.createSession(input);
+  protected override onSessionCreated(session: SessionRecord): void {
     this.appendJsonlRecord({ kind: "session", session });
-    return session;
   }
 
   override appendEntry<T extends SessionEntryType>(sessionId: string, input: SessionEntryInput<T>): SessionEntry<T> {

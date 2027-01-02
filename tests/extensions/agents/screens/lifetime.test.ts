@@ -65,6 +65,37 @@ it("retires a superseded idle workflow round without cancelling an active peer",
   expect(agentLiveStore.rowForExecution(second)?.status).toBe("queued");
 });
 
+it("does not pollute a replacement execution's errors[] when the superseded execution's exit fails late (L-2b)", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    let failExit!: (error: Error) => void;
+    const first = agentLiveStore.beginExecution({ id: "workflow-agent:run:slot-err", label: "A" });
+    agentLiveStore.registerInputForExecution(first, async () => {});
+    agentLiveStore.registerAgentLifetime(
+      first,
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          failExit = reject;
+        }),
+    );
+    agentLiveStore.patchExecution(first, { status: "done" });
+
+    const second = agentLiveStore.beginExecution({ id: "workflow-agent:run:slot-err", label: "A", round: 2 });
+    expect(agentLiveStore.captureExecutionAuthority("workflow-agent:run:slot-err")).toBe(second);
+
+    await vi.waitFor(() => expect(failExit).toBeTypeOf("function"));
+    failExit(new Error("late teardown failure"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(agentLiveStore.rowForExecution(second)?.errors).toEqual([]);
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
 it("main exit aborts streaming main and joins main plus child before host shutdown", async () => {
   const h = createHarness();
   const ctx = h.ctx as ExtensionCommandContext;
