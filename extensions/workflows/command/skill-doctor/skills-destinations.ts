@@ -18,11 +18,36 @@ export function workflowSkillDestination(host: WorkflowSkillHost, base: string):
   return appendPath(absolutePath(base), path.join(HOST_DIRECTORIES[host], "skills"));
 }
 
+function normalizeDirectoryPath(file: string): string {
+  const absolute = absolutePath(file);
+  if (!absolute.split(/[\\/]/u).includes("..")) return path.resolve(absolute);
+  return absolute.replace(/[\\/]+$/u, "") || path.parse(absolute).root;
+}
+
 export function claudeOverride(userHome: string): string | undefined {
   const configured = process.env.CLAUDE_CONFIG_DIR;
   if (!configured) return undefined;
-  const alternate = absolutePath(configured);
-  return alternate === appendPath(absolutePath(userHome), ".claude") ? undefined : alternate;
+  const alternate = normalizeDirectoryPath(configured);
+  const defaultClaude = normalizeDirectoryPath(appendPath(absolutePath(userHome), ".claude"));
+  if (alternate === defaultClaude) return undefined;
+  if (path.basename(alternate) === ".claude") {
+    try {
+      const homeLocation = resolveLocation(absolutePath(userHome));
+      const parentLocation = resolveLocation(path.dirname(alternate));
+      if (
+        homeLocation &&
+        parentLocation &&
+        !homeLocation.suffix.length &&
+        !parentLocation.suffix.length &&
+        compareLocation(homeLocation, parentLocation) === "shared"
+      ) {
+        return undefined;
+      }
+    } catch {
+      // Keep alternate so peer verification fails closed on inaccessible paths.
+    }
+  }
+  return alternate;
 }
 
 interface ResolvedLocation {

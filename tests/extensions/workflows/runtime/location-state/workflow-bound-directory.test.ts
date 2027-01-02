@@ -17,6 +17,7 @@ import {
   runWorkflowScript,
 } from "../../../../../extensions/workflows/runtime/workflow-runner.js";
 import { workflowWorkspaceStateDir } from "../../../../../extensions/workflows/runtime/workflow-output.js";
+import { isWorkflowPathWithinRoot } from "../../../../../extensions/workflows/runtime/location-state/workspace.js";
 import { workflowResultFile } from "../../../../../extensions/workflows/runtime/records/result.js";
 import { createHarness } from "../../../../test-harness.js";
 import { executor, project, writeWorkflow, CHILD, PARENT } from "../../../../fixtures/workflow-durable-project.js";
@@ -345,4 +346,14 @@ describe("output-free execution format across runs", () => {
       if (oldBindingBytes !== undefined) expect(readFileSync(bindingPath)).toEqual(oldBindingBytes);
     },
   );
+
+  it("accepts legitimate double-dot subdirectories in isWorkflowPathWithinRoot while rejecting parent traversal", () => {
+    const root = project();
+    expect(isWorkflowPathWithinRoot(root, root)).toBe(true);
+    expect(isWorkflowPathWithinRoot(root, path.join(root, "..cache"))).toBe(true);
+    expect(isWorkflowPathWithinRoot(root, path.join(root, "..cache", "entry.workflow.mjs"))).toBe(true);
+    expect(isWorkflowPathWithinRoot(root, path.resolve(root, ".."))).toBe(false);
+    expect(isWorkflowPathWithinRoot(root, path.resolve(root, "..", "outside"))).toBe(false);
+    expect(isWorkflowPathWithinRoot(root, `${root}-sibling`)).toBe(false);
+  });
 });

@@ -215,7 +215,7 @@ function markProgress(
   let activePhase: string | undefined;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
-    if (line.kind === "phase" && line.phase) activePhase = line.phase;
+    if (line.kind === "phase" && line.phase && !line.groupId) activePhase = line.phase;
     if (line.kind !== "group_start" || !line.groupId || !line.groupKind) continue;
     if (line.parentGroupId) parentByRuntimeId.set(line.groupId, line.parentGroupId);
     let endIdx = lines.length;
@@ -347,6 +347,22 @@ function markProgress(
   }
 }
 
+const CHILD_STATUS_ORDER =
+  "failed interrupted cancelled running awaiting_operator awaiting-operator unavailable unknown completed skipped".split(
+    " ",
+  );
+const statusRank = (s: string) => (CHILD_STATUS_ORDER.includes(s) ? CHILD_STATUS_ORDER.indexOf(s) : 6);
+const normRef = (v: string) => v.replaceAll("\\", "/").replace(/^\.\//u, "");
+const childStem = (v: string) => path.posix.basename(normRef(v)).replace(/\.workflow\.mjs$/iu, "");
+function matchChildCandidate(candidates: GraphNode[], ref?: string): GraphNode | undefined {
+  if (!ref) return undefined;
+  for (const fn of [normRef, childStem]) {
+    const hits = candidates.filter((n) => (n.child && fn(n.child) === fn(ref)) || fn(n.title) === fn(ref));
+    if (hits.length === 1) return hits[0];
+  }
+  return undefined;
+}
+
 /** Only a runtime-authored parent association can admit a child. The request never
  * contributes a directory or artifact id. A skipped child must already be settled. */
 export function readViewerEvidence(input: ViewerRun, scope: "run" | "call" = "run"): RunEvidence {
@@ -374,11 +390,12 @@ export function readViewerEvidence(input: ViewerRun, scope: "run" | "call" = "ru
     return { graph, status, runDir, attempts: [], authorizedRunIds, watchDirs: [...watchDirs] };
   }
   if (diagnostics.length) graph.warnings.push("Some journal records are unavailable");
+  const watchSessions = (dir: string, list: AttemptEvidence[]) => {
+    for (const a of list)
+      if (!a.terminal) watchDirs.add(path.join(workflowRunArtifactsDir(dir), "transcripts", a.callId, ".sessions"));
+  };
   const attempts = physicalAttempts(runDir, lines, settled);
-  for (const attempt of attempts) {
-    if (!attempt.terminal)
-      watchDirs.add(path.join(workflowRunArtifactsDir(runDir), "transcripts", attempt.callId, ".sessions"));
-  }
+  watchSessions(runDir, attempts);
   const nodes = flattenGraph(graph.nodes);
   for (const node of nodes) node.evidenceRunId = runId;
   markProgress(graph.nodes, lines, attempts, settled);
@@ -387,9 +404,20 @@ export function readViewerEvidence(input: ViewerRun, scope: "run" | "call" = "ru
   // A child selected by the journal is run evidence, not a declaration
   // in the parent snapshot. Retain the unexpanded invocation for Workflow.
   const sourceNodes = links.length ? structuredClone(graph.nodes) : undefined;
-  const markUnavailable = (node: GraphNode) => {
-    node.status = "unavailable";
-    node.badge = "unavailable";
+  const markUnavailable = (list: GraphNode[]) =>
+    list.forEach((n) => ((n.status = "unavailable"), (n.badge = "unavailable")));
+  const childStatuses = new Map<GraphNode, string[]>();
+  const recordChildStatus = (node: GraphNode, next: string, singleBadge: string) => {
+    const list = [...(childStatuses.get(node) ?? []), next];
+    childStatuses.set(node, list);
+    const worst = list.reduce((a, b) => (statusRank(b) < statusRank(a) ? b : a));
+    node.status = worst;
+    node.badge =
+      list.length === 1
+        ? singleBadge
+        : worst === "completed" || worst === "skipped"
+          ? `${list.length} children · ${worst}`
+          : `${list.length} children · ${list.filter((s) => s === worst).length} ${worst}`;
   };
   for (const link of links) {
     const keyed = invocations.filter((n) => n.key === link.key);
@@ -397,12 +425,12 @@ export function readViewerEvidence(input: ViewerRun, scope: "run" | "call" = "ru
     if (
       links.some((other) => other !== link && (other.key === link.key || other.runId === link.runId)) ||
       link.runId === runId ||
-      candidates.length !== 1
+      !candidates.length
     ) {
-      for (const candidate of candidates) markUnavailable(candidate);
+      markUnavailable(candidates);
       continue;
     }
-    const invocation = candidates[0]!;
+    let invocation = candidates.length === 1 ? candidates[0] : undefined;
     try {
       const childId = link.runId;
       const group = link.skipped ? workflowStorageRootRunId(projectRoot, childId) : storageRootRunId;
@@ -412,12 +440,20 @@ export function readViewerEvidence(input: ViewerRun, scope: "run" | "call" = "ru
       const childHasResult = workflowRunFileExists(childDir, workflowResultFile(childDir));
       const done = settled || link.skipped || childHasResult;
       const frozen = snapshot(projectRoot, childId, childDir, link.skipped || childHasResult, link);
+      if (!invocation) {
+        invocation =
+          matchChildCandidate(candidates, link.skipped || childHasResult ? frozen.ref : undefined) ??
+          matchChildCandidate(candidates, extractWorkflowGraph(frozen.source, "", 1, "").meta.name);
+        if (!invocation) {
+          markUnavailable(candidates);
+          continue;
+        }
+      }
       const child = extractWorkflowGraph(frozen.source, frozen.ref, 1, invocation.id + "-" + childId);
       const journal = readWorkflowRunJournalState(projectRoot, childId, childDir);
-      const childNodes = flattenGraph(child.nodes);
       const childAttempts = physicalAttempts(childDir, journal.lines, done);
       markProgress(child.nodes, journal.lines, childAttempts, done);
-      for (const node of childNodes) node.evidenceRunId = childId;
+      for (const node of flattenGraph(child.nodes)) node.evidenceRunId = childId;
       const outcome = childHasResult ? readWorkflowRunResult(projectRoot, childId, childDir) : null;
       const childStatus = link.skipped
         ? "skipped"
@@ -426,21 +462,17 @@ export function readViewerEvidence(input: ViewerRun, scope: "run" | "call" = "ru
           : done
             ? "unavailable"
             : "running";
-      invocation.status = childStatus;
+      recordChildStatus(invocation, childStatus, [link.key, childStatus, ...child.warnings].join(" · "));
       if (child.meta.description) invocation.description = child.meta.description;
-      invocation.badge = [link.key, childStatus, ...child.warnings].join(" · ");
       invocation.lanes.push(child.nodes);
       authorizedRunIds.add(childId);
       attempts.push(...childAttempts);
       if (!done) {
         watchDirs.add(workflowRunRuntimeDir(childDir));
-        for (const attempt of childAttempts) {
-          if (!attempt.terminal)
-            watchDirs.add(path.join(workflowRunArtifactsDir(childDir), "transcripts", attempt.callId, ".sessions"));
-        }
+        watchSessions(childDir, childAttempts);
       }
     } catch {
-      markUnavailable(invocation);
+      for (const node of invocation ? [invocation] : candidates) recordChildStatus(node, "unavailable", "unavailable");
     }
   }
   // The settled snapshot above validates the root binding and envelope.

@@ -16,6 +16,19 @@ import { runWorkflowScript } from "../../../../../extensions/workflows/runtime/w
 import type { WorkflowJournalLine } from "../../../../../extensions/workflows/runtime/workflow-runtime.js";
 import { createHarness } from "../../../../test-harness.js";
 
+const runPaths = (runId: string) => ({
+  projectRoot: "/repo",
+  runDir: `/repo/.pi/locus-pi/runs/${runId}`,
+  journalPath: `/repo/.pi/locus-pi/runs/${runId}/journal.ndjson`,
+});
+
+const agentEnd = (
+  runId: string,
+  callId: string,
+  status: string,
+  extra: Partial<WorkflowJournalLine> = {},
+): WorkflowJournalLine => ({ ts: "t", runId, kind: "agent_end", status, callId, ...extra });
+
 function journal(runId: string, phases: readonly string[]): WorkflowJournalLine[] {
   return phases.map((phase, index) => ({
     ts: `2026-01-01T00:00:0${index}.000Z`,
@@ -25,29 +38,55 @@ function journal(runId: string, phases: readonly string[]): WorkflowJournalLine[
   })) as WorkflowJournalLine[];
 }
 
+async function runTempScript(
+  prefix: string,
+  scriptName: string,
+  source: string,
+  createExecutor?: Parameters<typeof runWorkflowScript>[0]["createExecutor"],
+  verify?: (root: string, result: Awaited<ReturnType<typeof runWorkflowScript>>) => void,
+) {
+  const root = mkdtempSync(path.join(tmpdir(), prefix));
+  const harness = createHarness(root, { sessionId: prefix });
+  try {
+    writeFileSync(path.join(root, scriptName), source, "utf8");
+    const result = await runWorkflowScript({
+      pi: harness.pi,
+      ctx: harness.ctx,
+      signal: new AbortController().signal,
+      scriptPath: scriptName,
+      ...(createExecutor ? { createExecutor } : {}),
+    });
+    verify?.(root, result);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const okAnswerExecutor = (answer: (task: string) => string) => () => ({
+  async run(request: AgentRunRequest) {
+    return {
+      status: "completed" as const,
+      agentName: request.agent?.name ?? "sub-agent",
+      reason: "answered",
+      text: answer(request.task),
+      diagnostics: [],
+      lifecycleEntryIds: [],
+    };
+  },
+});
+
 describe("workflow failure diagnostic", () => {
   it("names the failing stage, owning script, and the answer that stage produced", () => {
     const diagnostic = buildWorkflowFailureDiagnostic({
-      projectRoot: "/repo",
-      runDir: "/repo/.pi/locus-pi/runs/run-1",
-      journalPath: "/repo/.pi/locus-pi/runs/run-1/journal.ndjson",
+      ...runPaths("run-1"),
       journal: [
         ...journal("run-1", ["resolve-scope", "inventory-changes"]),
-        {
-          ts: "2026-01-01T00:00:02.000Z",
-          runId: "run-1",
-          kind: "agent_end",
-          status: "completed",
-          callId: "call-0003",
-          phase: "inventory-changes",
-        },
+        agentEnd("run-1", "call-0003", "completed", { ts: "2026-01-01T00:00:02.000Z", phase: "inventory-changes" }),
       ],
       origin: "script",
       error: "review inventory returned neither a coverage entry nor the declaration",
       target: { ref: "review" },
       scriptIdentity: { sourcePath: "/repo/examples/workflows/review/review.workflow.mjs" },
-      // Exactly the shape the artifact store records: relative to the run's
-      // artifacts directory, so the pointer must resolve under runtime/artifacts.
       artifacts: [
         { kind: "answer", stage: "resolve-scope", relativePath: "answers/call-0002-scope.md.md" },
         {
@@ -75,15 +114,12 @@ describe("workflow failure diagnostic", () => {
         "Failure evidence: .pi/locus-pi/runs/run-1/runtime/artifacts/answers/call-0003-inventory.md.md. " +
         "Run journal: .pi/locus-pi/runs/run-1/journal.ndjson.",
     });
-    // The repair request survives a round trip through result.json unchanged.
     expect(parseWorkflowFailureDiagnostic(JSON.parse(JSON.stringify(diagnostic)))).toEqual(diagnostic);
   });
 
   it("states what it cannot prove instead of guessing a stage, script, or answer", () => {
     const diagnostic = buildWorkflowFailureDiagnostic({
-      projectRoot: "/repo",
-      runDir: "/repo/.pi/locus-pi/runs/run-2",
-      journalPath: "/repo/.pi/locus-pi/runs/run-2/journal.ndjson",
+      ...runPaths("run-2"),
       journal: [],
       error: "  Pi SDK host: connection refused  ",
     });
@@ -113,239 +149,162 @@ describe("workflow failure diagnostic", () => {
   });
 
   it("attaches the diagnostic to a thrown script run, persists it, and reads it back", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "wf-failure-diagnostic-"));
-    const harness = createHarness(root, { sessionId: "wf-failure-diagnostic" });
-    try {
-      writeFileSync(
-        path.join(root, "boom.workflow.mjs"),
-        [
-          "export const meta = { name: 'boom', description: 'throws in a declared stage' };",
-          "export default async function run({ agent, phase }) {",
-          "  phase('inventory-changes');",
-          "  await agent('inventory the changes', { label: 'inventory' });",
-          "  throw new Error('inventory answer does not follow its prompt');",
-          "}",
-          "",
-        ].join("\n"),
-        "utf8",
-      );
-
-      const result = await runWorkflowScript({
-        pi: harness.pi,
-        ctx: harness.ctx,
-        signal: new AbortController().signal,
-        scriptPath: "boom.workflow.mjs",
-        createExecutor: () => ({
-          async run(request: AgentRunRequest) {
-            return {
-              status: "completed" as const,
-              agentName: request.agent?.name ?? "sub-agent",
-              reason: "answered",
-              text: "inventory: two files changed",
-              diagnostics: [],
-              lifecycleEntryIds: [],
-            };
-          },
-        }),
-      });
-
-      expect(result.ok).toBe(false);
-      expect(result.failureDiagnostic).toMatchObject({
-        origin: "script",
-        message: "inventory answer does not follow its prompt",
-        stage: "inventory-changes",
-        workflow: "boom.workflow.mjs",
-        scriptPath: "boom.workflow.mjs",
-      });
-      expect(result.failureDiagnostic?.journalPath).toContain(result.runId);
-      // The pointer is only useful if it opens. Asserting the string shape alone
-      // is how a two-segment path error survived: the producer writes the answer
-      // relative to the artifacts directory, and the diagnostic must say so.
-      const evidencePath = result.failureDiagnostic?.evidencePath;
-      expect(evidencePath).toBeDefined();
-      expect(existsSync(path.resolve(root, evidencePath ?? ""))).toBe(true);
-      expect(readFileSync(path.resolve(root, evidencePath ?? ""), "utf8")).toContain("inventory: two files changed");
-      expect(result.failureDiagnostic?.repairRequest).toContain('Fix the "boom.workflow.mjs" workflow');
-      expect(result.failureDiagnostic?.repairRequest).toContain("Script: boom.workflow.mjs");
-
-      const persisted = JSON.parse(readFileSync(result.resultPersistence.path, "utf8")) as {
-        failureDiagnostic?: unknown;
-      };
-      expect(persisted.failureDiagnostic).toEqual(result.failureDiagnostic);
-      expect(readWorkflowRunResult(root, result.runId)?.failureDiagnostic).toEqual(result.failureDiagnostic);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const source =
+      "export const meta = { name: 'boom', description: 'throws in a declared stage' };\n" +
+      "export default async function run({ agent, phase }) {\n" +
+      "  phase('inventory-changes');\n" +
+      "  await agent('inventory the changes', { label: 'inventory' });\n" +
+      "  throw new Error('inventory answer does not follow its prompt');\n}\n";
+    await runTempScript(
+      "wf-failure-diagnostic-",
+      "boom.workflow.mjs",
+      source,
+      okAnswerExecutor(() => "inventory: two files changed"),
+      (root, result) => {
+        expect(result.ok).toBe(false);
+        expect(result.failureDiagnostic).toMatchObject({
+          origin: "script",
+          message: "inventory answer does not follow its prompt",
+          stage: "inventory-changes",
+          workflow: "boom.workflow.mjs",
+          scriptPath: "boom.workflow.mjs",
+        });
+        expect(result.failureDiagnostic?.journalPath).toContain(result.runId);
+        const evidencePath = result.failureDiagnostic?.evidencePath;
+        expect(evidencePath).toBeDefined();
+        expect(existsSync(path.resolve(root, evidencePath ?? ""))).toBe(true);
+        expect(readFileSync(path.resolve(root, evidencePath ?? ""), "utf8")).toContain("inventory: two files changed");
+        expect(result.failureDiagnostic?.repairRequest).toContain('Fix the "boom.workflow.mjs" workflow');
+        expect(result.failureDiagnostic?.repairRequest).toContain("Script: boom.workflow.mjs");
+        const persisted = JSON.parse(readFileSync(result.resultPersistence.path, "utf8")) as {
+          failureDiagnostic?: unknown;
+        };
+        expect(persisted.failureDiagnostic).toEqual(result.failureDiagnostic);
+        expect(readWorkflowRunResult(root, result.runId)?.failureDiagnostic).toEqual(result.failureDiagnostic);
+      },
+    );
   });
 
   it("points to the failed child's persisted result instead of a prior successful answer", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "wf-failed-child-"));
-    const harness = createHarness(root, { sessionId: "wf-failed-child" });
-    try {
-      writeFileSync(
-        path.join(root, "sequence.workflow.mjs"),
-        [
-          "export default async function run({ agent, phase }) {",
-          "  phase('review');",
-          "  await agent('child A success', { label: 'A' });",
-          "  await agent('child B failure', { label: 'B' });",
-          "}",
-          "",
-        ].join("\n"),
-        "utf8",
-      );
-
-      const result = await runWorkflowScript({
-        pi: harness.pi,
-        ctx: harness.ctx,
-        signal: new AbortController().signal,
-        scriptPath: "sequence.workflow.mjs",
-        createExecutor: (options) => ({
-          async run(request) {
-            const failed = request.task.includes("child B");
-            const childName = failed ? "child-b" : "child-a";
-            const tracePath = path.join(options.reportsDir!, `${childName}.jsonl`);
-            mkdirSync(options.reportsDir!, { recursive: true });
-            writeFileSync(tracePath, `${JSON.stringify({ type: "session", id: childName })}\n`, "utf8");
-            return failed
-              ? {
-                  status: "failed" as const,
-                  reason: "child B failed",
-                  failureCause: "call-timeout" as const,
-                  diagnostics: ["child B evidence"],
-                  lifecycleEntryIds: [],
-                  childTrace: { path: tracePath, format: "pi-session-jsonl" as const, childSessionId: childName },
-                }
-              : {
-                  status: "completed" as const,
-                  reason: "child A completed",
-                  text: "child A answer",
-                  diagnostics: [],
-                  lifecycleEntryIds: [],
-                  childTrace: { path: tracePath, format: "pi-session-jsonl" as const, childSessionId: childName },
-                };
-          },
-        }),
-      });
-
-      expect(result.ok).toBe(false);
-      expect(result.failureDiagnostic?.evidencePath).toContain("/results/");
-      expect(result.failureDiagnostic?.evidencePath).not.toContain("answers/");
-      const failedEvidence = result.failureDiagnostic?.evidencePath;
-      expect(failedEvidence).toBeDefined();
-      const failedEnvelope = JSON.parse(readFileSync(path.resolve(root, failedEvidence!), "utf8")) as {
-        kind?: string;
-        content?: string;
-      };
-      expect(failedEnvelope.kind).toBe("json");
-      expect(failedEnvelope.content).toContain('"status": "failed"');
-      expect(failedEnvelope.content).toContain('"reason": "child B failed"');
-      expect(result.failureDiagnostic?.repairRequest).toContain("Failure evidence:");
-      const persisted = JSON.parse(readFileSync(result.resultPersistence.path, "utf8")) as {
-        failureDiagnostic?: { evidencePath?: string };
-      };
-      expect(persisted.failureDiagnostic?.evidencePath).toBe(result.failureDiagnostic?.evidencePath);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const source =
+      "export default async function run({ agent, phase }) {\n" +
+      "  phase('review');\n  await agent('child A success', { label: 'A' });\n" +
+      "  await agent('child B failure', { label: 'B' });\n}\n";
+    await runTempScript(
+      "wf-failed-child-",
+      "sequence.workflow.mjs",
+      source,
+      (options) => ({
+        async run(request) {
+          const failed = request.task.includes("child B");
+          const childName = failed ? "child-b" : "child-a";
+          const tracePath = path.join(options.reportsDir!, `${childName}.jsonl`);
+          mkdirSync(options.reportsDir!, { recursive: true });
+          writeFileSync(tracePath, `${JSON.stringify({ type: "session", id: childName })}\n`, "utf8");
+          const childTrace = { path: tracePath, format: "pi-session-jsonl" as const, childSessionId: childName };
+          return failed
+            ? {
+                status: "failed" as const,
+                reason: "child B failed",
+                failureCause: "call-timeout" as const,
+                diagnostics: ["child B evidence"],
+                lifecycleEntryIds: [],
+                childTrace,
+              }
+            : {
+                status: "completed" as const,
+                reason: "child A completed",
+                text: "child A answer",
+                diagnostics: [],
+                lifecycleEntryIds: [],
+                childTrace,
+              };
+        },
+      }),
+      (root, result) => {
+        expect(result.ok).toBe(false);
+        expect(result.failureDiagnostic?.evidencePath).toContain("/results/");
+        expect(result.failureDiagnostic?.evidencePath).not.toContain("answers/");
+        const failedEvidence = result.failureDiagnostic?.evidencePath;
+        expect(failedEvidence).toBeDefined();
+        const failedEnvelope = JSON.parse(readFileSync(path.resolve(root, failedEvidence!), "utf8")) as {
+          kind?: string;
+          content?: string;
+        };
+        expect(failedEnvelope.kind).toBe("json");
+        expect(failedEnvelope.content).toContain('"status": "failed"');
+        expect(failedEnvelope.content).toContain('"reason": "child B failed"');
+        expect(result.failureDiagnostic?.repairRequest).toContain("Failure evidence:");
+        const persisted = JSON.parse(readFileSync(result.resultPersistence.path, "utf8")) as {
+          failureDiagnostic?: { evidencePath?: string };
+        };
+        expect(persisted.failureDiagnostic?.evidencePath).toBe(result.failureDiagnostic?.evidencePath);
+      },
+    );
   });
 
   it("keeps retries exact, omits missing evidence, and refuses ambiguous parallel targets", () => {
-    const base = {
-      projectRoot: "/repo",
-      runDir: "/repo/.pi/locus-pi/runs/run-evidence",
-      journalPath: "/repo/.pi/locus-pi/runs/run-evidence/journal.ndjson",
-      error: "child execution failed",
-      target: { ref: "sequence" },
-    } as const;
-    const retryJournal = [
-      {
-        kind: "agent_end" as const,
-        runId: "run-evidence",
-        ts: "t1",
-        status: "failed",
-        callId: "call-a",
-        phase: "review",
-        resultArtifact: "/tmp/a-result.json",
-      },
-      {
-        kind: "agent_end" as const,
-        runId: "run-evidence",
+    const base = { ...runPaths("run-evidence"), error: "child execution failed", target: { ref: "sequence" } } as const;
+    const retryJournal: WorkflowJournalLine[] = [
+      agentEnd("run-evidence", "call-a", "failed", { ts: "t1", phase: "review", resultArtifact: "/tmp/a-result.json" }),
+      agentEnd("run-evidence", "call-b", "failed", {
         ts: "t2",
-        status: "failed",
-        callId: "call-b",
         phase: "review",
         resultArtifact: "/tmp/b-result.json",
-        childTrace: { path: "/tmp/b-trace.jsonl", format: "pi-session-jsonl" as const, childSessionId: "b" },
-      },
+        childTrace: { path: "/tmp/b-trace.jsonl", format: "pi-session-jsonl", childSessionId: "b" },
+      }),
     ];
     const firstRetryLine = retryJournal[0]!;
-    const retry = buildWorkflowFailureDiagnostic({
-      ...base,
-      journal: retryJournal,
-      failedChild: { resultArtifact: "/tmp/b-result.json", childTrace: { path: "/tmp/b-trace.jsonl" } },
-      artifacts: [
-        { kind: "answer", callId: "call-a", stage: "review", relativePath: "answers/call-a.md" },
-        { kind: "result", callId: "call-b", stage: "review", relativePath: "results/call-b/result.json" },
-      ],
-    });
-    expect(retry.evidencePath).toBe(".pi/locus-pi/runs/run-evidence/runtime/artifacts/results/call-b/result.json");
-
-    const transcriptOnly = buildWorkflowFailureDiagnostic({
-      ...base,
-      journal: retryJournal.slice(1),
-      failedChild: { childTrace: { path: "/tmp/b-trace.jsonl" } },
-      artifacts: [{ kind: "transcript", callId: "call-b", stage: "review", relativePath: "transcripts/call-b.jsonl" }],
-    });
-    expect(transcriptOnly.evidencePath).toBe(
-      ".pi/locus-pi/runs/run-evidence/runtime/artifacts/transcripts/call-b.jsonl",
-    );
-
-    const missing = buildWorkflowFailureDiagnostic({
-      ...base,
-      journal: retryJournal.slice(1),
-      failedChild: { resultArtifact: "/tmp/b-result.json", childTrace: { path: "/tmp/b-trace.jsonl" } },
-      artifacts: [{ kind: "answer", callId: "call-a", stage: "review", relativePath: "answers/call-a.md" }],
-    });
-    expect(missing).not.toHaveProperty("evidencePath");
-
-    const parallel = buildWorkflowFailureDiagnostic({
-      ...base,
-      journal: [
-        { ...firstRetryLine, callId: "call-left", resultArtifact: "/tmp/left-result.json" },
-        { ...firstRetryLine, callId: "call-right", resultArtifact: "/tmp/right-result.json" },
-      ],
-      artifacts: [
-        { kind: "result", callId: "call-left", relativePath: "results/left/result.json" },
-        { kind: "result", callId: "call-right", relativePath: "results/right/result.json" },
-      ],
-    });
-    expect(parallel).not.toHaveProperty("evidencePath");
+    expect(
+      buildWorkflowFailureDiagnostic({
+        ...base,
+        journal: retryJournal,
+        failedChild: { resultArtifact: "/tmp/b-result.json", childTrace: { path: "/tmp/b-trace.jsonl" } },
+        artifacts: [
+          { kind: "answer", callId: "call-a", stage: "review", relativePath: "answers/call-a.md" },
+          { kind: "result", callId: "call-b", stage: "review", relativePath: "results/call-b/result.json" },
+        ],
+      }).evidencePath,
+    ).toBe(".pi/locus-pi/runs/run-evidence/runtime/artifacts/results/call-b/result.json");
+    expect(
+      buildWorkflowFailureDiagnostic({
+        ...base,
+        journal: retryJournal.slice(1),
+        failedChild: { childTrace: { path: "/tmp/b-trace.jsonl" } },
+        artifacts: [
+          { kind: "transcript", callId: "call-b", stage: "review", relativePath: "transcripts/call-b.jsonl" },
+        ],
+      }).evidencePath,
+    ).toBe(".pi/locus-pi/runs/run-evidence/runtime/artifacts/transcripts/call-b.jsonl");
+    expect(
+      buildWorkflowFailureDiagnostic({
+        ...base,
+        journal: retryJournal.slice(1),
+        failedChild: { resultArtifact: "/tmp/b-result.json", childTrace: { path: "/tmp/b-trace.jsonl" } },
+        artifacts: [{ kind: "answer", callId: "call-a", stage: "review", relativePath: "answers/call-a.md" }],
+      }),
+    ).not.toHaveProperty("evidencePath");
+    expect(
+      buildWorkflowFailureDiagnostic({
+        ...base,
+        journal: [
+          { ...firstRetryLine, callId: "call-left", resultArtifact: "/tmp/left-result.json" },
+          { ...firstRetryLine, callId: "call-right", resultArtifact: "/tmp/right-result.json" },
+        ],
+        artifacts: [
+          { kind: "result", callId: "call-left", relativePath: "results/left/result.json" },
+          { kind: "result", callId: "call-right", relativePath: "results/right/result.json" },
+        ],
+      }),
+    ).not.toHaveProperty("evidencePath");
   });
 
   it("keeps the later script-owned answer after an earlier child failure was handled", () => {
     const diagnostic = buildWorkflowFailureDiagnostic({
-      projectRoot: "/repo",
-      runDir: "/repo/.pi/locus-pi/runs/run-handled",
-      journalPath: "/repo/.pi/locus-pi/runs/run-handled/journal.ndjson",
+      ...runPaths("run-handled"),
       journal: [
-        {
-          ts: "2026-01-01T00:00:00.000Z",
-          runId: "run-handled",
-          kind: "agent_end",
-          status: "failed",
-          callId: "call-a",
-          phase: "review",
-          resultArtifact: "/tmp/a-result.json",
-        },
-        {
-          ts: "2026-01-01T00:00:01.000Z",
-          runId: "run-handled",
-          kind: "agent_end",
-          status: "completed",
-          callId: "call-b",
-          phase: "review",
-        },
+        agentEnd("run-handled", "call-a", "failed", { phase: "review", resultArtifact: "/tmp/a-result.json" }),
+        agentEnd("run-handled", "call-b", "completed", { phase: "review" }),
       ],
       origin: "script",
       error: "validation rejected the successful review answer",
@@ -355,7 +314,6 @@ describe("workflow failure diagnostic", () => {
         { kind: "answer", callId: "call-b", stage: "review", relativePath: "answers/call-b-review.md" },
       ],
     });
-
     expect(diagnostic.evidencePath).toBe(".pi/locus-pi/runs/run-handled/runtime/artifacts/answers/call-b-review.md");
   });
 
@@ -387,154 +345,184 @@ describe("workflow failure diagnostic", () => {
     expect(diagnostic).not.toHaveProperty("evidencePath");
   });
 
-  it.each([
-    {
-      name: "handled child inside the currently failing group",
-      body: `await parallel([
-        async () => { try { await agent('FAIL_HANDLED', { label: 'handled' }); } catch {} return 'handled'; },
-        async () => { await agent('OK_LATER', { label: 'later' }); throw new Error('branch configuration failed'); }
-      ]);`,
-      expectedLabel: undefined,
-    },
-    {
-      name: "phase change after a completed answer",
-      body: `phase('collect'); await agent('OK_COLLECT', { label: 'collect' });
-        phase('publish'); throw new Error('publish configuration failed');`,
-      expectedLabel: undefined,
-      expectedError: "publish configuration failed",
-    },
-    {
-      name: "script rejection of a completed group aggregate",
-      body: `await parallel([() => agent('OK_LEFT', { label: 'left' }), () => agent('OK_RIGHT', { label: 'right' })]);
-        throw new Error('aggregate rejected');`,
-      expectedLabel: undefined,
-      expectedError: "aggregate rejected",
-    },
-    {
-      name: "caught group followed by script rejection",
-      body: `try { await parallel([() => agent('FAIL_OLD', { label: 'old-fail' })]); } catch {}
-        await agent('OK_FINAL', { label: 'later-success' });
-        throw new Error('reject the later answer');`,
-      expectedLabel: "later-success",
-    },
-    {
-      name: "one failed child in the current group",
-      body: `await parallel([() => agent('FAIL_NEW', { label: 'new-fail' }), () => agent('OK_NEW', { label: 'new-success' })]);`,
-      expectedLabel: undefined,
-    },
-    {
-      name: "ambiguous current group",
-      body: `await parallel([() => agent('FAIL_LEFT', { label: 'left' }), () => agent('FAIL_RIGHT', { label: 'right' })]);`,
-      expectedLabel: undefined,
-    },
-    {
-      name: "historical group followed by a different failing group",
-      body: `try { await parallel([() => agent('FAIL_OLD', { label: 'old-fail' })]); } catch {}
-        await parallel([() => agent('FAIL_NEW', { label: 'new-fail' }), () => agent('OK_NEW', { label: 'new-success' })]);`,
-      expectedLabel: undefined,
-    },
-    {
-      name: "one nested failed child",
-      body: `await parallel([() => parallel([() => agent('FAIL_NESTED', { label: 'nested-fail' })]), () => agent('OK_PEER', { label: 'peer' })]);`,
-      expectedLabel: undefined,
-    },
-    {
-      name: "nested and direct failures remain ambiguous",
-      body: `await parallel([() => parallel([() => agent('FAIL_NESTED', { label: 'nested-fail' })]), () => agent('FAIL_DIRECT', { label: 'direct-fail' })]);`,
-      expectedLabel: undefined,
-    },
-    {
-      name: "successful retry does not compete with the current failed child",
-      body: `await parallel([() => agent('RETRY_OK', { label: 'retry', attempts: 2 }), () => agent('FAIL_NEW', { label: 'new-fail' })]);`,
-      expectedLabel: undefined,
-    },
-  ])("binds only current causal evidence: $name", async ({ body, expectedLabel, expectedError }) => {
-    const root = mkdtempSync(path.join(tmpdir(), "wf-causal-group-"));
-    const harness = createHarness(root, { sessionId: "wf-causal-group" });
+  it.each<[string, string, (string | undefined)?, (string | undefined)?]>([
+    [
+      "handled child inside the currently failing group",
+      "await parallel([async () => { try { await agent('FAIL_HANDLED', { label: 'handled' }); } catch {} return 'handled'; }, async () => { await agent('OK_LATER', { label: 'later' }); throw new Error('branch configuration failed'); }]);",
+    ],
+    [
+      "phase change after a completed answer",
+      "phase('collect'); await agent('OK_COLLECT', { label: 'collect' }); phase('publish'); throw new Error('publish configuration failed');",
+      undefined,
+      "publish configuration failed",
+    ],
+    [
+      "script rejection of a completed group aggregate",
+      "await parallel([() => agent('OK_LEFT', { label: 'left' }), () => agent('OK_RIGHT', { label: 'right' })]); throw new Error('aggregate rejected');",
+      undefined,
+      "aggregate rejected",
+    ],
+    [
+      "caught group followed by script rejection",
+      "try { await parallel([() => agent('FAIL_OLD', { label: 'old-fail' })]); } catch {} await agent('OK_FINAL', { label: 'later-success' }); throw new Error('reject the later answer');",
+      "later-success",
+    ],
+    [
+      "one failed child in the current group",
+      "await parallel([() => agent('FAIL_NEW', { label: 'new-fail' }), () => agent('OK_NEW', { label: 'new-success' })]);",
+    ],
+    [
+      "ambiguous current group",
+      "await parallel([() => agent('FAIL_LEFT', { label: 'left' }), () => agent('FAIL_RIGHT', { label: 'right' })]);",
+    ],
+    [
+      "historical group followed by a different failing group",
+      "try { await parallel([() => agent('FAIL_OLD', { label: 'old-fail' })]); } catch {} await parallel([() => agent('FAIL_NEW', { label: 'new-fail' }), () => agent('OK_NEW', { label: 'new-success' })]);",
+    ],
+    [
+      "one nested failed child",
+      "await parallel([() => parallel([() => agent('FAIL_NESTED', { label: 'nested-fail' })]), () => agent('OK_PEER', { label: 'peer' })]);",
+    ],
+    [
+      "nested and direct failures remain ambiguous",
+      "await parallel([() => parallel([() => agent('FAIL_NESTED', { label: 'nested-fail' })]), () => agent('FAIL_DIRECT', { label: 'direct-fail' })]);",
+    ],
+    [
+      "successful retry does not compete with the current failed child",
+      "await parallel([() => agent('RETRY_OK', { label: 'retry', attempts: 2 }), () => agent('FAIL_NEW', { label: 'new-fail' })]);",
+    ],
+  ])("binds only current causal evidence: %s", async (_name, body, expectedLabel, expectedError) => {
     const attempts = new Map<string, number>();
     let sessions = 0;
-    try {
-      writeFileSync(
-        path.join(root, "group.workflow.mjs"),
-        `export default async ({ agent, parallel, phase }) => { ${body} };\n`,
-      );
-      const result = await runWorkflowScript({
-        pi: harness.pi,
-        ctx: harness.ctx,
-        signal: new AbortController().signal,
-        scriptPath: "group.workflow.mjs",
-        createExecutor: (options) => ({
-          async run(request) {
-            const key = request.task.match(/\b(?:FAIL|OK)_[A-Z]+\b|\bRETRY_OK\b/)?.[0];
-            expect(key).toBeDefined();
-            const count = (attempts.get(key!) ?? 0) + 1;
-            attempts.set(key!, count);
-            const failed = key!.startsWith("FAIL_") || (key === "RETRY_OK" && count === 1);
-            const name = `child-${++sessions}`;
-            mkdirSync(options.reportsDir!, { recursive: true });
-            const tracePath = path.join(options.reportsDir!, `${name}.jsonl`);
-            writeFileSync(tracePath, `${JSON.stringify({ type: "session", id: name })}\n`);
-            return {
-              status: failed ? ("failed" as const) : ("completed" as const),
-              reason: failed ? "test child failed" : "test child completed",
-              ...(failed ? { failureCause: "call-timeout" as const } : { text: key! }),
-              diagnostics: [],
-              lifecycleEntryIds: [],
-              childTrace: { path: tracePath, format: "pi-session-jsonl" as const, childSessionId: name },
-            };
-          },
-        }),
-      });
-      expect(result.ok).toBe(false);
-      expect(result.error).toContain(
-        expectedError ?? (expectedLabel === "later-success" ? "reject the later answer" : "parallel failed"),
-      );
-      const evidence = result.failureDiagnostic?.evidencePath;
-      if (expectedLabel === undefined) {
-        expect(evidence).toBeUndefined();
-      } else {
-        const owner = result.journal.find((line) => line.kind === "agent_end" && line.label === expectedLabel);
-        expect(owner?.callId).toBeDefined();
-        expect(owner?.status).toBe(expectedLabel === "later-success" ? "completed" : "failed");
-        expect(evidence).toContain(owner!.callId);
-        expect(existsSync(path.resolve(root, evidence!))).toBe(true);
-      }
-      const persisted = JSON.parse(readFileSync(result.resultPersistence.path, "utf8"));
-      expect(persisted.failureDiagnostic).toEqual(result.failureDiagnostic);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    await runTempScript(
+      "wf-causal-group-",
+      "group.workflow.mjs",
+      `export default async ({ agent, parallel, phase }) => { ${body} };\n`,
+      (options) => ({
+        async run(request) {
+          const key = request.task.match(/\b(?:FAIL|OK)_[A-Z]+\b|\bRETRY_OK\b/)?.[0];
+          expect(key).toBeDefined();
+          const count = (attempts.get(key!) ?? 0) + 1;
+          attempts.set(key!, count);
+          const failed = key!.startsWith("FAIL_") || (key === "RETRY_OK" && count === 1);
+          const name = `child-${++sessions}`;
+          mkdirSync(options.reportsDir!, { recursive: true });
+          const tracePath = path.join(options.reportsDir!, `${name}.jsonl`);
+          writeFileSync(tracePath, `${JSON.stringify({ type: "session", id: name })}\n`);
+          return {
+            status: failed ? ("failed" as const) : ("completed" as const),
+            reason: failed ? "test child failed" : "test child completed",
+            ...(failed ? { failureCause: "call-timeout" as const } : { text: key! }),
+            diagnostics: [],
+            lifecycleEntryIds: [],
+            childTrace: { path: tracePath, format: "pi-session-jsonl" as const, childSessionId: name },
+          };
+        },
+      }),
+      (root, result) => {
+        expect(result.ok).toBe(false);
+        expect(result.error).toContain(
+          expectedError ?? (expectedLabel === "later-success" ? "reject the later answer" : "parallel failed"),
+        );
+        const evidence = result.failureDiagnostic?.evidencePath;
+        if (expectedLabel === undefined) {
+          expect(evidence).toBeUndefined();
+        } else {
+          const owner = result.journal.find((line) => line.kind === "agent_end" && line.label === expectedLabel);
+          expect(owner?.callId).toBeDefined();
+          expect(owner?.status).toBe(expectedLabel === "later-success" ? "completed" : "failed");
+          expect(evidence).toContain(owner!.callId);
+          expect(existsSync(path.resolve(root, evidence!))).toBe(true);
+        }
+        const persisted = JSON.parse(readFileSync(result.resultPersistence.path, "utf8"));
+        expect(persisted.failureDiagnostic).toEqual(result.failureDiagnostic);
+      },
+    );
   });
 
   it("leaves deliberate returned-outcome failures without a repair request", async () => {
-    const cases = [
+    for (const testCase of [
       { name: "ok-false", expression: "{ ok: false, summary: 'Acceptance remains open' }" },
       { name: "blocked", expression: "{ status: 'blocked', summary: 'Owner decision required' }" },
-    ];
-
-    for (const testCase of cases) {
-      const root = mkdtempSync(path.join(tmpdir(), `wf-semantic-${testCase.name}-`));
-      const harness = createHarness(root, { sessionId: `wf-semantic-${testCase.name}` });
-      try {
-        writeFileSync(
-          path.join(root, "verdict.workflow.mjs"),
-          `export default () => (${testCase.expression});\n`,
-          "utf8",
-        );
-        const result = await runWorkflowScript({
-          pi: harness.pi,
-          ctx: harness.ctx,
-          signal: new AbortController().signal,
-          scriptPath: "verdict.workflow.mjs",
-        });
-
-        expect(result.ok, testCase.name).toBe(false);
-        expect(result.error, testCase.name).toBeUndefined();
-        expect(result.failureDiagnostic, testCase.name).toBeUndefined();
-        expect(readWorkflowRunSummary(root, result.runId).status, testCase.name).toBe("failed");
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
+    ]) {
+      await runTempScript(
+        `wf-semantic-${testCase.name}-`,
+        "verdict.workflow.mjs",
+        `export default () => (${testCase.expression});\n`,
+        undefined,
+        (root, result) => {
+          expect(result.ok, testCase.name).toBe(false);
+          expect(result.error, testCase.name).toBeUndefined();
+          expect(result.failureDiagnostic, testCase.name).toBeUndefined();
+          expect(readWorkflowRunSummary(root, result.runId).status, testCase.name).toBe("failed");
+        },
+      );
     }
+  });
+
+  it("preserves root stage and evidencePath after completed parallel branches with branch-local phase()", async () => {
+    const source =
+      "export default async function run({ agent, parallel, phase }) {\n" +
+      "  phase('synthesize');\n" +
+      "  await parallel([async () => { phase('branch-audit'); return agent('audit branch', { label: 'audit' }); }]);\n" +
+      "  await agent('final synthesis', { label: 'synth' });\n  throw new Error('synthesis output rejected');\n}\n";
+    await runTempScript(
+      "wf-branch-phase-root-fail-",
+      "branch-phase.workflow.mjs",
+      source,
+      okAnswerExecutor((task) => (task.includes("final synthesis") ? "synth-answer" : "audit-answer")),
+      (root, result) => {
+        expect(result.ok).toBe(false);
+        expect(result.failureDiagnostic?.stage).toBe("synthesize");
+        const evidencePath = result.failureDiagnostic?.evidencePath;
+        expect(evidencePath).toBeDefined();
+        expect(existsSync(path.resolve(root, evidencePath!))).toBe(true);
+        expect(readFileSync(path.resolve(root, evidencePath!), "utf8")).toContain("synth-answer");
+      },
+    );
+  });
+
+  it("does not leak closed branch-local phase when root declared no phase, while preserving in-branch failure stage", async () => {
+    const g = { groupId: "parallel-1", groupKind: "parallel" as const };
+    const unitDiagnostic = buildWorkflowFailureDiagnostic({
+      ...runPaths("run-no-root-phase"),
+      origin: "script",
+      error: "root validation rejected",
+      journal: [
+        { ts: "t1", runId: "run-no-root-phase", kind: "group_start", ...g, groupTotal: 1 },
+        { ts: "t2", runId: "run-no-root-phase", kind: "phase", phase: "branch-audit", ...g },
+        {
+          ts: "t3",
+          runId: "run-no-root-phase",
+          kind: "group_end",
+          status: "completed",
+          ...g,
+          groupTotal: 1,
+          groupCompleted: 1,
+          groupFailed: 0,
+        },
+        { ts: "t4", runId: "run-no-root-phase", kind: "agent_end", status: "completed", callId: "call-root" },
+      ],
+      artifacts: [{ kind: "answer", callId: "call-root", relativePath: "answers/call-root.md" }],
+    });
+    expect(unitDiagnostic.stage).toBeUndefined();
+    expect(unitDiagnostic.evidencePath).toBe(
+      ".pi/locus-pi/runs/run-no-root-phase/runtime/artifacts/answers/call-root.md",
+    );
+
+    const source =
+      "export default async function run({ agent, parallel, phase }) {\n" +
+      "  phase('outer');\n" +
+      "  await parallel([async () => { phase('branch-audit'); await agent('audit', { label: 'audit' }); throw new Error('branch audit rejected'); }]);\n}\n";
+    await runTempScript(
+      "wf-branch-phase-inner-fail-",
+      "branch-fail.workflow.mjs",
+      source,
+      okAnswerExecutor(() => "ok"),
+      (_root, result) => {
+        expect(result.ok).toBe(false);
+        expect(result.failureDiagnostic?.stage).toBe("branch-audit");
+      },
+    );
   });
 });
