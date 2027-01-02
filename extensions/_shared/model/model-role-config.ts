@@ -7,7 +7,7 @@ import type { ThinkingLevel } from "../host/pi-api.js";
 
 const CONFIG_LOCK_RETRY_MS = 25;
 const CONFIG_LOCK_TIMEOUT_MS = 2_000;
-const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh"]);
+const THINKING_LEVELS: ReadonlySet<string> = new Set(["off", "minimal", "low", "medium", "high", "xhigh"]);
 export function isThinkingLevel(value: unknown): value is ThinkingLevel {
   return typeof value === "string" && THINKING_LEVELS.has(value);
 }

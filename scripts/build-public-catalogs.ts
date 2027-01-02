@@ -70,7 +70,6 @@ const NUMBER_WORDS = [
 const EXTENSION_PURPOSES: Readonly<Record<string, string>> = {
   agents: "Launch child agents and inspect their progress and results.",
   "ask-user-question": "Let an agent ask you a question when it needs a decision.",
-  "ast-structural-edit": "Find code by structure, preview edits, and apply or discard them.",
   model: "Assign models to reusable roles and adjust thinking effort.",
   "status-line": "See the active model, context use, and working directory at a glance.",
   workflows: "Save and run multi-agent workflows, inspect results, and resume runs.",

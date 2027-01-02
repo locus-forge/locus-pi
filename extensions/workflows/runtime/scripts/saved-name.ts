@@ -56,7 +56,9 @@ export interface WorkflowTargetIdentityProjectionOptions {
   projectRoot?: string | undefined;
 }
 
-const POST_CODE_REVIEW_PROJECT_REFS = new Set([`${WORKFLOW_SAVED_SOURCE_RELATIVE_ROOT}/post-code-review.workflow.mjs`]);
+const POST_CODE_REVIEW_PROJECT_REFS: ReadonlySet<string> = new Set([
+  `${WORKFLOW_SAVED_SOURCE_RELATIVE_ROOT}/post-code-review.workflow.mjs`,
+]);
 const POST_CODE_REVIEW_PROJECT_DIRS = [`${WORKFLOW_SAVED_SOURCE_RELATIVE_ROOT}/post-code-review/`] as const;
 
 /** Owner identity for the post-code-review namespace policy. */

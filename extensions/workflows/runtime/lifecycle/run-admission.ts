@@ -1,11 +1,7 @@
 import { readFileSync } from "node:fs";
 import { workflowSourceInputSchema } from "../../source/workflow-source-structured.js";
-import {
-  prepareWorkflowTypedInput,
-  type WorkflowInputValue,
-  type WorkflowTypedInput,
-  type WorkflowOperatorContext,
-} from "../dsl/input.js";
+import { type WorkflowInputValue, type WorkflowTypedInput, type WorkflowOperatorContext } from "../dsl/input.js";
+import { prepareWorkflowTypedInput } from "../scripts/input-identity.js";
 import { canonicalWorkflowJSON } from "../structured-results/schema.js";
 /**
  * lifecycle/run-admission.ts — The ordered pre-execution admission of one run.

@@ -410,7 +410,7 @@ export function createWorkflowStructuredCall(
         inputIdentity,
       });
       if (replayHostVersion === undefined || !supportsObservedOutputVersion(await replayHostVersion()))
-        throw new Error(`output-contract-unavailable: v${contract.version} replay requires a verified Pi >=1.0.0 host`);
+        throw new Error(`output-contract-unavailable: v${contract.version} replay requires a verified Pi >=1.8.0 host`);
       await initialize();
       return revalidateWorkflowStructuredValue(receipt, text, schemaSha256, schema!);
     },

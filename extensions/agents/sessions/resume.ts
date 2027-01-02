@@ -1,7 +1,7 @@
 import { activityStore } from "../../_shared/agent-runtime/activity-store.js";
 import { agentLiveStore } from "../../_shared/agent-runtime/agent-live-store.js";
 import { getProjectRoot, getSessionId, type ExtensionCommandContext } from "../../_shared/host/pi-api.js";
-import { workflowBackgroundRunRegistry } from "../../workflows/run/background-run-registry.js";
+import { workflowBackgroundRunRegistry } from "../../_shared/runtime/background-run-registry.js";
 import type { AgentSessionAuthority } from "../fleet/drill-command.js";
 import { readSessionHeaderFromFile } from "./preview.js";
 import type { ResumeIntent } from "./types.js";

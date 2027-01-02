@@ -34,7 +34,7 @@ const RETIRED = [
   "locus-task-workflow",
   "locus-pi-workflow-implement-task",
 ] as const;
-const KNOWN_NAMES = new Set<string>([...WORKFLOW_SKILL_NAMES, ...RETIRED]);
+const KNOWN_NAMES: ReadonlySet<string> = new Set<string>([...WORKFLOW_SKILL_NAMES, ...RETIRED]);
 
 export const WORKFLOW_SKILL_STATE_FILE = ".locus-pi-workflow-skills.v1.json";
 // Keep the filename and owner so a v1-only installer rejects the new schema.

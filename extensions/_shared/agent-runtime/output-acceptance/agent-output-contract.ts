@@ -2,11 +2,12 @@ import type { AgentFailureCause } from "../outcomes/agent-failure-cause.js";
 
 export function supportsObservedOutputVersion(version: string | undefined): boolean {
   const parts = /^(\d+)\.(\d+)\.(\d+)(?:([-+]).*)?$/u.exec(version ?? "");
-  return (
-    parts !== null &&
-    Number(parts[1]) >= 1 &&
-    !(parts[1] === "1" && parts[2] === "0" && parts[3] === "0" && parts[4] === "-")
-  );
+  if (!parts) return false;
+  const major = Number(parts[1]);
+  const minor = Number(parts[2]);
+  if (major !== 1) return major > 1;
+  if (minor !== 8) return minor > 8;
+  return Number(parts[3]) > 0 || parts[4] !== "-";
 }
 
 /** Caller-owned output acceptance; the SDK host owns session lifecycle and cumulative budgets. */

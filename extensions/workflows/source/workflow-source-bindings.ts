@@ -6,7 +6,7 @@ import {
   unwrapParentheses as unwrapStandardParentheses,
 } from "./workflow-source-literals.js";
 
-const FUNCTION_SCOPES = [
+const FUNCTION_SCOPES: readonly string[] = [
   "arrow_function",
   "function_declaration",
   "function_expression",
@@ -15,9 +15,9 @@ const FUNCTION_SCOPES = [
   "method_definition",
 ];
 
-const STANDARD_EDGE_METHODS = new Set(["agent", "invokeWorkflow"]);
+const STANDARD_EDGE_METHODS: ReadonlySet<string> = new Set(["agent", "invokeWorkflow"]);
 
-const STANDARD_INLINE_EDGE_OWNERS = new Set(["parallel", "pipeline", "workflow"]);
+const STANDARD_INLINE_EDGE_OWNERS: ReadonlySet<string> = new Set(["parallel", "pipeline", "workflow"]);
 
 const STANDARD_DSL_METHOD_NAMES = [
   "agent",
@@ -50,7 +50,13 @@ export const STANDARD_PUBLISHED_ARTIFACT_METHODS: ReadonlySet<StandardDslMethod>
   "publishPrimaryArtifact",
 ]);
 
-const STANDARD_COLLECTION_DSL_METHODS = new Set(["agent", "continuationArtifacts", "items", "parallel", "pipeline"]);
+const STANDARD_COLLECTION_DSL_METHODS: ReadonlySet<string> = new Set([
+  "agent",
+  "continuationArtifacts",
+  "items",
+  "parallel",
+  "pipeline",
+]);
 
 export interface StandardLexicalBinding {
   activationIndex: number;

@@ -23,7 +23,10 @@ import type {
   ReadOnlyAgentCustomTool,
   ReadOnlyAgentToolResult,
 } from "../../../_shared/agent-runtime/agent-read-only-policy.js";
-import { isStaleInlineOperatorInteractionError } from "../../../_shared/operator/operator-interaction.js";
+import {
+  isStaleInlineOperatorInteractionError,
+  SupersededInlineOperatorInteractionError,
+} from "../../../_shared/operator/operator-interaction.js";
 import {
   requestOperatorQuestion,
   type OperatorQuestionResult,
@@ -37,6 +40,9 @@ const DEFAULT_REMOUNT_DELAY_MS = 250;
 export const WORKFLOW_ASK_NO_UI_MESSAGE =
   "workflow_ask failed closed: the parent session cannot mount an operator question " +
   "(no interactive UI). Run the workflow interactively or remove `ask: true` from this stage.";
+
+export const WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE =
+  "workflow_ask failed closed: the parent session interaction became unavailable before the operator answered.";
 
 export const WORKFLOW_ASK_EVIDENCE_PERSISTENCE_PREFIX =
   "workflow_ask failed closed after the operator answered: durable answer evidence could not be persisted";
@@ -88,7 +94,7 @@ export interface WorkflowAskToolDeps {
  *  `timeoutMs` (a timeout that answers for the operator is a fabricated answer)
  *  and minus `multi` (the shared operator surface collects one choice or one
  *  custom string per question). */
-const WORKFLOW_ASK_PARAMETERS: Record<string, unknown> = {
+const WORKFLOW_ASK_PARAMETERS: Readonly<Record<string, unknown>> = {
   type: "object",
   additionalProperties: false,
   required: ["questions"],
@@ -128,37 +134,91 @@ const WORKFLOW_ASK_PARAMETERS: Record<string, unknown> = {
   },
 };
 
-/** One FIFO for the whole host process: the inline editor slot holds a single
- *  interaction, so concurrent asking children wait here instead of evicting
- *  each other's questions. */
-let liveAskQueueTail: Promise<void> = Promise.resolve();
-async function enqueueLiveAsk(
+interface AskSessionGeneration {
+  owner: object;
+  id: string;
+}
+
+function captureAskSessionGeneration(ctx: ExtensionContext): AskSessionGeneration {
+  const owner = (ctx as { sessionManager?: object }).sessionManager ?? ctx.ui ?? ctx;
+  const id = ctx.sessionManager?.getSessionId?.() ?? ctx.session?.id ?? "session-unknown";
+  return { owner, id };
+}
+
+function isAskSessionGenerationCurrent(ctx: ExtensionContext, captured: AskSessionGeneration): boolean {
+  try {
+    const current = captureAskSessionGeneration(ctx);
+    return current.owner === captured.owner && current.id === captured.id;
+  } catch {
+    return false;
+  }
+}
+
+/** One FIFO per session generation: the inline editor slot holds a single
+ *  interaction, so concurrent asking children in the same session wait here
+ *  instead of evicting each other or blocking other sessions sharing a manager. */
+const liveAskQueues = new WeakMap<object, Map<string, Promise<void>>>();
+
+async function enqueueLiveAskForContext(
+  generation: AskSessionGeneration,
   signal: AbortSignal,
   job: () => Promise<ReadOnlyAgentToolResult>,
 ): Promise<ReadOnlyAgentToolResult> {
-  const previous = liveAskQueueTail;
-  let release!: () => void;
-  liveAskQueueTail = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let onAbort!: () => void;
-  const aborted = new Promise<void>((resolve) => {
-    onAbort = resolve;
-  });
-  if (!signal.aborted) {
-    signal.addEventListener("abort", onAbort, { once: true });
-    await Promise.race([previous, aborted]);
-    signal.removeEventListener("abort", onAbort);
+  if (signal.aborted) return errorText("Operator wait aborted.");
+  let queues = liveAskQueues.get(generation.owner);
+  if (queues === undefined) {
+    queues = new Map();
+    liveAskQueues.set(generation.owner, queues);
   }
-  if (signal.aborted) {
-    // Release this caller now, but keep later waiters behind the current holder.
-    void previous.then(release, release);
+  const previous = queues.get(generation.id) ?? Promise.resolve();
+  let releaseSlot!: () => void;
+  const slot = new Promise<void>((resolve) => {
+    releaseSlot = resolve;
+  });
+  queues.set(generation.id, slot);
+  void slot.finally(() => {
+    const current = liveAskQueues.get(generation.owner);
+    if (current?.get(generation.id) === slot) {
+      current.delete(generation.id);
+      if (current.size === 0) liveAskQueues.delete(generation.owner);
+    }
+  });
+
+  let releaseScheduled = false;
+  const turn = await new Promise<"ready" | "aborted">((resolve) => {
+    let settled = false;
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      // Preserve FIFO for later waiters until the incumbent finishes.
+      releaseScheduled = true;
+      void previous.then(releaseSlot, releaseSlot);
+      resolve("aborted");
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    void previous.then(
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        if (settled) return;
+        settled = true;
+        resolve(signal.aborted ? "aborted" : "ready");
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        if (settled) return;
+        settled = true;
+        resolve(signal.aborted ? "aborted" : "ready");
+      },
+    );
+  });
+  if (turn === "aborted") {
+    if (!releaseScheduled) releaseSlot();
     return errorText("Operator wait aborted.");
   }
   try {
     return await job();
   } finally {
-    release();
+    releaseSlot();
   }
 }
 
@@ -180,8 +240,9 @@ export function createWorkflowAskTool(deps: WorkflowAskToolDeps): ReadOnlyAgentC
       }
       deps.onWaitStart();
       try {
-        const job = () => walkQuestions(deps, toolCallId, parsed.questions, signal);
-        return await (deps.enqueue ? deps.enqueue(job) : enqueueLiveAsk(signal, job));
+        const generation = captureAskSessionGeneration(deps.ctx);
+        const job = () => walkQuestions(deps, generation, toolCallId, parsed.questions, signal);
+        return await (deps.enqueue ? deps.enqueue(job) : enqueueLiveAskForContext(generation, signal, job));
       } finally {
         deps.onWaitEnd();
       }
@@ -246,6 +307,7 @@ interface CollectedAnswer {
 
 async function walkQuestions(
   deps: WorkflowAskToolDeps,
+  generation: AskSessionGeneration,
   toolCallId: string,
   questions: WorkflowAskQuestion[],
   signal: AbortSignal,
@@ -256,6 +318,10 @@ async function walkQuestions(
   let index = 0;
   while (index < questions.length) {
     if (signal.aborted) return errorText(`${WORKFLOW_ASK_TOOL_NAME} aborted before the operator answered.`);
+    if (!isAskSessionGenerationCurrent(deps.ctx, generation)) {
+      deps.failCall(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE, "ask-unavailable");
+      return errorText(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE);
+    }
     const question = questions[index]!;
     const prior = answers[index];
     const spec: OperatorQuestionSpec = {
@@ -280,13 +346,31 @@ async function walkQuestions(
       result = await requestQuestion(deps.ctx, spec, { signal });
       if (signal.aborted) return errorText("Operator wait aborted.");
     } catch (error) {
-      if (isStaleInlineOperatorInteractionError(error)) {
+      if (error instanceof SupersededInlineOperatorInteractionError) {
+        if (signal.aborted) return errorText(`${WORKFLOW_ASK_TOOL_NAME} aborted before the operator answered.`);
+        if (!isAskSessionGenerationCurrent(deps.ctx, generation)) {
+          deps.failCall(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE, "ask-unavailable");
+          return errorText(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE);
+        }
+        if (!parentCanMountQuestion(deps.ctx)) {
+          deps.failCall(WORKFLOW_ASK_NO_UI_MESSAGE, "ask-unavailable");
+          return errorText(WORKFLOW_ASK_NO_UI_MESSAGE);
+        }
         // Evicted by the operator's own editor interaction. The question is not
         // lost and not auto-answered: wait briefly and mount it again.
         await remountDelay(deps.remountDelayMs ?? DEFAULT_REMOUNT_DELAY_MS, signal);
         continue;
       }
+      if (isStaleInlineOperatorInteractionError(error)) {
+        deps.failCall(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE, "ask-unavailable");
+        return errorText(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE);
+      }
       throw error;
+    }
+    if (signal.aborted) return errorText(`${WORKFLOW_ASK_TOOL_NAME} aborted before the operator answered.`);
+    if (!isAskSessionGenerationCurrent(deps.ctx, generation)) {
+      deps.failCall(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE, "ask-unavailable");
+      return errorText(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE);
     }
     if (result.status === "unavailable") {
       deps.failCall(WORKFLOW_ASK_NO_UI_MESSAGE, "ask-unavailable");

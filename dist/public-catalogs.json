@@ -24,13 +24,6 @@
     },
     { "id": "ask-user-question", "tools": ["ask"], "commands": [], "hooks": [], "risk": "medium" },
     {
-      "id": "ast-structural-edit",
-      "tools": ["ast_grep", "ast_edit", "resolve"],
-      "commands": [],
-      "hooks": [],
-      "risk": "high"
-    },
-    {
       "id": "model",
       "tools": [],
       "commands": ["model-roles", "clean"],

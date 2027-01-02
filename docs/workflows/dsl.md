@@ -113,7 +113,7 @@ Entries describe ordinary runtime behavior; a custom host that omits a required 
 | `result: "decision"` with `choice`       | `{ decision, reason? }` with the same member type and optional string                                              | All three modes. Only the chosen member controls routing in standard source.                       |
 | `choiceFallback: "revise"` with `choice` | Declared member after the one same-session correction is exhausted                                                 | Must belong to `choice`; never substitutes for transport or host failure                           |
 | `result: "report"`                       | Opaque host-rendered observation, `Promise<string>`                                                                | All three; accepted answer or eligible terminal failure, not semantic approval                     |
-| `schema: literalOrTopLevelConst`         | Immutable finite JSON, v4; initial plus one package-owned correction; literal schemas infer deeply readonly values | Both checkers admit bounded schema-proven uses; Pi >=1.0.0 openai-codex with verified capabilities |
+| `schema: literalOrTopLevelConst`         | Immutable finite JSON, v4; initial plus one package-owned correction; literal schemas infer deeply readonly values | Both checkers admit bounded schema-proven uses; Pi >=1.8.0 openai-codex with verified capabilities |
 
 A choice child submits `workflow_return({ value })` or `workflow_return({ value, reason })`.
 For any member, the same agent can give a short public explanation in a separate nonblank string.

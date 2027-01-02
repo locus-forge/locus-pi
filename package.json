@@ -29,7 +29,6 @@
     "extensions": [
       "./extensions/agents/index.ts",
       "./extensions/ask-user-question/index.ts",
-      "./extensions/ast-structural-edit/index.ts",
       "./extensions/model/index.ts",
       "./extensions/status-line/index.ts",
       "./extensions/workflows/index.ts"
@@ -66,19 +65,19 @@
     "sync:pi-host": "node scripts/pi-host/sync.mjs"
   },
   "dependencies": {
-    "@ast-grep/lang-python": "^0.0.6",
     "@ast-grep/napi": "^0.43.0",
     "smol-toml": "^1.9.1"
   },
   "peerDependencies": {
-    "@earendil-works/pi-agent-core": ">=1.3.0",
-    "@earendil-works/pi-ai": ">=1.3.0",
-    "@earendil-works/pi-coding-agent": ">=1.3.0",
-    "@earendil-works/pi-tui": ">=1.3.0",
+    "@earendil-works/pi-agent-core": ">=1.8.0",
+    "@earendil-works/pi-ai": ">=1.8.0",
+    "@earendil-works/pi-coding-agent": ">=1.8.0",
+    "@earendil-works/pi-tui": ">=1.8.0",
     "@sinclair/typebox": "*",
     "typebox": "*"
   },
   "devDependencies": {
+    "@ast-grep/lang-python": "^0.0.6",
     "@earendil-works/pi-agent-core": "1.11.0",
     "@earendil-works/pi-ai": "1.11.0",
     "@earendil-works/pi-coding-agent": "1.11.0",

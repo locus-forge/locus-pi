@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/@locus-forge/locus-pi?color=2D4A6E)](https://www.npmjs.com/package/@locus-forge/locus-pi)
 [![License: MIT](https://img.shields.io/badge/license-MIT-6B8E7F)](LICENSE)
 [![Node.js: >=22.19.0](https://img.shields.io/badge/Node.js-%E2%89%A522.19.0-C99A3A)](docs/getting-started.md)
-[![Pi: >=1.3.0](https://img.shields.io/badge/Pi-%E2%89%A51.3.0-C0482E)](docs/getting-started.md)
+[![Pi: >=1.8.0](https://img.shields.io/badge/Pi-%E2%89%A51.8.0-C0482E)](docs/getting-started.md)
 
 **Describe a task. Let an agent build a reusable workflow. Run it in Pi.**
 
@@ -40,7 +40,7 @@ Three core capabilities, shipped as Pi extensions.
 
 Model assignments are yours to configure; no provider or model assignments ship with the package.
 
-### All six extensions
+### Five bundled extensions
 
 <table>
   <tr>
@@ -52,17 +52,19 @@ Model assignments are yours to configure; no provider or model assignments ship 
     <td><a href="extensions/ask-user-question/README.md"><strong>ask-user-question</strong></a><br/>Let an agent ask you a question when it needs a decision.</td>
   </tr>
   <tr>
-    <td><a href="extensions/ast-structural-edit/README.md"><strong>ast-structural-edit</strong></a><br/>Find code by structure, preview edits, and apply or discard them.</td>
-    <td><a href="extensions/status-line/README.md"><strong>status-line</strong></a><br/>See the active model, context use, and working directory at a glance.</td>
+    <td colspan="2"><a href="extensions/status-line/README.md"><strong>status-line</strong></a><br/>See the active model, context use, and working directory at a glance.</td>
   </tr>
 </table>
 
 See the [extension guide](docs/extensions.md) for commands and tools. Install the extensions together,
 or choose the resources you need with [package filters](docs/getting-started.md#load-only-selected-extensions).
 
+For structural search and editing, [install the optional extension](docs/getting-started.md#optional-structural-editing)
+`@locus-forge/locus-pi-ast-edit`. It provides `ast_grep`, `ast_edit`, and `resolve`.
+
 ## Install
 
-Requires Node.js `>=22.19.0`, Pi `>=1.3.0`, and a configured model provider.
+Requires Node.js `>=22.19.0`, Pi `>=1.8.0`, and a configured model provider.
 
 **From Git:**
 

@@ -885,6 +885,7 @@ async function runChildSession(
       request.maxTurns,
       acceptance?.observedReturn !== undefined,
       true,
+      undefined,
       deadlinePause,
     );
     if (turn.promptAccepted) {
@@ -929,6 +930,7 @@ async function runChildSession(
         request.maxTurns,
         acceptance.observedReturn !== undefined,
         true,
+        undefined,
         deadlinePause,
       );
       if (turn.promptAccepted) {
@@ -964,12 +966,21 @@ async function runChildSession(
     if (
       turn.settlement === "aborted" ||
       turn.settlement === "timed_out" ||
+      turn.settlement === "stream_incomplete" ||
       turn.settlement === "tool_limit" ||
       turn.settlement === "turn_limit"
     ) {
       // Stop the child, then still export evidence and dispose (finally below).
       await abortChild(session, abortTimeoutMs);
       await preserveChildTrace();
+      if (turn.settlement === "stream_incomplete") {
+        const reason = "Child agent stream ended without a terminal agent_end event.";
+        patchObservedRow({ status: "error", errors: [reason], finalAnswer: reason });
+        return withChildTrace(
+          failedResult(request, reason, "provider-error", [...diagnostics, reason], undefined, childSession),
+          childTrace,
+        );
+      }
       if (turn.settlement === "timed_out") {
         const reason = `Child agent turn exceeded the ${String(turnBudgetMs)}ms budget and was aborted.`;
         patchObservedRow({ status: "error", errors: [reason], finalAnswer: reason });

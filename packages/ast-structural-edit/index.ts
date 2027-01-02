@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "../_shared/host/pi-api.js";
+import type { ExtensionAPI } from "./lib/host-helpers.js";
 import astEditTool from "./ast-edit.js";
 import astGrepTool from "./ast-grep.js";
 import resolveTool from "./resolve.js";

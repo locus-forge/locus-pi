@@ -113,9 +113,9 @@ interface SequenceContext {
   scope?: "group" | "workflow";
 }
 
-const EXIT_KINDS = new Set<GraphNode["kind"]>(["return", "throw", "break", "continue"]);
-const OVERRIDING_WRAPPER_STATUSES = new Set(["skipped", "failed", "unavailable", "cancelled", "awaiting_operator"]);
-const STATUS_BADGES: Record<string, string> = {
+const EXIT_KINDS: ReadonlySet<GraphNode["kind"]> = new Set<GraphNode["kind"]>(["return", "throw", "break", "continue"]);
+const WRAPPER_OVERRIDES: readonly string[] = ["skipped", "failed", "unavailable", "cancelled", "awaiting_operator"];
+const STATUS_BADGES: Readonly<Record<string, string>> = {
   running: "● running",
   completed: "✓ completed",
   failed: "✕ failed",
@@ -126,7 +126,7 @@ const STATUS_BADGES: Record<string, string> = {
   cancelled: "⊘ cancelled",
   awaiting_operator: "◐ awaiting operator",
 };
-const EYEBROWS: Partial<Record<GraphNode["kind"], string>> = {
+const EYEBROWS: Readonly<Partial<Record<GraphNode["kind"], string>>> = {
   agent: "AGENT",
   phase: "STAGE",
   invokeWorkflow: "SUBWORKFLOW",
@@ -140,7 +140,7 @@ const EYEBROWS: Partial<Record<GraphNode["kind"], string>> = {
 };
 
 export function resolveCardDisplayStatus(nodeStatus: string | undefined, wrapperStatus?: string): string {
-  if (wrapperStatus && OVERRIDING_WRAPPER_STATUSES.has(wrapperStatus)) return wrapperStatus;
+  if (wrapperStatus && WRAPPER_OVERRIDES.includes(wrapperStatus)) return wrapperStatus;
   if (wrapperStatus === "running") return nodeStatus === "queued" || nodeStatus === "running" ? nodeStatus : "running";
   if (wrapperStatus === "completed") return nodeStatus || "completed";
   return nodeStatus || wrapperStatus || "";

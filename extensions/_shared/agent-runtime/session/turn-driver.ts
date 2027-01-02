@@ -9,7 +9,9 @@ import {
 import { installChildBudgetAdmission } from "../output-acceptance/agent-output-admission.js";
 import { createPauseableDeadline, type DeadlinePause } from "../../runtime/long-timer.js";
 
-type ChildTurnSettlement = "completed" | "not_dispatched" | "aborted" | "timed_out" | "tool_limit" | "turn_limit";
+type ChildTurnSettlement =
+  "completed" | "not_dispatched" | "stream_incomplete" | "aborted" | "timed_out" | "tool_limit" | "turn_limit";
+const DEFAULT_END_DRAIN_TIMEOUT_MS = 5_000;
 export interface ChildTurnLedger {
   deadline?: number;
   toolCalls: number;
@@ -23,7 +25,11 @@ export interface ChildTurnLedger {
   assistantTurns: number;
   toolNames: Set<string>;
 }
-const SDK_TOOL_EVIDENCE_EVENT_TYPES = new Set(["tool_execution_start", "tool_execution_update", "tool_execution_end"]);
+const SDK_TOOL_EVIDENCE_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "tool_execution_start",
+  "tool_execution_update",
+  "tool_execution_end",
+]);
 
 interface ChildTurnObservation {
   settlement: ChildTurnSettlement;
@@ -53,13 +59,18 @@ export async function driveChildTurn(
   maxAssistantTurns?: number,
   observedOutput = false,
   acceptSteering = true,
+  endDrainTimeoutMs = DEFAULT_END_DRAIN_TIMEOUT_MS,
   deadlinePause?: DeadlinePause,
 ): Promise<ChildTurnObservation> {
   if (signal.aborted) return { settlement: "aborted", recordedToolNames: [...ledger.toolNames], promptAccepted: false };
   // Subscribe BEFORE prompting so a fast agent_end is never missed.
+  let endedSettled = false;
   let resolveEnd: () => void = () => {};
   const ended = new Promise<void>((resolve) => {
-    resolveEnd = resolve;
+    resolveEnd = () => {
+      endedSettled = true;
+      resolve();
+    };
   });
   // The SDK invokes this listener on its OWN synchronous, detached emit path
   // (agent loop -> _handleAgentEvent -> _emit), NOT on a promise we await. A throw
@@ -139,7 +150,9 @@ export async function driveChildTurn(
       : () => {};
 
   let cancelTimer: (() => void) | undefined;
+  let clearDrain: (() => void) | undefined;
   let onAbort: (() => void) | undefined;
+  let disposed = false;
   try {
     const aborted = new Promise<"aborted">((resolve) => {
       onAbort = () => resolve("aborted");
@@ -160,15 +173,64 @@ export async function driveChildTurn(
     });
     // Pi settles prompt() only after the whole agent run. Settling with no child event means an
     // input handler or extension command absorbed the prompt, and agent_end will never come.
-    const completed = (async (): Promise<"completed" | "not_dispatched"> => {
+    const completed = (async (): Promise<"completed" | "not_dispatched" | "stream_incomplete"> => {
       await session.prompt(kickoff, { source: "locus-pi-agent-sdk-host" });
+      if (disposed) return "completed";
       if (!promptAccepted) return "not_dispatched";
-      await ended;
-      return "completed";
+      if (endedSettled) return "completed";
+      return new Promise<"completed" | "stream_incomplete">((resolve) => {
+        let drainTimer: ReturnType<typeof setTimeout> | undefined;
+        let pollTimer: ReturnType<typeof setInterval> | undefined;
+        let settled = false;
+        const finish = (outcome: "completed" | "stream_incomplete"): void => {
+          if (settled) return;
+          settled = true;
+          clearDrain?.();
+          resolve(outcome);
+        };
+        const syncDrain = (): void => {
+          if (disposed || endedSettled) {
+            finish("completed");
+            return;
+          }
+          if (session.isStreaming === true) {
+            if (drainTimer !== undefined) {
+              clearTimeout(drainTimer);
+              drainTimer = undefined;
+            }
+            return;
+          }
+          if (drainTimer === undefined) {
+            drainTimer = setTimeout(() => {
+              drainTimer = undefined;
+              if (disposed || endedSettled) {
+                finish("completed");
+                return;
+              }
+              if (session.isStreaming === true) return;
+              finish("stream_incomplete");
+            }, endDrainTimeoutMs);
+            drainTimer.unref?.();
+          }
+        };
+        clearDrain = () => {
+          if (drainTimer !== undefined) clearTimeout(drainTimer);
+          if (pollTimer !== undefined) clearInterval(pollTimer);
+          drainTimer = undefined;
+          pollTimer = undefined;
+        };
+        void ended.then(() => finish("completed"));
+        const pollMs = Math.min(250, Math.max(10, Math.floor(endDrainTimeoutMs / 4)));
+        pollTimer = setInterval(syncDrain, pollMs);
+        pollTimer.unref?.();
+        syncDrain();
+      });
     })();
     const settlement = await Promise.race([completed, aborted, timedOut, toolLimited, turnLimited]);
     return { settlement, recordedToolNames: [...recordedToolNames].sort(), promptAccepted };
   } finally {
+    disposed = true;
+    clearDrain?.();
     unregisterInput();
     unsubscribe();
     restoreAdmission();

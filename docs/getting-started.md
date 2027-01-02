@@ -4,16 +4,16 @@ type: guide
 status: active
 owner: locus-pi maintainers
 tags: [installation, getting-started]
-updated: "2026-12-30T20:29:34Z"
-source_commit: "79e00a62ba1a"
+updated: "2027-01-02T02:55:07Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "changes=S files=4"
-description: "Verify both Pi SDK overrides and retain the ordinary installation check"
+context: "changes=L files=24"
+description: "Verify both Pi SDK overrides and document optional structural editing package"
 ---
 
 # Getting started
 
-Requires Node.js `>=22.19.0`, Pi `>=1.3.0`, and a configured model provider.
+Requires Node.js `>=22.19.0`, Pi `>=1.8.0`, and a configured model provider.
 Development checks use Pi `1.11.0`. Pi supplies TypeBox to loaded extensions.
 The package declares it as a peer to avoid a separate runtime copy.
 Choose one installation source: a Git checkout or the published npm package.
@@ -66,6 +66,29 @@ pi list
 
 Add `-l` to `pi install` for project scope. `pi list` shows registered sources
 and their scopes. Pi reports missing entrypoints and load failures at startup.
+
+## Optional structural editing
+
+The core package no longer loads `ast_grep`, `ast_edit`, or `resolve`.
+If you use these tools, upgrade core and remove the old
+`extensions/ast-structural-edit/index.ts` path from any extension filters.
+Install the optional package in the same scope. From the prepared Git checkout,
+run the following commands at the repository root.
+
+```bash
+pi install ./packages/ast-structural-edit
+pi list
+```
+
+Once `@locus-forge/locus-pi-ast-edit` is published, npm users can install it directly.
+
+```bash
+pi install npm:@locus-forge/locus-pi-ast-edit
+pi list
+```
+
+Choose one source and start a fresh Pi session. The tool names stay the same.
+Recreate any pending previews after restarting Pi.
 
 ## Replace an existing installation
 

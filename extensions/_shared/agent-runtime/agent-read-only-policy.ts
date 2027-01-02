@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Stats } from "node:fs";
 import type { ReadOnlyAgentToolResult } from "./output-acceptance/agent-output-contract.js";
+import { GIT_DIFF_SUBCOMMANDS, validateGitReadArgs } from "./read-only/git-read-policy.js";
 export type { ReadOnlyAgentToolResult } from "./output-acceptance/agent-output-contract.js";
 export interface ReadOnlyAgentCustomTool {
   name: string;
@@ -67,7 +68,7 @@ const SAFE_TOOLS = READ_ONLY_SAFE_TOOLS;
 // reviewed project. Query commands read it; `update`/`rebuild` refresh only
 // that external cache. `clear` and `watch` are destructive or long-lived, so
 // they stay unreachable from a read-only session.
-const AST_INDEX_COMMANDS = new Set([
+const AST_INDEX_COMMANDS: ReadonlySet<string> = new Set([
   "api",
   "call-tree",
   "callers",
@@ -92,23 +93,6 @@ const AST_INDEX_COMMANDS = new Set([
 ]);
 const MAX_AST_INDEX_MILLISECONDS = 120_000;
 const MAX_REPOSITORY_CHECK_MILLISECONDS = 5 * 60_000;
-const GIT_QUERY_SUBCOMMANDS = new Set([
-  "branch",
-  "describe",
-  "diff",
-  "diff-files",
-  "diff-index",
-  "diff-tree",
-  "grep",
-  "log",
-  "ls-files",
-  "merge-base",
-  "name-rev",
-  "rev-parse",
-  "show",
-  "status",
-]);
-const GIT_DIFF_SUBCOMMANDS = new Set(["diff", "diff-files", "diff-index", "diff-tree", "log", "show"]);
 const MAX_ARGS = 80;
 const MAX_ARG_LENGTH = 4_096;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -558,7 +542,7 @@ function createGitReadTool(cwd: string): ReadOnlyAgentCustomTool {
       },
     },
     async execute(_toolCallId, input, signal) {
-      const validation = validateGitReadInput(input);
+      const validation = validateGitReadInput(input, cwd);
       if (!validation.ok) return blocked(validation.reason);
       const [subcommand, ...rest] = validation.args;
       const hardenedArgs = [
@@ -569,6 +553,10 @@ function createGitReadTool(cwd: string): ReadOnlyAgentCustomTool {
         "core.fsmonitor=false",
         "-c",
         "core.hooksPath=/dev/null",
+        "-c",
+        "log.showSignature=false",
+        "-c",
+        "format.pretty=medium",
         subcommand!,
         ...(GIT_DIFF_SUBCOMMANDS.has(subcommand!) ? ["--no-ext-diff", "--no-textconv"] : []),
         ...rest,
@@ -578,44 +566,10 @@ function createGitReadTool(cwd: string): ReadOnlyAgentCustomTool {
   };
 }
 
-function validateGitReadInput(input: unknown): ArgvValidation {
+function validateGitReadInput(input: unknown, cwd: string): ArgvValidation {
   const parsed = parseArgvInput(input, "git_read");
   if (!parsed.ok) return parsed;
-  const args = parsed.args;
-  const subcommand = args[0]!;
-  if (!GIT_QUERY_SUBCOMMANDS.has(subcommand)) {
-    return {
-      ok: false,
-      reason: `git_read blocks mutating or unsupported subcommand: ${subcommand}`,
-    };
-  }
-  if (args.slice(1).some(blockedOption)) {
-    return {
-      ok: false,
-      reason: "git_read blocks output, configuration, pager, signature, and external-process options.",
-    };
-  }
-  if (subcommand === "branch" && !(args.length === 2 && args[1] === "--show-current")) {
-    return { ok: false, reason: "git_read allows `branch` only for showing the current branch." };
-  }
-  return parsed;
-}
-
-function blockedOption(arg: string): boolean {
-  return (
-    arg === "--ext-diff" ||
-    arg === "--textconv" ||
-    arg === "--show-signature" ||
-    arg === "--paginate" ||
-    arg === "--config-env" ||
-    arg === "-c" ||
-    arg === "-O" ||
-    arg === "--output" ||
-    arg.startsWith("--output=") ||
-    arg === "--open-files-in-pager" ||
-    arg.startsWith("--open-files-in-pager=") ||
-    arg.includes("%G")
-  );
+  return validateGitReadArgs(parsed.args, cwd);
 }
 
 function executeGit(

@@ -19,7 +19,7 @@ import type { ExtensionAPI, ToolUpdate } from "../../_shared/host/pi-api.js";
 import { errorResult, getProjectRoot, getSessionId, textResult } from "../../_shared/host/pi-api.js";
 import { validateParams } from "../../_shared/host/validation.js";
 import { errorMessage } from "../../_shared/host/error-text.js";
-import { installWorkflowProgress } from "../../workflows/operator/progress-widget.js";
+import { installAgentFleetProgress } from "../operator/agent-progress-widget.js";
 import { EmptyAgentToolCallComponent, renderAgentToolResultCard } from "./agent-tool-card.js";
 import { refreshAgents, resolveAgentSelection, TaskParams } from "../catalog/catalog.js";
 import { AGENTS_WIDGET_KEY } from "../operator/operator-surface.js";
@@ -268,7 +268,7 @@ async function runTaskTool(
   const executionLabel = resolution?.resolvedAgent ?? "sub-agent";
   const hasUI = ctx.hasUI === true;
   const panel = hasUI
-    ? installWorkflowProgress(ctx, "agents", `spawn_agent ${executionLabel}`, "spawn_agent")
+    ? installAgentFleetProgress(ctx, "agents", `spawn_agent ${executionLabel}`, "spawn_agent")
     : undefined;
   const rowId = suppliedRowId ?? `spawn_agent:${resolution?.resolvedAgent ?? "bare"}:${nextAgentRunSequence()}`;
   const resolvedTitle = resolveAgentTitle(title, "", task);

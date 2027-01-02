@@ -266,4 +266,113 @@ describe("workflow interrupt guard", () => {
       progress.dispose();
     }
   });
+
+  it("does not cancel a newer agent that reuses the same row id while confirm is open", async () => {
+    const h = createHarness(undefined, { isStreaming: true });
+    h.ctx.hasUI = true;
+    installAgentInterruptGuard(h.ctx);
+    let resolveConfirm!: (confirmed: boolean) => void;
+    vi.spyOn(h.ctx.ui, "confirm").mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolveConfirm = resolve;
+      }),
+    );
+
+    const firstExec = agentLiveStore.beginExecution({ id: "reused-slot", label: "Agent 1" });
+    const cancelFirst = vi.fn();
+    agentLiveStore.registerCancelForExecution(firstExec, cancelFirst);
+
+    expect(dispatch(h, legacy, vi.fn())).toBe(true);
+
+    // Agent 1 finishes and Agent 2 reuses the exact same row id before operator confirms.
+    agentLiveStore.patchExecution(firstExec, { status: "done" });
+    const secondExec = agentLiveStore.beginExecution({ id: "reused-slot", label: "Agent 2" });
+    const cancelSecond = vi.fn();
+    agentLiveStore.registerCancelForExecution(secondExec, cancelSecond);
+
+    resolveConfirm(true);
+    await vi.waitFor(() =>
+      expect(h.notifications).toContain("Agent operation already finished; nothing was cancelled."),
+    );
+    expect(cancelFirst).not.toHaveBeenCalled();
+    expect(cancelSecond).not.toHaveBeenCalled();
+    expect(h.abortCalls).toBe(0);
+    expect(h.notifications).not.toContain("Agent cancellation requested.");
+  });
+
+  it("does not abort a replacement parent turn after confirm opens", async () => {
+    const h = createHarness(undefined, { isStreaming: true });
+    h.ctx.hasUI = true;
+    let turnEpoch = 1;
+    installAgentInterruptGuard(h.ctx, { captureParentTurn: () => turnEpoch });
+    let resolveConfirm!: (confirmed: boolean) => void;
+    vi.spyOn(h.ctx.ui, "confirm").mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolveConfirm = resolve;
+      }),
+    );
+
+    const exec = agentLiveStore.beginExecution({ id: "parent-turn-slot", label: "Agent 1" });
+    const cancel = vi.fn();
+    agentLiveStore.registerCancelForExecution(exec, cancel);
+
+    expect(dispatch(h, legacy, vi.fn())).toBe(true);
+
+    // Parent starts a new turn while confirmation is still open.
+    turnEpoch = 2;
+    resolveConfirm(true);
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+    expect(h.abortCalls).toBe(0);
+  });
+
+  it("still aborts parent when a registered row finishes while an unregistered row stays active", async () => {
+    const h = createHarness(undefined, { isStreaming: true });
+    h.ctx.hasUI = true;
+    installAgentInterruptGuard(h.ctx);
+    let resolveConfirm!: (confirmed: boolean) => void;
+    vi.spyOn(h.ctx.ui, "confirm").mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolveConfirm = resolve;
+      }),
+    );
+
+    const registered = agentLiveStore.beginExecution({ id: "registered-row", label: "Registered" });
+    const cancel = vi.fn();
+    agentLiveStore.registerCancelForExecution(registered, cancel);
+    agentLiveStore.beginExecution({ id: "unregistered-row", label: "Unregistered" });
+
+    expect(dispatch(h, legacy, vi.fn())).toBe(true);
+    agentLiveStore.patchExecution(registered, { status: "done" });
+
+    resolveConfirm(true);
+    await vi.waitFor(() => expect(h.notifications).toContain("Agent cancellation requested."));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(h.abortCalls).toBe(1);
+  });
+
+  it("does not cancel or abort a terminal row that still holds a cancel registration", async () => {
+    const h = createHarness(undefined, { isStreaming: true });
+    h.ctx.hasUI = true;
+    installAgentInterruptGuard(h.ctx);
+    let resolveConfirm!: (confirmed: boolean) => void;
+    vi.spyOn(h.ctx.ui, "confirm").mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolveConfirm = resolve;
+      }),
+    );
+
+    const exec = agentLiveStore.beginExecution({ id: "terminal-row", label: "Terminal" });
+    const cancel = vi.fn();
+    agentLiveStore.registerCancelForExecution(exec, cancel);
+
+    expect(dispatch(h, legacy, vi.fn())).toBe(true);
+    agentLiveStore.patchExecution(exec, { status: "done" });
+
+    resolveConfirm(true);
+    await vi.waitFor(() =>
+      expect(h.notifications).toContain("Agent operation already finished; nothing was cancelled."),
+    );
+    expect(cancel).not.toHaveBeenCalled();
+    expect(h.abortCalls).toBe(0);
+  });
 });

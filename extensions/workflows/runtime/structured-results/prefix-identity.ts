@@ -40,7 +40,7 @@ function immediateCallback(root: SgNode, callback: SgNode, provenArrayMethod: (m
   );
 }
 
-const deferredContainers = new Set([
+const deferredContainers: ReadonlySet<string> = new Set([
   "function_declaration",
   "generator_function",
   "generator_function_declaration",

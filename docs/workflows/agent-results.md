@@ -237,8 +237,8 @@ It cannot combine with choice, fallback or report mode. `output`, `returnVia` an
 `handoffs` remain removed aliases. Choice v3 has its own replay policy revision.
 
 **Host boundary.** V4 uses the existing Pi coding-agent SDK `openai-codex` Responses
-route, with Pi **>=1.0.0 and actual raw/admission/tool/cancellation capabilities**.
-Other routes and older hosts fail `output-contract-unavailable` before prompt.
+route, with Pi **>=1.8.0 and actual raw/admission/tool/cancellation capabilities**.
+Other routes and hosts missing those capabilities fail with `output-contract-unavailable` before the prompt.
 Version alone is insufficient: callbacks must be installable and chainable, active-tool
 restriction must round-trip, and raw call identity/final arguments/terminal status must
 remain observable. This route is

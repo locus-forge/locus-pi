@@ -1,12 +1,10 @@
-/** Explicit input admission and serialized identities; no filesystem, host or execution policy. */
-import { createHash } from "node:crypto";
+/** Explicit input admission; no filesystem, host or execution policy. */
 import {
-  canonicalWorkflowJSON,
   immutableJSON,
   normalizeWorkflowStructuredContract,
   compileWorkflowSchema,
   validateWorkflowProposal,
-  WORKFLOW_SCHEMA_DIALECT,
+  type WORKFLOW_SCHEMA_DIALECT,
   type WorkflowJSONSchema,
 } from "../structured-results/schema.js";
 
@@ -49,11 +47,10 @@ export function snapshotWorkflowInput(fields: WorkflowInputFields): WorkflowInpu
   }
 }
 
-export async function prepareWorkflowTypedInput(
+export async function validateWorkflowTypedInput(
   fields: WorkflowInputFields,
   inputSchema: WorkflowJSONSchema | undefined,
-  operatorContext?: Readonly<WorkflowOperatorContext>,
-): Promise<WorkflowTypedInput | undefined> {
+): Promise<Pick<WorkflowTypedInput, "value" | "schema"> | undefined> {
   const typed = Object.hasOwn(fields, "inputValue");
   if (!typed && inputSchema === undefined) return undefined;
   if (!typed || inputSchema === undefined) {
@@ -71,66 +68,5 @@ export async function prepareWorkflowTypedInput(
         : "";
     throw new Error(`typed input does not satisfy inputSchema: ${invalid}${hint}`);
   }
-  return Object.freeze({
-    value,
-    schema,
-    identity: workflowTypedInputIdentity(value, schema),
-    ...(operatorContext === undefined ? {} : { operatorContext: Object.freeze({ ...operatorContext }) }),
-  });
-}
-
-/** Named v4/v2 protocol bytes. These digests never replace in-memory equality. */
-export function workflowInputDigest(value: unknown): string {
-  return createHash("sha256").update(canonicalWorkflowJSON(value)).digest("hex");
-}
-export function workflowTypedInputIdentity(value: unknown, schema: WorkflowJSONSchema): WorkflowTypedInputIdentity {
-  return {
-    kind: "json",
-    dialect: WORKFLOW_SCHEMA_DIALECT,
-    valueSha256: workflowInputDigest(value),
-    schemaSha256: workflowInputDigest(schema),
-  };
-}
-export function workflowTypedInputProjection(input: WorkflowTypedInput): WorkflowTypedInputProjection {
-  return {
-    ...input.identity,
-    ...(input.operatorContext === undefined
-      ? {}
-      : {
-          operatorContext: {
-            originRunId: input.operatorContext.originRunId,
-            answerSha256: workflowInputDigest(input.operatorContext.operatorAnswer),
-          },
-        }),
-  };
-}
-
-/** Closed authority readback; async schema validation still occurs at admission. */
-export function parseWorkflowTypedInput(value: unknown): WorkflowTypedInput {
-  const record = immutableJSON(value) as unknown as WorkflowTypedInput;
-  if (
-    record === null ||
-    typeof record !== "object" ||
-    Array.isArray(record) ||
-    Object.keys(record).some((key) => !["value", "schema", "identity", "operatorContext"].includes(key)) ||
-    !Object.hasOwn(record, "value")
-  )
-    throw new Error("Invalid typed input authority");
-  const schema = normalizeWorkflowStructuredContract(record.schema).schema;
-  if (
-    canonicalWorkflowJSON(record.identity) !== canonicalWorkflowJSON(workflowTypedInputIdentity(record.value, schema))
-  )
-    throw new Error("Invalid typed input identity");
-  const context = record.operatorContext;
-  if (
-    context !== undefined &&
-    (context === null ||
-      typeof context !== "object" ||
-      Array.isArray(context) ||
-      Object.keys(context).length !== 2 ||
-      typeof context.originRunId !== "string" ||
-      typeof context.operatorAnswer !== "string")
-  )
-    throw new Error("Invalid typed operator context");
-  return Object.freeze({ ...record, schema });
+  return Object.freeze({ value, schema });
 }
