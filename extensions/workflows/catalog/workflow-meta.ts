@@ -14,13 +14,16 @@
  * `tool/workflow-source-shape.ts`; this module stays tolerant and answers with
  * "unclassified" and empty phases instead of failing.
  */
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, openSync, readSync } from "node:fs";
 import { Lang, parse } from "@ast-grep/napi";
 import type { SgNode } from "@ast-grep/napi";
-import { exportedMetaObject, staticObjectKey, staticStringValue } from "../source/workflow-source-literals.js";
+import { staticObjectKey, staticStringValue, unwrapParentheses } from "../source/workflow-source-literals.js";
 
 const WORKFLOW_METADATA_SCAN_BYTES = 64 * 1024;
+const WORKFLOW_METADATA_EXTENDED_SCAN_BYTES = 512 * 1024;
 const DESCRIPTION_MAX_CHARS = 96;
+const OUTPUT_DIR_REMOVED_MESSAGE =
+  "Workflow meta.outputDir was removed: assign exact file destinations in agent prompts; execution cwd and native workspace remain separate";
 
 /** One statically declared stage from a workflow's exported `meta.phases`. */
 export interface WorkflowMetaPhase {
@@ -38,21 +41,35 @@ export interface WorkflowStaticMeta {
 
 export type WorkflowAuthoringProfile = "standard" | "dataflow-v1" | "legacy" | "integration" | "unclassified";
 
+interface StaticWorkflowMetaFields {
+  description: string | undefined;
+  profile: WorkflowAuthoringProfile;
+  phases: WorkflowMetaPhase[];
+}
+
+type TopLevelBinding = { id: number; statement: SgNode; value: SgNode | null | undefined; isConst: boolean };
+type ResolvedBindingNode = { node: SgNode; trail: readonly SgNode[] };
+type ExportedMetaEntry = {
+  exportStatement: SgNode;
+  resolvedObjects: readonly ResolvedBindingNode[];
+  incomplete: boolean;
+};
+
 /**
- * Read only a bounded prefix and accept metadata from the top-level literal
- * `export const meta = { description: <static string>, phases?: [...] }`. One
- * read and one parse serve every field, because the catalog rebuilds this per
- * row on each list/info call. No module is imported or executed: this function
- * only ever holds the file's bytes as a string.
+ * Read a bounded 64 KiB prefix and accept metadata from a top-level exported
+ * literal `meta` (`export const meta = { ... }` or `export { local as meta }`).
+ * When a file exceeds 64 KiB and a `meta` declaration starts within the first
+ * 64 KiB but straddles byte 65,536 (or splits UTF-8 across it), the same
+ * regular-file descriptor extends up to 512 KiB to finish parsing cleanly.
+ * No module is imported or executed: this function only ever holds source bytes.
  */
 export function readWorkflowMeta(file: string): WorkflowStaticMeta {
-  let source: string;
+  let meta: StaticWorkflowMetaFields;
   try {
-    source = readBoundedSource(file);
+    meta = readStaticWorkflowMetaFromFile(file);
   } catch {
     return { description: "description unavailable", profile: "unclassified", phases: [] };
   }
-  const meta = staticWorkflowMeta(source);
   return {
     description: meta.description ?? "no description",
     profile: meta.profile,
@@ -65,75 +82,35 @@ export function readWorkflowMetaDescription(file: string): string {
   return readWorkflowMeta(file).description;
 }
 
-/** Admission-only removal guard. Kept for actionable errors in legacy sources, never path resolution. */
+/** Admission-only removal guard. Inspects the full regular workflow file without executing it. */
 export function assertWorkflowOutputDirRemoved(file: string): void {
-  const root = parse(Lang.JavaScript, readBoundedSource(file)).root();
-  for (const statement of root.findAll("export const meta = $META")) {
-    const meta = exportedMetaObject(statement);
-    if (
-      meta
-        ?.children()
-        .some(
-          (pair) =>
-            (pair.kind() === "pair" && staticObjectKey(pair.field("key")) === "outputDir") ||
-            (pair.kind() === "shorthand_property_identifier" && pair.text() === "outputDir"),
-        )
-    ) {
-      throw new Error(
-        "Workflow meta.outputDir was removed: assign exact file destinations in agent prompts; execution cwd and native workspace remain separate",
-      );
+  const descriptor = openRegularFile(file);
+  let source: string;
+  try {
+    source = readBytesFromDescriptor(descriptor, 0).toString("utf8");
+  } finally {
+    closeSync(descriptor);
+  }
+  const root = parse(Lang.JavaScript, source).root();
+  const bindings = topLevelBindings(root, true);
+  for (const entry of exportedMetaEntries(root, bindings, true)) {
+    if (entry.resolvedObjects.some((resolved) => objectDeclaresOutputDir(resolved.node, bindings))) {
+      throw new Error(OUTPUT_DIR_REMOVED_MESSAGE);
     }
   }
 }
 
 /**
- * Parse one bounded source prefix and project every accepted literal `meta`
- * field. Both fields come from the same parse; a source with no literal `meta`
- * yields an undefined description and no phases.
+ * Parse one source string and project every accepted literal `meta` field.
+ * Both direct `export const meta = { ... }` and `export { local as meta }`
+ * top-level `const` bindings are accepted; non-literal values yield undefined
+ * description and empty phases.
  */
-export function staticWorkflowMeta(source: string): {
-  description: string | undefined;
-  profile: WorkflowAuthoringProfile;
-  phases: WorkflowMetaPhase[];
-} {
-  let description: string | undefined;
-  let profile: WorkflowAuthoringProfile = "unclassified";
-  let phases: WorkflowMetaPhase[] = [];
-  try {
-    const root = parse(Lang.JavaScript, source).root();
-    for (const statement of root.findAll("export const meta = $META")) {
-      const value = exportedMetaObject(statement);
-      if (value === undefined) continue;
-      const pairs = value.children().filter((child) => child.kind() === "pair");
-      if (description === undefined) {
-        const literal = staticStringValue(
-          pairs.find((pair) => staticObjectKey(pair.field("key")) === "description")?.field("value"),
-        );
-        if (literal !== undefined && literal.trim() !== "") {
-          description = compactCatalogText(literal.replace(/\s+/gu, " ").trim());
-        }
-      }
-      const declaredProfile = staticStringValue(
-        pairs.find((pair) => staticObjectKey(pair.field("key")) === "profile")?.field("value"),
-      );
-      if (
-        declaredProfile === "standard" ||
-        declaredProfile === "dataflow-v1" ||
-        declaredProfile === "legacy" ||
-        declaredProfile === "integration"
-      ) {
-        profile = declaredProfile;
-      }
-      if (phases.length === 0) {
-        phases = staticMetaPhases(
-          pairs.find((pair) => staticObjectKey(pair.field("key")) === "phases")?.field("value"),
-        );
-      }
-    }
-  } catch {
-    return { description: undefined, profile: "unclassified", phases: [] };
-  }
-  return { description, profile, phases };
+export function staticWorkflowMeta(source: string): StaticWorkflowMetaFields {
+  const parsed = parseStaticMetaEntries(source);
+  return parsed === undefined
+    ? { description: undefined, profile: "unclassified", phases: [] }
+    : extractWorkflowMetaFromEntries(parsed.entries);
 }
 
 /** Declared phases from one bounded source prefix; empty when nothing literal was declared. */
@@ -220,15 +197,278 @@ function isStructuralLiteralNode(node: SgNode): boolean {
   return kind === "{" || kind === "}" || kind === "[" || kind === "]" || kind === "," || kind === "comment";
 }
 
-function readBoundedSource(file: string): string {
-  const descriptor = openSync(file, "r");
+function readStaticWorkflowMetaFromFile(file: string): StaticWorkflowMetaFields {
+  const descriptor = openRegularFile(file);
   try {
-    const buffer = Buffer.alloc(WORKFLOW_METADATA_SCAN_BYTES);
-    const bytesRead = readSync(descriptor, buffer, 0, buffer.length, 0);
-    return buffer.subarray(0, bytesRead).toString("utf8");
+    const limit = WORKFLOW_METADATA_SCAN_BYTES;
+    // Read one byte past 64 KiB so EOF vs truncation is decided on this exact fd.
+    const initial = readBytesFromDescriptor(descriptor, 0, limit + 1);
+    const exceedsPrefix = initial.length > limit;
+    const prefixBytes = exceedsPrefix ? initial.subarray(0, limit) : initial;
+    const prefixSource = prefixBytes.toString("utf8");
+    const prefix = parseStaticMetaEntries(prefixSource);
+    if (prefix === undefined) return { description: undefined, profile: "unclassified", phases: [] };
+
+    const beforeEnd = (node: SgNode): boolean => !nodeHasError(node) && node.range().end.index < prefixSource.length;
+    const completeInPrefix =
+      prefix.entries.length > 0 &&
+      prefix.entries.every(
+        (e) =>
+          !e.incomplete &&
+          beforeEnd(e.exportStatement) &&
+          e.resolvedObjects.every((r) => r.node.text().endsWith("}") && beforeEnd(r.node) && r.trail.every(beforeEnd)),
+      );
+    const last = prefix.root
+      .children()
+      .filter((child) => child.kind() !== "comment")
+      .at(-1);
+    const truncatedTail =
+      hasTrailingIncompleteUtf8(prefixBytes) ||
+      prefix.entries.length > 0 ||
+      nodeHasError(prefix.root) ||
+      (last !== undefined && (last.range().end.index === prefixSource.length || !last.text().endsWith(";")));
+    if (!exceedsPrefix || completeInPrefix || !truncatedTail) return extractWorkflowMetaFromEntries(prefix.entries);
+
+    const remain = WORKFLOW_METADATA_EXTENDED_SCAN_BYTES - initial.length;
+    const extra = remain > 0 ? readBytesFromDescriptor(descriptor, initial.length, remain) : Buffer.alloc(0);
+    const extendedSource = (extra.length > 0 ? Buffer.concat([initial, extra]) : initial).toString("utf8");
+    const extended = parseStaticMetaEntries(extendedSource);
+    if (extended === undefined) return { description: undefined, profile: "unclassified", phases: [] };
+    const byteAt = (index: number): number => Buffer.byteLength(extendedSource.slice(0, index), "utf8");
+    return extractWorkflowMetaFromEntries(
+      extended.entries.filter(
+        (e) =>
+          byteAt(e.exportStatement.range().start.index) < limit ||
+          e.resolvedObjects.some((r) =>
+            r.trail.some((s) => byteAt(s.range().start.index) < limit && byteAt(s.range().end.index) >= limit),
+          ),
+      ),
+    );
   } finally {
     closeSync(descriptor);
   }
+}
+
+function parseStaticMetaEntries(source: string): { root: SgNode; entries: ExportedMetaEntry[] } | undefined {
+  try {
+    const root = parse(Lang.JavaScript, source).root();
+    return { root, entries: exportedMetaEntries(root, topLevelBindings(root, false), false) };
+  } catch {
+    return undefined;
+  }
+}
+
+function extractWorkflowMetaFromEntries(entries: readonly ExportedMetaEntry[]): StaticWorkflowMetaFields {
+  let description: string | undefined;
+  let profile: WorkflowAuthoringProfile = "unclassified";
+  let phases: WorkflowMetaPhase[] = [];
+
+  for (const entry of entries) {
+    for (const { node: value } of entry.resolvedObjects) {
+      const pairs = value.children().filter((child) => child.kind() === "pair");
+      const pairValue = (key: string) => pairs.find((p) => staticObjectKey(p.field("key")) === key)?.field("value");
+      if (description === undefined) {
+        const literal = staticStringValue(pairValue("description"));
+        if (literal !== undefined && literal.trim() !== "") {
+          description = compactCatalogText(literal.replace(/\s+/gu, " ").trim());
+        }
+      }
+      const declared = staticStringValue(pairValue("profile"));
+      if (declared !== undefined && ["standard", "dataflow-v1", "legacy", "integration"].includes(declared)) {
+        profile = declared as WorkflowAuthoringProfile;
+      }
+      if (phases.length === 0) phases = staticMetaPhases(pairValue("phases"));
+    }
+  }
+  return { description, profile, phases };
+}
+
+function isVariableDeclaration(node: SgNode): boolean {
+  return node.kind() === "lexical_declaration" || node.kind() === "variable_declaration";
+}
+
+function topLevelBindings(root: SgNode, allowMutableBindings: boolean): Map<string, TopLevelBinding[]> {
+  const bindings = new Map<string, TopLevelBinding[]>();
+  const record = (name: string, binding: TopLevelBinding): void => {
+    const list = bindings.get(name) ?? [];
+    list.push(binding);
+    bindings.set(name, list);
+  };
+
+  for (const statement of root.children()) {
+    const declarations = isVariableDeclaration(statement)
+      ? [statement]
+      : statement.kind() === "export_statement" && !statement.children().some((c) => c.kind() === "from")
+        ? statement.children().filter(isVariableDeclaration)
+        : [];
+    for (const declaration of declarations) {
+      const isConst = declaration.children().some((c) => c.kind() === "const");
+      for (const declarator of declaration.children()) {
+        const nameNode = declarator.kind() === "variable_declarator" ? declarator.field("name") : null;
+        const name = nameNode?.kind() === "identifier" ? staticObjectKey(nameNode) : undefined;
+        if (name !== undefined)
+          record(name, { id: declarator.id(), statement, value: declarator.field("value"), isConst });
+      }
+    }
+  }
+
+  if (allowMutableBindings) {
+    for (const statement of root.children()) {
+      if (statement.kind() !== "expression_statement") continue;
+      const expr = unwrapParentheses(statement.children().find((c) => c.kind() !== "comment"));
+      const kind = expr?.kind();
+      const op = expr?.field("operator")?.text() ?? "";
+      if (
+        kind !== "assignment_expression" &&
+        !(kind === "augmented_assignment_expression" && ["??=", "||=", "&&="].includes(op))
+      ) {
+        continue;
+      }
+      const left = unwrapParentheses(expr!.field("left") ?? undefined);
+      const name = left?.kind() === "identifier" ? staticObjectKey(left) : undefined;
+      if (name !== undefined && bindings.has(name)) {
+        record(name, { id: expr!.id(), statement, value: expr!.field("right"), isConst: false });
+      }
+    }
+  }
+  return bindings;
+}
+
+function exportedMetaEntries(
+  root: SgNode,
+  bindings: ReadonlyMap<string, readonly TopLevelBinding[]>,
+  allowMutableBindings: boolean,
+): ExportedMetaEntry[] {
+  const entries: ExportedMetaEntry[] = [];
+  const push = (exportStatement: SgNode, target: SgNode | undefined, extraIncomplete = false): void => {
+    const resolved = resolveTopLevelNodes(target, bindings, allowMutableBindings);
+    entries.push({
+      exportStatement,
+      resolvedObjects: resolved.nodes.filter((item) => item.node.kind() === "object"),
+      incomplete: extraIncomplete || resolved.unresolvedIdentifier,
+    });
+  };
+  for (const statement of root.children()) {
+    if (statement.kind() !== "export_statement" || statement.children().some((c) => c.kind() === "from")) continue;
+    for (const declaration of statement.children().filter(isVariableDeclaration)) {
+      if (!allowMutableBindings && !declaration.children().some((c) => c.kind() === "const")) continue;
+      for (const declarator of declaration.children()) {
+        const nameNode = declarator.kind() === "variable_declarator" ? declarator.field("name") : null;
+        if (nameNode?.kind() !== "identifier" || staticObjectKey(nameNode) !== "meta") continue;
+        const valueNode = unwrapParentheses(declarator.field("value") ?? undefined);
+        const incompleteValue =
+          valueNode === undefined ||
+          (valueNode.kind() === "object" && (nodeHasError(valueNode) || !valueNode.text().endsWith("}")));
+        push(statement, valueNode, incompleteValue);
+      }
+    }
+    const clause = statement.children().find((c) => c.kind() === "export_clause");
+    for (const specifier of clause?.children() ?? []) {
+      const local = specifier.kind() === "export_specifier" ? specifier.field("name") : null;
+      if (local != null && staticObjectKey(specifier.field("alias") ?? local) === "meta") push(statement, local);
+    }
+  }
+  return entries;
+}
+
+function resolveTopLevelNodes(
+  input: SgNode | null | undefined,
+  bindings: ReadonlyMap<string, readonly TopLevelBinding[]>,
+  allowMutableBindings: boolean,
+  seen = new Set<number>(),
+  trail: readonly SgNode[] = [],
+): { nodes: ResolvedBindingNode[]; unresolvedIdentifier: boolean } {
+  const node = unwrapParentheses(input ?? undefined);
+  if (node === undefined || seen.has(node.id())) return { nodes: [], unresolvedIdentifier: false };
+  if (node.kind() !== "identifier") return { nodes: [{ node, trail }], unresolvedIdentifier: false };
+  const name = staticObjectKey(node);
+  const candidates = name === undefined ? [] : bindings.get(name);
+  if (candidates === undefined) return { nodes: [], unresolvedIdentifier: true };
+
+  const nextSeen = new Set(seen).add(node.id());
+  const nodes: ResolvedBindingNode[] = [];
+  let unresolvedIdentifier = false;
+  for (const b of candidates) {
+    if ((!allowMutableBindings && !b.isConst) || nextSeen.has(b.id)) continue;
+    if (b.value == null || nodeHasError(b.statement)) unresolvedIdentifier = true;
+    const child = resolveTopLevelNodes(b.value, bindings, allowMutableBindings, new Set(nextSeen).add(b.id), [
+      ...trail,
+      b.statement,
+    ]);
+    nodes.push(...child.nodes);
+    unresolvedIdentifier ||= child.unresolvedIdentifier;
+  }
+  return { nodes, unresolvedIdentifier };
+}
+
+function objectDeclaresOutputDir(
+  node: SgNode,
+  bindings: ReadonlyMap<string, readonly TopLevelBinding[]>,
+  seen = new Set<number>(),
+): boolean {
+  if (seen.has(node.id())) return false;
+  seen.add(node.id());
+  return node.children().some((child) => {
+    const kind = child.kind();
+    if (kind === "spread_element") {
+      const target = child.children().find((e) => e.kind() !== "..." && e.kind() !== "comment");
+      return resolveTopLevelNodes(target, bindings, true).nodes.some(
+        (r) => r.node.kind() === "object" && objectDeclaresOutputDir(r.node, bindings, seen),
+      );
+    }
+    if (kind === "shorthand_property_identifier") return staticObjectKey(child) === "outputDir";
+    if (kind !== "pair" && kind !== "method_definition") return false;
+    const key = child.field("key") ?? child.field("name");
+    if (staticObjectKey(key) === "outputDir") return true;
+    if (key?.kind() !== "computed_property_name") return false;
+    const expr = key.children().find((e) => e.kind() !== "[" && e.kind() !== "]" && e.kind() !== "comment");
+    return resolveTopLevelNodes(expr, bindings, true).nodes.some((n) => staticStringValue(n.node) === "outputDir");
+  });
+}
+
+function nodeHasError(node: SgNode): boolean {
+  return node.kind() === "ERROR" || node.find({ rule: { kind: "ERROR" } }) !== null;
+}
+
+function hasTrailingIncompleteUtf8(bytes: Buffer): boolean {
+  if (bytes.length === 0) return false;
+  let continuations = 0;
+  let index = bytes.length - 1;
+  while (index >= 0 && continuations < 3 && (bytes[index]! & 0xc0) === 0x80) {
+    continuations += 1;
+    index -= 1;
+  }
+  if (index < 0) return true;
+  const lead = bytes[index]!;
+  const expected =
+    lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : (lead & 0xf8) === 0xf0 ? 4 : 1;
+  return continuations + 1 < expected;
+}
+
+function openRegularFile(file: string): number {
+  const descriptor = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+  try {
+    if (!fstatSync(descriptor).isFile()) throw new Error("Workflow source path is not a regular file");
+    return descriptor;
+  } catch (error) {
+    closeSync(descriptor);
+    throw error;
+  }
+}
+
+function readBytesFromDescriptor(descriptor: number, startOffset: number, maxBytes?: number): Buffer {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  while (maxBytes === undefined || total < maxBytes) {
+    const size =
+      maxBytes === undefined ? WORKFLOW_METADATA_SCAN_BYTES : Math.min(WORKFLOW_METADATA_SCAN_BYTES, maxBytes - total);
+    const chunk = Buffer.alloc(size);
+    const bytesRead = readSync(descriptor, chunk, 0, size, startOffset + total);
+    if (bytesRead === 0) break;
+    chunks.push(bytesRead === size ? chunk : chunk.subarray(0, bytesRead));
+    total += bytesRead;
+  }
+  return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
 }
 
 function compactCatalogText(value: string): string {
