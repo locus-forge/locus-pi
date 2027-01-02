@@ -1,6 +1,6 @@
 import { decodePrintableKey, matchesKey, type Component, type TUI } from "@earendil-works/pi-tui";
 import type { ThemeLike } from "../../_shared/host/render/profile.js";
-import { SessionCatalog } from "./catalog.js";
+import { resolveAlternateGitRoot, resolveScopedBrowserContext, SessionCatalog } from "./catalog.js";
 import {
   filterSessions,
   resolveSelectedSession,
@@ -15,7 +15,9 @@ import { SessionReaderController } from "./ui/reader-controller.js";
 import type {
   ResumeIntent,
   SessionBrowserContext,
+  SessionBrowserScope,
   SessionCatalogEntry,
+  SessionCatalogProgress,
   SessionIdentity,
   SessionPreview,
 } from "./types.js";
@@ -38,15 +40,17 @@ export interface SessionsBrowserOptions {
   readonly now?: () => number;
 }
 
-/** Terminal browser for saved native Pi sessions scoped strictly to the current working directory. */
+/** Terminal browser for saved native Pi sessions, scoped to cwd by default with optional Git-root toggle. */
 export class SessionsBrowser implements Component {
   readonly #catalog: SessionCatalog;
   readonly #previewLoader: SessionPreviewLoader;
   readonly #reader: SessionReaderController;
   readonly #previews = new Map<string, SessionPreview>();
   readonly #now: () => number;
+  readonly #gitRoot: string | undefined;
   #entries: SessionCatalogEntry[] = [];
   #sessionDir: string;
+  #scope: SessionBrowserScope = "cwd";
   #loadingCatalog = false;
   #catalogLoaded = 0;
   #catalogTotal = 0;
@@ -74,6 +78,7 @@ export class SessionsBrowser implements Component {
     this.#catalog = options.catalog ?? new SessionCatalog();
     this.#previewLoader = options.previewLoader ?? new SessionPreviewLoader();
     this.#now = options.now ?? (() => Date.now());
+    this.#gitRoot = resolveAlternateGitRoot(options.context)?.gitRoot;
     this.#sessionDir = options.context.sessionDir ?? options.context.cwd;
     this.#searchQuery = options.initialSearchQuery?.trim() ?? "";
     this.#reader = new SessionReaderController({
@@ -118,12 +123,14 @@ export class SessionsBrowser implements Component {
     this.#catalogAbort?.abort();
     const abort = new AbortController();
     this.#catalogAbort = abort;
+    const scopedContext = resolveScopedBrowserContext(this.options.context, this.#scope);
+    this.#sessionDir = scopedContext.sessionDir ?? scopedContext.cwd;
     this.#loadingCatalog = true;
     this.#catalogError = undefined;
     this.options.repaint();
 
     void this.#catalog
-      .list(this.options.context, {
+      .list(scopedContext, {
         signal: abort.signal,
         onProgress: (progress) => {
           if (this.#disposed || abort.signal.aborted || this.#catalogAbort !== abort) return;
@@ -204,16 +211,12 @@ export class SessionsBrowser implements Component {
       }
     } else if (matchesKey(data, "right")) this.#focus = "preview";
     else if (matchesKey(data, "tab")) this.#focus = this.#focus === "list" ? "preview" : "list";
-    else if (
-      matchesKey(data, "p") ||
-      matchesKey(data, "shift+p") ||
-      data === "p" ||
-      data === "P" ||
-      data === "з" ||
-      data === "З"
-    ) {
+    else if (matchesLayoutKey(data, "p", "з")) {
       this.#fullPaths = !this.#fullPaths;
       this.#previewOffset = 0;
+    } else if (matchesLayoutKey(data, "g", "п")) {
+      this.#toggleScope();
+      return;
     } else if (matchesKey(data, "ctrl+r")) {
       this.#notice = "";
       this.refresh();
@@ -255,6 +258,8 @@ export class SessionsBrowser implements Component {
       nowMs: this.#now(),
       cwd: this.options.context.cwd,
       sessionDir: this.#sessionDir,
+      scope: this.#scope,
+      gitRoot: this.#gitRoot,
       entriesCount: this.#entries.length,
       visible,
       selected,
@@ -287,14 +292,19 @@ export class SessionsBrowser implements Component {
     this.#previewLoader.dispose();
   }
 
-  #applyCatalogProgress(progress: {
-    readonly entries: readonly SessionCatalogEntry[];
-    readonly sessionDir: string;
-    readonly loading: boolean;
-    readonly loaded: number;
-    readonly total: number;
-    readonly error?: string;
-  }): void {
+  #toggleScope(): void {
+    if (this.#gitRoot === undefined) return;
+    this.#scope = this.#scope === "cwd" ? "git-root" : "cwd";
+    this.#entries = [];
+    this.#selectionPinned = false;
+    this.#listOffset = this.#previewOffset = this.#catalogLoaded = this.#catalogTotal = 0;
+    this.#selected = this.#loadingPreviewBytes = undefined;
+    this.#selectionAbort?.abort();
+    this.#notice = "";
+    this.refresh();
+  }
+
+  #applyCatalogProgress(progress: SessionCatalogProgress): void {
     this.#entries = [...progress.entries];
     this.#sessionDir = progress.sessionDir;
     this.#loadingCatalog = progress.loading;
@@ -476,4 +486,9 @@ export class SessionsBrowser implements Component {
       isCurrent: entry.isCurrent,
     });
   }
+}
+
+function matchesLayoutKey(data: string, latin: "p" | "g", cyrillic: string): boolean {
+  const ch = (decodePrintableKey(data) ?? data).toLowerCase();
+  return matchesKey(data, latin) || matchesKey(data, `shift+${latin}`) || ch === latin || ch === cyrillic;
 }

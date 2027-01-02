@@ -2,6 +2,8 @@
 
 export type CommandCenterTab = "agents" | "sessions";
 
+export type SessionBrowserScope = "cwd" | "git-root";
+
 export interface SessionIdentity {
   readonly path: string;
   readonly id: string;
@@ -88,6 +90,8 @@ export type AgentScreenExitResult =
 export interface SessionBrowserContext {
   readonly cwd: string;
   readonly sessionDir?: string;
+  readonly gitRoot?: string;
+  readonly gitRootSessionDir?: string;
   readonly currentSessionId?: string;
   readonly currentSessionFile?: string;
   readonly canResume: boolean;
