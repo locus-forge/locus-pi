@@ -482,6 +482,7 @@ describe("workflow command argument completion", () => {
     );
     expect(workflowFlatCommandCompletions("continue", "20260724-130000-new ", root, root)).toEqual([
       expect.objectContaining({ value: "20260724-130000-new --answer ", label: "--answer" }),
+      expect.objectContaining({ label: "--decline" }),
     ]);
   });
 });

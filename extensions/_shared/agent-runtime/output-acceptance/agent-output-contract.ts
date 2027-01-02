@@ -58,6 +58,7 @@ interface AgentStructuredReceiptBase {
   contract: unknown;
   schemaSha256: string;
   sourceIdentity: string | "unavailable";
+  prefixIdentity?: string;
   inputIdentity: string | "unavailable";
   observerRevision: string;
   value: unknown;

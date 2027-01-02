@@ -20,6 +20,8 @@ export function verifyWorkflowStructuredReceipt(
     contract: WorkflowStructuredContract;
     limits: { maxTurns?: number | undefined; maxToolCalls?: number | undefined; timeoutMs?: number | undefined };
     sourceIdentity: string;
+    prefixIdentity?: string | undefined;
+    allowPrefixIdentityMatch?: boolean | undefined;
     inputIdentity: string;
   },
 ): AgentStructuredReceipt {
@@ -116,7 +118,12 @@ export function verifyWorkflowStructuredReceipt(
     receipt.inputIdentity !== inputIdentity ||
     receipt.version !== contract.version ||
     receipt.validation !== "accepted" ||
-    receipt.sourceIdentity !== sourceIdentity ||
+    (receipt.sourceIdentity !== sourceIdentity &&
+      !(
+        expected.allowPrefixIdentityMatch === true &&
+        expected.prefixIdentity !== undefined &&
+        receipt.prefixIdentity === expected.prefixIdentity
+      )) ||
     canonicalWorkflowJSON(receipt.contract) !== canonicalWorkflowJSON(contract) ||
     receipt.observerRevision !== WORKFLOW_RAW_OBSERVER_REVISION
   )
@@ -137,6 +144,7 @@ export function createWorkflowStructuredReceipt(input: {
   contract: WorkflowStructuredContract;
   schemaSha256: string;
   sourceIdentity: string;
+  prefixIdentity?: string | undefined;
   inputIdentity: string;
   value: WorkflowJSONValue;
   limits: { maxTurns?: number | undefined; maxToolCalls?: number | undefined; timeoutMs?: number | undefined };
@@ -151,6 +159,7 @@ export function createWorkflowStructuredReceipt(input: {
     contract: input.contract,
     schemaSha256: input.schemaSha256,
     sourceIdentity: input.sourceIdentity,
+    ...(input.prefixIdentity && { prefixIdentity: input.prefixIdentity }),
     inputIdentity: input.inputIdentity,
     observerRevision: WORKFLOW_RAW_OBSERVER_REVISION,
     value: input.value,

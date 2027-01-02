@@ -579,6 +579,7 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
   });
 
   const { runAgentAttempt } = createWorkflowAgentCall({
+    identity: options.structuredSourceIdentity,
     runId,
     now: nowFn,
     emit,

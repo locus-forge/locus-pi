@@ -221,6 +221,12 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
       "Full-source profile/module and shared phase/label policy belongs to workflows; catalog consumers use its public metadata projection.",
   },
   {
+    module: "extensions/workflows/runtime/structured-results/prefix-identity.ts",
+    owner: "extensions/workflows",
+    facade: "extensions/workflows/runtime/scripts/script-identity.ts",
+    reason: "Dependency closure and prefix keys belong to the workflow script identity assessment.",
+  },
+  {
     module: "extensions/workflows/runtime/structured-results/source-coverage.ts",
     owner: "extensions/workflows",
     facade: "extensions/workflows/runtime/scripts/script-identity.ts",

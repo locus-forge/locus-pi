@@ -2,10 +2,10 @@
 title: Workflow DSL reference
 type: guide
 status: active
-updated: "2026-12-30T21:45:48Z"
-source_commit: "a3368629e591"
+updated: "2027-01-02T03:01:04Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "changes=XL files=31"
+context: "changes=XL files=50"
 description: "Workflow DSL, choice decisions and checked routing from typed input and agent results."
 ---
 
@@ -94,8 +94,8 @@ only explicitly supplied input and do not inherit this context.
 
 The explicit `dataflow-v1` profile/mode uses the orchestration-only method column
 and admits checked data transformations and static v4 declarations. It also
-requires owned awaiting, checked helper captures and complete source-byte identity
-on resume. Read the [dataflow contract and exact examples](source-shape.md#checked-dataflow-v1).
+requires owned awaiting, checked helper captures and a [proven prefix](replay.md#continuing-a-repaired-workflow)
+for edited replay. Read the [dataflow contract and exact examples](source-shape.md#checked-dataflow-v1).
 Omitting the checker mode keeps standard compatibility behavior.
 
 Entries describe ordinary runtime behavior; a custom host that omits a required artifact store, resource loader, workspace manager, child runner, or operator callback fails with a named “not configured” error. Static checking proves source shape, not semantic correctness or successful execution.
@@ -265,22 +265,23 @@ export default async function run({ agent }, input) {
 
 Output fields and their combinations are covered above. Additional call options:
 
-| Field                                   | Default                                            | Meaning / refusal                                                                                                                                                                                |
-| --------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `agent: string`                         | Clean child                                        | Catalog persona; [catalog lookup](catalog.md)                                                                                                                                                    |
-| `model: string`                         | Effective configured model, otherwise parent model | Concrete `provider/id` selector with optional `:off\|minimal\|low\|medium\|high\|xhigh`; unresolved selector fails before dispatch                                                               |
-| `modelRole: string`                     | Effective configured model, otherwise parent model | Portable tier name; unassigned role falls back with recorded evidence; assigned malformed selector fails; [model precedence](models.md)                                                          |
-| `requireModelRole: true`                | Off                                                | Requires explicit `modelRole`, refuses missing assignment, cannot combine with `model`; replay may reuse recorded evidence                                                                       |
-| `label: string`, `title: string`        | Unset                                              | Literal label identifies callsite; title is display only and may use author-owned records. Orchestration-only requires unique nonblank literal labels                                            |
-| `artifact: string`                      | Safe derived label/agent name                      | Logical automatic-answer artifact name; nonempty display label, no path separators/control characters                                                                                            |
-| `phase: string`                         | Current phase                                      | Override the call's journal/UI phase                                                                                                                                                             |
-| `ask: true`                             | Off                                                | Inject live `workflow_ask` only for this child; interactive parents only; unavailable/no-operator hosts fail closed; [live questions](running.md#live-operator-questions--agent-ask-true)        |
-| `timeoutMs`, `maxTurns`, `maxToolCalls` | Unbounded unless run supplied a default            | Positive safe integer per-child-attempt limits: wall clock (including operator waits), SDK model cycles, tool starts. Expiry aborts rather than returning partial success; [budgets](budgets.md) |
-| `attempts: number`                      | 1                                                  | Positive safe integer physical transport attempts; only named retryable transport failures retry, never a weak answer. Values above 1 are refused for worktree modes or workspace handles        |
-| `workspaceMode`                         | `"project"`                                        | `"project"`, `"worktree"`, or `"temporary-worktree"`; isolation for file review, not security                                                                                                    |
-| `workspaceHandle: string`               | Unset                                              | Opaque retained worktree handle from `workspace()`; reuse across stages                                                                                                                          |
-| `readOnly`, `tools`, `permissionMode`   | Ignored compatibility fields                       | Children inherit parent permissions and receive all tools; these cannot restrict them                                                                                                            |
-| `sandbox`                               | Unset                                              | Deprecated workspace alias: `"read-only"` → project, `"workspace-write"` → worktree; explicit `workspaceMode` wins; no security boundary                                                         |
+| Field                                   | Default                                            | Meaning / refusal                                                                                                                                                                                 |
+| --------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent: string`                         | Clean child                                        | Catalog persona; [catalog lookup](catalog.md)                                                                                                                                                     |
+| `model: string`                         | Effective configured model, otherwise parent model | Concrete `provider/id` selector with optional `:off\|minimal\|low\|medium\|high\|xhigh`; unresolved selector fails before dispatch                                                                |
+| `modelRole: string`                     | Effective configured model, otherwise parent model | Portable tier name; unassigned role falls back with recorded evidence; assigned malformed selector fails; [model precedence](models.md)                                                           |
+| `requireModelRole: true`                | Off                                                | Requires explicit `modelRole`, refuses missing assignment, cannot combine with `model`; replay may reuse recorded evidence                                                                        |
+| `label: string`, `title: string`        | Unset                                              | Literal label identifies callsite; title is display only and may use author-owned records. Orchestration-only requires unique nonblank literal labels                                             |
+| `artifact: string`                      | Safe derived label/agent name                      | Logical automatic-answer artifact name; nonempty display label, no path separators/control characters                                                                                             |
+| `phase: string`                         | Current phase                                      | Override the call's journal/UI phase                                                                                                                                                              |
+| `ask: true`                             | Off                                                | Inject live `workflow_ask` only for this child; interactive parents only; unavailable/no-operator hosts fail closed; [live questions](running.md#live-operator-questions--agent-ask-true)         |
+| `operatorWaitTimeoutMs`                 | Unbounded                                          | Positive safe integer in milliseconds per live question batch. Requires `ask: true`. Expiry aborts the call with `call-timeout`.                                                                  |
+| `timeoutMs`, `maxTurns`, `maxToolCalls` | Unbounded unless run supplied a default            | Positive safe integer per-child-attempt limits: active time (excluding operator waits), SDK model cycles, tool starts. Expiry aborts rather than returning partial success; [budgets](budgets.md) |
+| `attempts: number`                      | 1                                                  | Positive safe integer physical transport attempts; only named retryable transport failures retry, never a weak answer. Values above 1 are refused for worktree modes or workspace handles         |
+| `workspaceMode`                         | `"project"`                                        | `"project"`, `"worktree"`, or `"temporary-worktree"`; isolation for file review, not security                                                                                                     |
+| `workspaceHandle: string`               | Unset                                              | Opaque retained worktree handle from `workspace()`; reuse across stages                                                                                                                           |
+| `readOnly`, `tools`, `permissionMode`   | Ignored compatibility fields                       | Children inherit parent permissions and receive all tools; these cannot restrict them                                                                                                             |
+| `sandbox`                               | Unset                                              | Deprecated workspace alias: `"read-only"` → project, `"workspace-write"` → worktree; explicit `workspaceMode` wins; no security boundary                                                          |
 
 ### fusion
 

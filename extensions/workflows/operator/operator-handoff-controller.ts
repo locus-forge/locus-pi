@@ -79,6 +79,7 @@ export interface WorkflowHandoffControllerPorts {
 export type WorkflowHandoffPumpResult =
   | { status: "none" }
   | { status: "busy" }
+  | { status: "postponed"; runId: string }
   | { status: "unavailable"; runId: string }
   | { status: "stale" }
   | { status: "invalid"; message: string; runId?: string }
@@ -93,6 +94,7 @@ export type WorkflowHandoffPumpResult =
 interface PumpOptions {
   runId?: string;
   answer?: string;
+  decline?: boolean;
   isCurrent?: () => boolean;
   /**
    * Restrict selection to handoffs published by these runs.
@@ -110,12 +112,11 @@ interface PumpOptions {
  *
  * Persistence, eligibility, claims, and continuation launch stay behind the
  * ports. This owner serializes one visible prompt and never stores an answer
- * after handing it to launch. It holds no postponement state: Escape is an
- * answer (see `renderWorkflowRefusal`), so a pumped handoff always leaves this
- * owner resolved rather than parked for a later session to re-raise.
+ * after handing it to launch. Escape parks a question for this session.
  */
 export class WorkflowOperatorHandoffController {
   readonly #ports: WorkflowHandoffControllerPorts;
+  readonly #postponedRuns = new Set<string>();
   /** Runs whose retryable state has already been reported once. Keyed by run so
    *  a SECOND failed continuation — of the same handoff or another one — still
    *  reaches the operator; a session-wide flag made every failure after the
@@ -125,6 +126,13 @@ export class WorkflowOperatorHandoffController {
 
   constructor(ports: WorkflowHandoffControllerPorts) {
     this.#ports = ports;
+  }
+
+  resetSession(): string[] {
+    const postponed = [...this.#postponedRuns];
+    this.#postponedRuns.clear();
+    this.#deferredNotices.clear();
+    return postponed;
   }
 
   eligibleRunIds(projectRoot: string): string[] {
@@ -156,6 +164,10 @@ export class WorkflowOperatorHandoffController {
   }
 
   async #pumpOnce(ctx: ExtensionContext, options: PumpOptions): Promise<WorkflowHandoffPumpResult> {
+    if (options.decline && (!options.runId || options.answer !== undefined)) {
+      return { status: "invalid", message: "--decline requires a run id and cannot be combined with --answer." };
+    }
+    if (options.runId !== undefined) this.#postponedRuns.delete(options.runId);
     const projectRoot = getProjectRoot(ctx);
     const scan = inScopeScan(orderedScan(this.#ports.scan(projectRoot)), options.originRunIds);
     const actionableItems = scan.flatMap((item) => (item.status === "actionable" ? [item] : []));
@@ -167,7 +179,7 @@ export class WorkflowOperatorHandoffController {
     // operator commands pass none and keep project-wide reach.
     const unprompted = options.originRunIds !== undefined && options.runId === undefined;
     const candidates = unprompted
-      ? actionableItems.filter((item) => (item.state ?? "pending") === "pending")
+      ? actionableItems.filter((item) => item.state !== "retryable" && !this.#postponedRuns.has(item.handoff.runId))
       : actionableItems;
     const actionable = candidates.map((item) => item.handoff);
     const firstInvalid = scan.find(
@@ -175,7 +187,10 @@ export class WorkflowOperatorHandoffController {
     );
     if (unprompted && actionable.length === 0 && firstInvalid === undefined) {
       const retryable = actionableItems.find(
-        (item) => item.state === "retryable" && !this.#deferredNotices.has(item.handoff.runId),
+        (item) =>
+          item.state === "retryable" &&
+          !this.#postponedRuns.has(item.handoff.runId) &&
+          !this.#deferredNotices.has(item.handoff.runId),
       );
       if (retryable !== undefined) {
         this.#deferredNotices.add(retryable.handoff.runId);
@@ -202,17 +217,19 @@ export class WorkflowOperatorHandoffController {
     if (beforeMount !== "ready") return { status: beforeMount };
 
     let answer: string | undefined;
-    if (options.answer !== undefined) {
+    if (options.decline) answer = renderWorkflowRefusal(selected, []);
+    else if (options.answer !== undefined) {
       const parsed = explicitWorkflowAnswer(selected, options.answer);
       if (!parsed.ok) return { status: "invalid", message: parsed.message, runId: selected.runId };
       answer = parsed.answer;
     } else {
       const collected = await this.#collectAnswers(ctx, selected, Math.max(1, actionable.length), options.isCurrent);
       switch (collected.status) {
-        case "cancelled":
-          // Escape is an ANSWER, not a postponement. The workflow is told what it
-          // asked and that the operator declined, through the same launch path a
-          // typed reply takes; what to do with that text is the script's call.
+        case "postponed":
+          if (options.isCurrent?.() === false) return { status: "stale" };
+          this.#postponedRuns.add(selected.runId);
+          return { status: "postponed", runId: selected.runId };
+        case "declined":
           answer = renderWorkflowRefusal(selected, collected.answers);
           break;
         case "unavailable":
@@ -239,6 +256,7 @@ export class WorkflowOperatorHandoffController {
       // A fresh continuation is under way, so this run has earned a fresh notice
       // if THAT one also fails. Without this, only the first failed continuation
       // of a run was ever reported and every retry failed silently.
+      this.#postponedRuns.delete(selected.runId);
       this.#deferredNotices.delete(selected.runId);
       return {
         status: "started",
@@ -267,7 +285,8 @@ export class WorkflowOperatorHandoffController {
     | { status: "answered"; answer: string }
     // Whatever the operator did answer before declining travels with the refusal:
     // dropping it would throw away input they already gave.
-    | { status: "cancelled"; answers: WorkflowCollectedAnswer[] }
+    | { status: "postponed" }
+    | { status: "declined"; answers: WorkflowCollectedAnswer[] }
     | { status: "busy" | "unavailable" | "stale" }
     | { status: "invalid"; message: string }
   > {
@@ -292,7 +311,8 @@ export class WorkflowOperatorHandoffController {
           message: errorMessage(error),
         };
       }
-      if (result.status === "cancelled") return { status: "cancelled", answers };
+      if (result.status === "cancelled") return { status: "postponed" };
+      if (result.status === "declined") return { status: "declined", answers };
       if (result.status === "unavailable") return { status: "unavailable" };
       if (result.status !== "answered") {
         return { status: "invalid", message: "Workflow handoff question returned an unsupported navigation result." };
@@ -322,26 +342,20 @@ function operatorQuestionSpec(
 ): OperatorQuestionSpec {
   const questionProgress =
     handoff.questions.length === 1 ? "" : ` · Prompt ${questionIndex + 1} of ${handoff.questions.length}`;
-  if (question.kind === "text") {
-    return {
-      subject: handoff.title,
-      question: question.prompt,
-      options: [],
-      allowCustom: true,
-      progressText: `Question 1 of ${queueLength}${questionProgress}`,
-      contextText: workflowHandoffContext(handoff),
-      ...(question.detailText === undefined ? {} : { detailText: question.detailText }),
-    };
-  }
   return {
     subject: handoff.title,
     question: question.prompt,
-    options: question.options.map((option) => ({
-      label: option.label,
-      value: option.label,
-      ...(option.label === question.recommended ? { recommended: true } : {}),
-    })),
-    allowCustom: question.allowCustom === true,
+    options:
+      question.kind === "text"
+        ? []
+        : question.options.map(({ label }) => ({
+            label,
+            ...(label === question.recommended ? { recommended: true } : {}),
+          })),
+    allowCustom: question.kind === "text" || question.allowCustom === true,
+    allowDecline: true,
+    declineLabel: "Decline / Stop waiting",
+    cancelHint: "postpone",
     progressText: `Question 1 of ${queueLength}${questionProgress}`,
     contextText: workflowHandoffContext(handoff),
     ...(question.detailText === undefined ? {} : { detailText: question.detailText }),
@@ -388,7 +402,7 @@ function renderWorkflowAnswers(answers: readonly WorkflowCollectedAnswer[]): str
 }
 
 /**
- * What the workflow receives when the operator presses Escape.
+ * What the workflow receives when the operator explicitly declines.
  *
  * Plain text on the ordinary answer channel, never a status the runtime acts on:
  * the questions this run asked, each with whatever answer arrived before the

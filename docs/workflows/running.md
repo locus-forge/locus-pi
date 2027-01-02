@@ -2,10 +2,10 @@
 title: Launch and operate a workflow
 type: guide
 status: active
-updated: "2026-11-19T23:00:57Z"
-source_commit: "7dc0e52d82f6"
+updated: "2027-01-02T03:01:05Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "changes=clean files=0"
+context: "changes=XL files=50"
 description: "Consolidate workflow contracts at their owning pages and repair outdated guidance."
 ---
 
@@ -213,7 +213,9 @@ write uses mode `0600`; result metadata contains identities/digests only. Typed
 checkpoints use v4 and recovery identity v2. Legacy v3/text/v1 records keep their
 existing format. Typed resume repeats the original value and verifies schema,
 source, ordered items, resolved launch inputs, projection and completed replay
-evidence. Changed, missing or damaged authority/known-call records refuse fresh
+evidence. A [source repair](replay.md#continuing-a-repaired-workflow) can reuse
+the proven prefix. The original value must still satisfy the current schema.
+Missing authority or incomplete execution records refuse fresh
 work; a proven run with no agent work can still resume. Failed calls retry only
 when the retained logical-call identity and final attempt confirm failure; physical
 parallel completion order cannot authorize a retry. Missing typed logical identity
@@ -508,7 +510,7 @@ rules:
 - **The stock `ask` is excluded from every workflow child** — declared or not.
   A headless child receives the stock tool's refusal as model-visible text (the
   recorded fabrication probe), and its option timeout auto-answers for the
-  operator. `workflow_ask` has no timeout at all; a `recommended` option is a
+  operator. `workflow_ask` never auto-answers; a `recommended` option is a
   display hint, never an automatic choice.
 - **No UI fails the call, not the sentence.** In `print`/`json` or any parent
   without an operator surface, a `workflow_ask` call ends the child with
@@ -523,14 +525,15 @@ rules:
   evicted by the operator's own editor interaction is re-mounted, not dropped.
   One call may carry any number of questions: they are served one at a time, and
   a count is not a reason to refuse a call the workflow already decided to make.
-- **The operator's wait counts against the deadline.** `timeoutMs` is wall clock
-  and includes the time a human spends answering. One clock, so the bridge and the
-  SDK host cannot disagree about how much time has passed, and there is no hidden
-  24-hour allowance to cover a pause the host could not honour. The wait itself is
-  recorded in the call's diagnostics (`workflow_ask: operator wait of N ms counted
-against the call deadline`), so a call that dies on its deadline while someone was
-  thinking says so instead of looking like a slow model. An `ask: true` stage that
-  needs thinking time declares a timeout that allows for it, or declares none.
+- **Operator waits pause `timeoutMs`.** The bridge and SDK resume with the
+  unused active time after `workflow_ask` finishes. Diagnostics show how long
+  the operator took. The run's own `runtimeMs` keeps counting.
+- **Set a separate wait limit when needed.** For example,
+  `agent(prompt, { ask: true, timeoutMs: 60000, operatorWaitTimeoutMs: 300000 })`
+  allows one minute of active work and five minutes per question batch, including
+  queue time. The optional limit requires `ask: true` and a positive safe integer
+  in milliseconds. Expiry aborts the child with `call-timeout`. Without this
+  option, the wait has no separate deadline.
 - **Evidence is durable.** Each answered call records one indexed `operator-ask`
   artifact (questions, answers, declined flag) through the run artifact store;
   viewer readback verifies its digest. If persistence fails after the question

@@ -190,20 +190,7 @@ export interface SdkCreateSessionOptionsLike {
 
 export type CreateAgentSessionFactory = (options: SdkCreateSessionOptionsLike) => Promise<SdkCreateSessionResultLike>;
 
-/**
- * There is no package-default wall clock for a child agent. A caller that wants one
- * passes `childTimeoutMs`, and that value IS the deadline — one number, applied
- * once. Absent, the host arms no timer and the run header reads `unbounded`: the
- * previous `120_000 x (maxTurns ?? 5)` invented a ten-minute deadline nobody chose
- * and made two independent fuses race.
- *
- * The option was called `turnTimeoutMs` and was multiplied by the request's turn
- * count. It was never applied per turn — the host multiplied it into a single
- * deadline immediately — so the name described arithmetic rather than behaviour,
- * and the arithmetic is what overflowed Node's maximum delay once a caller derived
- * the per-turn value by dividing its own fuse. One number in, one deadline out.
- */
-
+/** The whole child shares one optional active-time budget across turns. */
 export interface AgentSdkSessionExecutorOptions {
   /** Inject a fake factory in unit tests; defaults to a guarded dynamic import. */
   createSession?: CreateAgentSessionFactory;
@@ -217,7 +204,7 @@ export interface AgentSdkSessionExecutorOptions {
   /** Deterministic timestamps in tests. */
   now?: () => string;
   /**
-   * Explicit wall clock for the WHOLE child (ms), applied exactly as given. Omit it
+   * Explicit active time for the WHOLE child (ms), applied exactly as given. Omit it
    * and the child runs without a host deadline. Set a small value in tests to
    * exercise the timeout fail-closed path deterministically.
    *
@@ -225,6 +212,7 @@ export interface AgentSdkSessionExecutorOptions {
    * representable waits, so a deliberately long deadline is never clamped to 1 ms.
    */
   childTimeoutMs?: number;
+  deadlinePause?: import("../runtime/long-timer.js").DeadlinePause;
   /** Exact caller deadline for a CLI-backed provider, separate from the SDK backstop. */
   cliRequestTimeoutMs?: number;
   /** Maximum wait for the SDK abort acknowledgement before evidence persistence continues. */
@@ -356,6 +344,7 @@ export function createAgentSdkSessionExecutor(options: AgentSdkSessionExecutorOp
           execution,
           options.promptEnv,
           options.live?.label,
+          options.deadlinePause,
         );
       } finally {
         unregisterCancel();
@@ -396,6 +385,7 @@ async function runWithSdkSession(
   execution: AgentLiveExecutionHandle,
   promptEnv: NodeJS.ProcessEnv | undefined,
   liveLabel: string | undefined,
+  deadlinePause: AgentSdkSessionExecutorOptions["deadlinePause"],
 ): Promise<AgentRunResult> {
   const observed: ExecutedModelObservation = {};
   const result = await runChildSession(
@@ -413,6 +403,7 @@ async function runWithSdkSession(
     promptEnv,
     liveLabel,
     observed,
+    deadlinePause,
   );
   return {
     ...result,
@@ -437,6 +428,7 @@ async function runChildSession(
   promptEnv: NodeJS.ProcessEnv | undefined,
   liveLabel: string | undefined,
   observed: ExecutedModelObservation,
+  deadlinePause: AgentSdkSessionExecutorOptions["deadlinePause"],
 ): Promise<AgentRunResult> {
   // T-119 PRE-CHECK: getBranch UNREACHABLE
   //
@@ -708,6 +700,7 @@ async function runChildSession(
   const turnSignal = AbortSignal.any([signal, operatorController.signal]);
   let resumeAfterAssignment: (() => void) | undefined;
   let unregisterOperatorCancel = () => {};
+  let unsubscribeDeadline: (() => void) | undefined;
   const patchObservedRow = (patch: Partial<Omit<AgentLiveRow, "id" | "model" | "thinking">>): void => {
     if (observed.executedModel === undefined) agentLiveStore.patchExecutionWithoutReadback(execution, "model", patch);
     else if (observed.executedThinking === undefined)
@@ -816,12 +809,20 @@ async function runChildSession(
     }
 
     const hostDeadline = turnBudgetMs === undefined ? undefined : Date.now() + turnBudgetMs;
-    const deadline =
+    let deadline =
       ledger.deadline === undefined
         ? hostDeadline
         : hostDeadline === undefined
           ? ledger.deadline
           : Math.min(ledger.deadline, hostDeadline);
+    let pausedAt: number | undefined;
+    unsubscribeDeadline = deadlinePause?.subscribe((paused) => {
+      if (paused) pausedAt ??= Date.now();
+      else if (pausedAt !== undefined) {
+        if (deadline !== undefined) deadline += Math.max(0, Date.now() - pausedAt);
+        pausedAt = undefined;
+      }
+    });
     resumeAfterAssignment = () => {
       if (!agentLiveStore.retainSessions || !agentLiveStore.isExecutionAuthorityCurrent(execution) || signal.aborted)
         return;
@@ -883,6 +884,8 @@ async function runChildSession(
       ledger,
       request.maxTurns,
       acceptance?.observedReturn !== undefined,
+      true,
+      deadlinePause,
     );
     if (turn.promptAccepted) {
       observed.executedModel = sessionModelSelector;
@@ -925,6 +928,8 @@ async function runChildSession(
         ledger,
         request.maxTurns,
         acceptance.observedReturn !== undefined,
+        true,
+        deadlinePause,
       );
       if (turn.promptAccepted) {
         observed.executedModel = sessionModelSelector;
@@ -1165,6 +1170,7 @@ async function runChildSession(
     restoreStartupProvider();
     restoreObservedOutput?.();
     unregisterOperatorCancel();
+    unsubscribeDeadline?.();
     const keep = retained || (operatorCancelled && session.isStreaming === false);
     retained = false;
     if (keep) resumeAfterAssignment?.();

@@ -1,4 +1,5 @@
 /** Static agent declarations reuse the pure runtime option contract without executing source. */
+import { validateOperatorWaitTimeout } from "../runtime/agent/contract.js";
 import { normalizeWorkflowStructuredContract } from "../runtime/structured-results/schema.js";
 import type { SgNode } from "@ast-grep/napi";
 import {
@@ -26,6 +27,19 @@ export function validateStandardAgentOptions(
     if (callee === undefined || directStandardDslCall(callee, dslBindings) !== "agent") continue;
     const options = unwrapParentheses(standardCallArguments(call)[1]);
     const pairs = options?.children().filter((child) => child.kind() === "pair") ?? [];
+    const wait = pairs.find((pair) => staticObjectKey(pair.field("key")) === "operatorWaitTimeoutMs");
+    if (wait) {
+      const ask = pairs.filter((pair) => staticObjectKey(pair.field("key")) === "ask").at(-1);
+      const value = unwrapParentheses(wait.field("value") ?? undefined);
+      try {
+        validateOperatorWaitTimeout(
+          value?.kind() === "number" ? Number(value.text().replaceAll("_", "")) : undefined,
+          unwrapParentheses(ask?.field("value") ?? undefined)?.kind() === "true",
+        );
+      } catch (error) {
+        errors.add(error instanceof Error ? error.message : String(error), wait);
+      }
+    }
     const results = pairs.filter((pair) => staticObjectKey(pair.field("key")) === "result");
     const result = results[0];
     const projection = staticStringValue(unwrapParentheses(result?.field("value") ?? undefined));
@@ -111,6 +125,7 @@ export function validateDataflowAgentOptions(
   const value = (name: string) => literal(fields.get(name)?.field("value"));
   const has = (name: string) => fields.has(name);
   try {
+    if (has("operatorWaitTimeoutMs")) validateOperatorWaitTimeout(value("operatorWaitTimeoutMs"), value("ask"));
     if (has("schema")) {
       if (["choice", "choiceFallback", "result"].some(has))
         throw new Error("agent schema cannot combine with choice, choiceFallback or result");

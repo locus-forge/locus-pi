@@ -175,7 +175,7 @@ export function confirmedRecoveryAgentCount(entries: readonly WorkflowReplayEntr
 export function readTypedReplayRetryOrdinals(
   projectRoot: string,
   runId: string,
-  scriptIdentity: WorkflowScriptIdentity,
+  scriptIdentity: Pick<WorkflowScriptIdentity, "snapshotPath">,
   recorded: readonly WorkflowReplayEntry[],
 ): readonly number[] {
   const runDir = resolveWorkflowRunDir(projectRoot, runId);

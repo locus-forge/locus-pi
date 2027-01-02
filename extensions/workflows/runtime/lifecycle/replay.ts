@@ -1,11 +1,6 @@
 import type { AgentStructuredReceipt } from "../../../_shared/agent-runtime/agent-runner.js";
 import { immutableJSON } from "../structured-results/schema.js";
-/** Recorded-call store: admission identities, immutable receipts and strict-prefix replay.
- * Log v4 records launch order; only verified serial recovery may reuse legacy v3.
- * Ordinary misses may run fresh; structured/recovery and retired-native calls fail closed.
- * No lookup invents acceptance. Filesystem and poison-marker ownership stay here.
- */
-
+/** V4 records admission order. Only verified serial recovery may reuse legacy v3. */
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { resolveWorkflowRunDir } from "../workflow-run-layout.js";
@@ -110,6 +105,7 @@ export interface WorkflowReplayAgentCall {
   /** `[phase, label, occurrence]`; absent for a call without a label. */
   node?: string;
   canonicalRequest: string;
+  legacyRequest?: string;
   /** Shaped-return contract version of THIS call; absent for a plain-text call. */
   returnContractVersion?: number;
 }
@@ -214,10 +210,10 @@ export interface CreateWorkflowReplayControllerOptions {
   requireRecordedPrefix?: boolean;
   /** Run directory of the run being executed now; its record is written here. */
   runDir: string;
-  /** Recorded entries from the resume source. Omit to record without replaying. */
   recorded?: readonly WorkflowReplayEntry[];
   /** Repaired source requires matching named nodes as well as request identity. */
   sourceScriptChanged?: boolean;
+  allowEditedStructuredSuffix?: boolean;
 }
 
 export function createWorkflowReplayController(
@@ -235,6 +231,7 @@ class FileBackedWorkflowReplayController implements WorkflowReplayController {
   readonly #recordedAgentExtent: number;
   readonly #replayEnabled: boolean;
   readonly #sourceScriptChanged: boolean;
+  readonly #repair: boolean;
   readonly #requireRecordedPrefix: boolean;
   readonly #typedRetryOrdinals: ReadonlySet<number> | undefined;
   #readCursor = 0;
@@ -267,6 +264,8 @@ class FileBackedWorkflowReplayController implements WorkflowReplayController {
     this.#replayEnabled = options.recorded !== undefined;
     this.#sourceScriptChanged = options.sourceScriptChanged === true;
     this.#requireRecordedPrefix = options.requireRecordedPrefix === true;
+    this.#repair =
+      this.#sourceScriptChanged && !this.#requireRecordedPrefix && options.allowEditedStructuredSuffix === true;
     this.#typedRetryOrdinals =
       options.typedReplayRetryOrdinals === undefined ? undefined : new Set(options.typedReplayRetryOrdinals);
     if (this.#typedRetryOrdinals !== undefined && options.recorded === undefined)
@@ -307,7 +306,7 @@ class FileBackedWorkflowReplayController implements WorkflowReplayController {
   }
 
   #lookupAgent(call: WorkflowReplayAgentCall & { replayable: boolean }, ordinal: number): WorkflowReplayAgentLookup {
-    const structured = call.returnContractVersion === 4 || call.returnContractVersion === 5;
+    const strictStructured = !this.#repair && (call.returnContractVersion === 4 || call.returnContractVersion === 5);
     if (this.#strictRefusal !== undefined) throw new Error(this.#strictRefusal);
     const entry = this.#recordedAgents.get(ordinal);
     if (retiredNativeReplay(entry)) {
@@ -316,14 +315,14 @@ class FileBackedWorkflowReplayController implements WorkflowReplayController {
     }
     const miss = (reason: WorkflowReplayMissReason): WorkflowReplayAgentLookup => {
       this.#refusePrefix(ordinal, call.node, reason);
-      if (structured)
+      if (strictStructured)
         throw new Error(`replay-contract-failure: v${call.returnContractVersion} prefix unavailable (${reason})`);
       if (this.#strictRefusal !== undefined) throw new Error(this.#strictRefusal);
       return this.#fresh(reason);
     };
     if (!this.#replayEnabled) return this.#fresh("no-record");
     if (this.#diverged) {
-      if (structured) throw new Error(`replay-contract-failure: v${call.returnContractVersion} prefix diverged`);
+      if (strictStructured) throw new Error(`replay-contract-failure: v${call.returnContractVersion} prefix diverged`);
       return this.#fresh("diverged");
     }
 
@@ -343,10 +342,14 @@ class FileBackedWorkflowReplayController implements WorkflowReplayController {
       (call.returnContractVersion === 3 && entry.ok && entry.structuredReceipt !== undefined)
     )
       return miss("return-contract-changed");
-    if (entry.key !== hashCanonicalRequest(call.canonicalRequest)) {
+    if (
+      entry.key !== hashCanonicalRequest(call.canonicalRequest) &&
+      (this.#sourceScriptChanged || !call.legacyRequest || entry.key !== hashCanonicalRequest(call.legacyRequest))
+    ) {
       return miss("key-mismatch");
     }
-    if (!structured && !entry.ok && this.#typedRetryOrdinals?.has(ordinal)) return this.#fresh("recorded-failure");
+    if (!strictStructured && !entry.ok && this.#typedRetryOrdinals?.has(ordinal))
+      return this.#fresh("recorded-failure");
     if (!entry.ok) return miss("recorded-failure");
     if (!call.replayable) return miss("side-effecting-call");
 
@@ -458,11 +461,7 @@ class FileBackedWorkflowReplayController implements WorkflowReplayController {
   }
 }
 
-/**
- * Stable identity of one child request. The canonical string already carries the
- * prompt and every resolved option; hashing keeps the record line bounded and
- * keeps prompt bytes out of the comparison path.
- */
+/** Bind each resolved request without writing its prompt into the log. */
 export function hashCanonicalRequest(canonicalRequest: string): string {
   return createHash("sha256").update(canonicalRequest, "utf8").digest("hex");
 }

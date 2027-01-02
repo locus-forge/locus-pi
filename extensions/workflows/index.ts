@@ -34,6 +34,7 @@ import {
 } from "./operator/operator-handoff-controller.js";
 import { createWorkflowOperatorHandoffService } from "./operator/operator-handoff-service.js";
 import {
+  clearWorkflowHandoffNotice,
   prepareWorkflowRunStatusClear,
   WorkflowFailureNotices,
   presentWorkflowHandoffPumpResult,
@@ -115,7 +116,11 @@ export default function workflows(pi: ExtensionAPI): void {
       .then(() => (canPublish() ? start() : undefined))
       .then((result) => {
         if (
-          (result?.status === "invalid" || result?.status === "failed" || result?.status === "deferred") &&
+          (result?.status === "invalid" ||
+            result?.status === "failed" ||
+            result?.status === "deferred" ||
+            result?.status === "postponed" ||
+            result?.status === "started") &&
           canPublish()
         ) {
           presentWorkflowHandoffPumpResult(ctx, result);
@@ -302,7 +307,7 @@ export default function workflows(pi: ExtensionAPI): void {
   /** Explicit operator surfaces: project-wide, exactly as before. */
   const pumpCurrentHandoffs = (
     ctx: ExtensionContext,
-    options: { runId?: string; answer?: string } = {},
+    options: { runId?: string; answer?: string; decline?: boolean } = {},
   ): Promise<WorkflowHandoffPumpResult> => {
     const lease = commandLauncher.currentLease(ctx);
     if (lease === undefined) return Promise.resolve({ status: "stale" });
@@ -348,6 +353,7 @@ export default function workflows(pi: ExtensionAPI): void {
     resetWorkflowLiveExecutions();
     disposeSessionPanels();
     void viewer.disposeAll();
+    for (const runId of handoffController.resetSession()) clearWorkflowHandoffNotice(ctx, runId);
     sessionRunIds.clear();
     completedRunIds.clear();
     pendingWidget = undefined;
@@ -357,7 +363,8 @@ export default function workflows(pi: ExtensionAPI): void {
     rememberCompletionContext(ctx);
     commandLauncher.startSession(ctx);
   });
-  pi.on("session_shutdown", async (_event, _ctx) => {
+  pi.on("session_shutdown", async (_event, ctx) => {
+    for (const runId of handoffController.resetSession()) clearWorkflowHandoffNotice(ctx, runId);
     failureNotices.reset();
     resetWorkflowLiveExecutions();
     disposeSessionPanels();

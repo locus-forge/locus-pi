@@ -100,13 +100,20 @@ describe("workflow operator handoff controller", () => {
     expect(launch).toHaveBeenCalledWith(older, "Current changes", harness.ctx);
   });
 
-  it("delivers Escape as a refusal answer through the ordinary launch path", async () => {
+  it("postpones until an explicit reopen, then sends the selected refusal", async () => {
     const item = handoff("20260725-120000-pending");
     const { controller: queue, launch } = controller([item]);
     const harness = createHarness();
     harness.customInputQueue.push("\x1b");
+    const originRunIds = new Set([item.runId]);
+    expect(await queue.pump(harness.ctx, { originRunIds })).toEqual({ status: "postponed", runId: item.runId });
+    expect(await queue.pump(harness.ctx, { originRunIds })).toEqual({ status: "none" });
+    expect(launch).not.toHaveBeenCalled();
+    expect(harness.customComponents).toHaveLength(1);
+    expect(harness.customRenderFrames[0]?.join(" ")).toContain("esc postpone");
+    harness.customInputQueue.push("G", "\r");
 
-    await expect(queue.pump(harness.ctx)).resolves.toMatchObject({
+    await expect(queue.pump(harness.ctx, { runId: item.runId })).resolves.toMatchObject({
       status: "started",
       sourceRunId: item.runId,
     });
@@ -132,7 +139,7 @@ describe("workflow operator handoff controller", () => {
     });
     const { controller: queue, launch } = controller([item]);
     const harness = createHarness();
-    harness.customInputQueue.push("\r", "\x1b");
+    harness.customInputQueue.push("\r", "G", "\r");
 
     await expect(queue.pump(harness.ctx)).resolves.toMatchObject({ status: "started" });
     expect(launch.mock.calls[0]?.[1]).toBe(
@@ -167,7 +174,7 @@ describe("workflow operator handoff controller", () => {
     });
     const { controller: queue, launch } = controller([item]);
     const harness = createHarness();
-    harness.customInputQueue.push("\r", "Keep generated files excluded.", "\r");
+    harness.customInputQueue.push("\r", "\r", "Keep generated files excluded.", "\r");
 
     await expect(queue.pump(harness.ctx)).resolves.toMatchObject({ status: "started" });
     expect(launch.mock.calls[0]?.[1]).toBe(
@@ -184,7 +191,7 @@ describe("workflow operator handoff controller", () => {
     });
     const { controller: queue } = controller([item]);
     const harness = createHarness();
-    harness.customInputQueue.push("Keep generated files excluded.", "\r");
+    harness.customInputQueue.push("\r", "Keep generated files excluded.", "\r");
 
     await expect(queue.pump(harness.ctx)).resolves.toMatchObject({ status: "started" });
     const frame = harness.customRenderFrames[0]?.join("\n") ?? "";
@@ -222,6 +229,27 @@ describe("workflow operator handoff controller", () => {
     expect(frame).toContain("Keep an explicit prerequisite");
     expect(frame).toContain("Reduce to evidenced scope");
     expect(frame).toContain("Other (type your own)");
+  });
+
+  it.each(["select", "text"] as const)("declines a %s question over RPC", async (kind) => {
+    const item = handoff("rpc");
+    if (kind === "text") item.questions = [{ kind, id: "note", prompt: "Add a note" }];
+    const { controller: queue, launch } = controller([item]);
+    const harness = createHarness(process.cwd(), { mode: "rpc" });
+    harness.ctx.hasUI = true;
+    harness.selectQueue.push("Decline / Stop waiting");
+    expect(await queue.pump(harness.ctx)).toMatchObject({ status: "started" });
+    expect(launch.mock.calls[0]?.[1]).toContain("none — the operator declined");
+    if (kind === "text") expect(harness.selectCalls[0]?.options).toEqual(["Type response", "Decline / Stop waiting"]);
+  });
+
+  it.each(["\x1b", "\x03"])("postpones from text entry on %j", async (key) => {
+    const item = handoff("text", { questions: [{ kind: "text", id: "note", prompt: "Note" }] });
+    const { controller: queue, launch } = controller([item]);
+    const harness = createHarness();
+    harness.customInputQueue.push("\r", key);
+    expect(await queue.pump(harness.ctx)).toMatchObject({ status: "postponed" });
+    expect(launch).not.toHaveBeenCalled();
   });
 
   it("validates explicit noninteractive answers without mounting UI", async () => {
@@ -307,7 +335,7 @@ describe("workflow operator handoff controller", () => {
     harness.setStreaming(false);
     harness.ctx.ui.custom = custom;
     harness.customInputQueue.push("\r");
-    await expect(queue.pump(harness.ctx)).resolves.toMatchObject({
+    await expect(queue.pump(harness.ctx, { runId: item.runId })).resolves.toMatchObject({
       status: "started",
       sourceRunId: item.runId,
     });
@@ -340,7 +368,7 @@ describe("workflow operator handoff controller", () => {
 
     // An explicit /workflows still opens the same handoff with its questions.
     harness.customInputQueue.push("\r");
-    await expect(queue.pump(harness.ctx)).resolves.toMatchObject({
+    await expect(queue.pump(harness.ctx, { runId: item.runId })).resolves.toMatchObject({
       status: "started",
       sourceRunId: item.runId,
     });

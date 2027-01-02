@@ -397,7 +397,9 @@ ${authoring[0] ?? ""}
       expect(row, axis).toMatch(/\| Unbounded\s*\|/u);
     }
     expect(policy).toContain("No multiplication by turns");
-    expect(policy).toContain("one wall-clock deadline per physical child attempt");
+    expect(policy).toContain("one active deadline per attempt");
+    expect(policy).toContain("Live questions pause it");
+    expect(policy).toContain("operatorWaitTimeoutMs");
     expect(manual).not.toMatch(/24-hour (?:emergency|new-child)|1,000 turns per child attempt/u);
     expect(source("skills/locus-pi-workflow-create/SKILL.md")).not.toContain("10,000");
   });

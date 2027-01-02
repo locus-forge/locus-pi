@@ -13,15 +13,9 @@ import { errorMessage } from "../../../_shared/host/error-text.js";
  *    newer request evicts the current one, so concurrent asking children are
  *    serialized here, and a question evicted by the operator's own editor
  *    interaction is re-mounted instead of dropped.
- *  - Esc is an answer: "operator declined" travels back as ordinary text with
- *    any answers given before the refusal — the same contract the split-run
- *    handoff uses — never a hang, never a fabricated choice.
- *  - No UI is a CALL failure, not a string: when the parent cannot mount a
- *    question (`print`/`json`, no TUI), the tool fails the whole call through
- *    `failCall` with a named cause instead of returning an error sentence the
- *    model has been observed to talk past (the fabrication probe recorded in
- *    the 2026-07-22 direction entry). A timeout that auto-selects an option is
- *    equally out: this surface has no timeout at all.
+ *  - Esc immediately declines a live question. Only durable handoffs can postpone.
+ *  - Losing the UI or exceeding an explicit wait limit fails the call without
+ *    inventing an answer for the operator.
  */
 
 import type { ExtensionContext } from "../../../_shared/host/pi-api.js";
@@ -76,8 +70,7 @@ export interface WorkflowAskToolDeps {
   ctx: ExtensionContext;
   /** Who is asking, in the operator's terms: workflow run, agent, stage. */
   contextText: string;
-  /** The operator wait has begun. The call's deadline is wall clock and keeps
-   *  running: one clock, and the bridge records how long the wait was. */
+  /** Pause active-time deadlines while queued or waiting for the operator. */
   onWaitStart: () => void;
   /** The wait is over (answered, declined, or failed). */
   onWaitEnd: () => void;
@@ -260,6 +253,7 @@ async function walkQuestions(
     let result: OperatorQuestionResult;
     try {
       result = await requestQuestion(deps.ctx, spec, { signal });
+      if (signal.aborted) return errorText("Operator wait aborted.");
     } catch (error) {
       if (isStaleInlineOperatorInteractionError(error)) {
         // Evicted by the operator's own editor interaction. The question is not
@@ -273,7 +267,7 @@ async function walkQuestions(
       deps.failCall(WORKFLOW_ASK_NO_UI_MESSAGE, "ask-unavailable");
       return errorText(WORKFLOW_ASK_NO_UI_MESSAGE);
     }
-    if (result.status === "cancelled") {
+    if (result.status === "cancelled" || result.status === "declined") {
       declined = true;
       break;
     }
