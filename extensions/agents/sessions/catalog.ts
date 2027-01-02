@@ -1,18 +1,78 @@
 import { errorMessage } from "../../_shared/host/error-text.js";
+import { statSync } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { getAgentDir, SessionManager, type SessionInfo } from "@earendil-works/pi-coding-agent";
 import { getSessionId, type ExtensionContext } from "../../_shared/host/pi-api.js";
 import { sortSessions } from "./model.js";
-import type { SessionBrowserContext, SessionCatalogEntry, SessionCatalogProgress } from "./types.js";
+import type {
+  SessionBrowserContext,
+  SessionBrowserScope,
+  SessionCatalogEntry,
+  SessionCatalogProgress,
+} from "./types.js";
 
 const HEADER_PROBE_BYTES = 64 * 1024;
 const STAT_CONCURRENCY = 8;
+const MAX_GIT_ROOT_WALK_DEPTH = 64;
 
 export interface ResolvedSessionDirectory {
   readonly cwd: string;
   readonly sessionDir: string;
   readonly isCustomSessionDir: boolean;
+  readonly gitRoot?: string;
+  readonly gitRootSessionDir?: string;
+}
+
+/**
+ * Walk ancestor directories without spawning git to locate the nearest enclosing Git root
+ * (`.git` directory or `.git` worktree/submodule file).
+ */
+export function findGitRoot(startDir: string): string | undefined {
+  let current = path.resolve(startDir);
+  for (let depth = 0; depth <= MAX_GIT_ROOT_WALK_DEPTH; depth++) {
+    try {
+      const stats = statSync(path.join(current, ".git"));
+      if (stats.isDirectory() || stats.isFile()) return current;
+    } catch {
+      // Missing or inaccessible `.git` at this level; continue walking ancestors.
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve an alternate parent Git-root scope only when distinct from the active `cwd` and session directory.
+ */
+export function resolveAlternateGitRoot(
+  context: SessionBrowserContext,
+  agentDir?: string,
+): { readonly gitRoot: string; readonly gitRootSessionDir: string } | undefined {
+  if (context.gitRoot === undefined || context.gitRootSessionDir === undefined) return undefined;
+  const cwd = path.resolve(context.cwd);
+  const gitRoot = path.resolve(context.gitRoot);
+  if (gitRoot === cwd) return undefined;
+  const activeSessionDir = context.sessionDir
+    ? path.resolve(context.sessionDir)
+    : getDefaultSessionDirPath(cwd, agentDir);
+  const gitRootSessionDir = path.resolve(context.gitRootSessionDir);
+  if (gitRootSessionDir === activeSessionDir) return undefined;
+  return { gitRoot, gitRootSessionDir };
+}
+
+/** Project a `SessionBrowserContext` onto the requested scope without widening default `"cwd"` behavior. */
+export function resolveScopedBrowserContext(
+  context: SessionBrowserContext,
+  scope: SessionBrowserScope,
+  agentDir?: string,
+): SessionBrowserContext {
+  if (scope !== "git-root") return context;
+  const alternate = resolveAlternateGitRoot(context, agentDir);
+  if (alternate === undefined) return context;
+  return { ...context, cwd: alternate.gitRoot, sessionDir: alternate.gitRootSessionDir };
 }
 
 /**
@@ -40,6 +100,15 @@ export function resolveSessionDirectory(
   const reportedDir = ctx.sessionManager?.getSessionDir?.()?.trim();
   const sessionDir = reportedDir ? path.resolve(reportedDir) : defaultDir;
   const isCustomSessionDir = path.resolve(sessionDir) !== path.resolve(defaultDir);
+  if (!isCustomSessionDir) {
+    const gitRoot = findGitRoot(cwd);
+    if (gitRoot !== undefined && gitRoot !== cwd) {
+      const gitRootSessionDir = getDefaultSessionDirPath(gitRoot, agentDir);
+      if (path.resolve(gitRootSessionDir) !== sessionDir) {
+        return { cwd, sessionDir, isCustomSessionDir, gitRoot, gitRootSessionDir };
+      }
+    }
+  }
   return { cwd, sessionDir, isCustomSessionDir };
 }
 
@@ -56,6 +125,8 @@ export function buildSessionBrowserContext(
   return {
     cwd: resolved.cwd,
     sessionDir: resolved.sessionDir,
+    ...(resolved.gitRoot !== undefined ? { gitRoot: resolved.gitRoot } : {}),
+    ...(resolved.gitRootSessionDir !== undefined ? { gitRootSessionDir: resolved.gitRootSessionDir } : {}),
     ...(currentSessionId !== undefined ? { currentSessionId } : {}),
     ...(currentSessionFile !== undefined ? { currentSessionFile } : {}),
     canResume: options.canResume,
