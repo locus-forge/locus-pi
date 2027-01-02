@@ -215,3 +215,89 @@ it("keeps source rules neutral and does not turn an agent error into a returned 
       .every((edge) => !edge.dataset.status),
   ).toBe(true);
 });
+
+it("opens the failing or active parallel branch by default in inspector while keeping sequential loops on the latest round", async () => {
+  // Include an awaitOperator branch so projection uses runOverview (one card owning multiple parallel visits).
+  const mappedParallel = `export default async function run(dsl, gate) {
+    if (gate) await dsl.awaitOperator("pause");
+    await dsl.parallel(["a", "b"].map((item) => () => dsl.agent(item, { label: "worker", title: "Worker" })));
+  }`;
+  const run = runFixture(mappedParallel, "browser-par-fail");
+  run.log("group_start", { groupId: "g1", groupKind: "parallel", groupTotal: 2 });
+  run.log("agent_start", { callId: "c1", label: "worker", groupId: "g1", groupKind: "parallel", slotKey: "w1" });
+  run.log("agent_start", { callId: "c2", label: "worker", groupId: "g1", groupKind: "parallel", slotKey: "w2" });
+  run.log("error", {
+    callId: "c1",
+    label: "worker",
+    groupId: "g1",
+    groupKind: "parallel",
+    message: "branch 1 crashed",
+  });
+  // Mid-run: iter 1 failed, iter 2 still running -> clicking card defaults to active iter 2.
+  const midDom = await browser(projectWorkflowRun(run.input), "offline");
+  const midCard = midDom.get("map").children.find((el) => el.dataset.kind === "agent")!;
+  expect(midCard.dataset.status).toBe("running");
+  midCard.onclick!();
+  expect(
+    midDom
+      .get("body")
+      .all()
+      .find((el) => el.textContent === "iter 2")?.attrs["aria-pressed"],
+  ).toBe("true");
+
+  // Settled: iter 1 failed, iter 2 completed -> card is failed and clicking defaults to failing iter 1!
+  run.end("c2", conversation("ok branch") + jsonl(assistant("a", "u")), {
+    label: "worker",
+    groupId: "g1",
+    groupKind: "parallel",
+    slotKey: "w2",
+  });
+  run.log("group_end", {
+    groupId: "g1",
+    groupKind: "parallel",
+    groupTotal: 2,
+    groupCompleted: 1,
+    groupFailed: 1,
+    status: "failed",
+  });
+  run.settle("failed");
+  const state = projectWorkflowRunWithExcerpts(run.input).state;
+  expect(state.runOverview).toBeDefined();
+  const { get } = await browser(state, "offline");
+  const card = get("map").children.find((el) => el.dataset.kind === "agent")!;
+  expect(card.dataset.status).toBe("failed");
+  card.onclick!();
+  const body = () => get("body").all();
+  expect(body().find((el) => el.textContent === "iter 1")?.attrs["aria-pressed"]).toBe("true");
+  expect(body().find((el) => el.textContent === "iter 2")?.attrs["aria-pressed"]).toBe("false");
+  expect(body().some((el) => el.textContent.includes("branch 1 crashed"))).toBe(true);
+  // Explicit tab switch to iter 2 stays on iter 2.
+  body().find((el) => el.textContent === "iter 2")!.onclick!();
+  expect(body().find((el) => el.textContent === "iter 2")?.attrs["aria-pressed"]).toBe("true");
+  expect(body().some((el) => el.textContent.includes("branch 1 crashed"))).toBe(false);
+
+  // Ordinary sequential loop retry (round 1 failed, round 2 completed): defaults to Round 2 (latest)!
+  const seqLoop = `export default async function run(dsl, gate) {
+    if (gate) await dsl.awaitOperator("pause");
+    for (let r = 0; r < 2; r++) {
+      await dsl.agent("retry", { label: "worker", title: "Worker" });
+    }
+  }`;
+  const seqRun = runFixture(seqLoop, "browser-seq-retry");
+  seqRun.log("agent_start", { callId: "s1", label: "worker", slotKey: "worker" });
+  seqRun.log("error", { callId: "s1", label: "worker", message: "round 1 failed" });
+  seqRun.log("agent_start", { callId: "s2", label: "worker", slotKey: "worker" });
+  seqRun.end("s2", conversation("round 2 ok") + jsonl(assistant("a", "u")), {
+    label: "worker",
+    slotKey: "worker",
+    round: 2,
+  });
+  seqRun.settle("completed");
+  const seqDom = await browser(projectWorkflowRunWithExcerpts(seqRun.input).state, "offline");
+  const seqCard = seqDom.get("map").children.find((el) => el.dataset.kind === "agent")!;
+  expect(seqCard.dataset.status).toBe("completed");
+  seqCard.onclick!();
+  const seqBody = seqDom.get("body").all();
+  expect(seqBody.find((el) => el.textContent === "Round 2")?.attrs["aria-pressed"]).toBe("true");
+  expect(seqBody.find((el) => el.textContent === "Round 1")?.attrs["aria-pressed"]).toBe("false");
+});

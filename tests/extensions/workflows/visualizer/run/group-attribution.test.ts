@@ -212,3 +212,182 @@ it("keeps an unrelated concurrent call outside a group that skipped its matching
   run.settle("failed");
   checkAttribution("failed");
 });
+
+it("aggregates mapped parallel branch failures by severity while preserving sequential loop retry semantics", () => {
+  const mappedParallelSource = `export default async function run(dsl) {
+    await dsl.parallel(["a", "b"].map((item) => () => dsl.agent(item, { label: "worker", title: "Worker" })));
+  }`;
+
+  // 1. Mapped parallel: iter 1 fails, iter 2 completes -> node.status must be failed (never green!).
+  const failedFirst = runFixture(mappedParallelSource, "mapped-par-fail-first");
+  failedFirst.log("group_start", { groupId: "g1", groupKind: "parallel", groupTotal: 2 });
+  failedFirst.log("agent_start", {
+    callId: "c1",
+    label: "worker",
+    groupId: "g1",
+    groupKind: "parallel",
+    slotKey: "w1",
+  });
+  failedFirst.log("agent_start", {
+    callId: "c2",
+    label: "worker",
+    groupId: "g1",
+    groupKind: "parallel",
+    slotKey: "w2",
+  });
+  failedFirst.log("agent_end", {
+    callId: "c1",
+    label: "worker",
+    groupId: "g1",
+    groupKind: "parallel",
+    slotKey: "w1",
+    status: "failed",
+  });
+  // While iter 2 is still running, severity priority keeps the node running.
+  const midState = projectWorkflowRun(failedFirst.input);
+  const midWorker = flattenGraph(midState.graph.nodes).find((n) => n.kind === "agent")!;
+  expect(midWorker.status).toBe("running");
+
+  failedFirst.log("agent_end", {
+    callId: "c2",
+    label: "worker",
+    groupId: "g1",
+    groupKind: "parallel",
+    slotKey: "w2",
+    status: "completed",
+  });
+  failedFirst.log("group_end", {
+    groupId: "g1",
+    groupKind: "parallel",
+    groupTotal: 2,
+    groupCompleted: 1,
+    groupFailed: 1,
+    status: "failed",
+  });
+  failedFirst.settle("failed");
+  const doneState = projectWorkflowRun(failedFirst.input);
+  const doneWorker = flattenGraph(doneState.graph.nodes).find((n) => n.kind === "agent")!;
+  expect(doneWorker.status).toBe("failed");
+
+  // 2. Severity priority order across parallel siblings: running > queued > failed > blocked > unavailable > cancelled > completed > replayed.
+  const checkSeverity = (name: string, statuses: string[], expected: string) => {
+    const run = runFixture(mappedParallelSource, name);
+    run.log("group_start", { groupId: "g1", groupKind: "parallel", groupTotal: statuses.length });
+    for (const [i, st] of statuses.entries()) {
+      const id = `c${i + 1}`;
+      if (st === "queued") {
+        run.log("agent_queued", { callId: id, label: "worker", groupId: "g1", groupKind: "parallel", slotKey: id });
+      } else if (st === "running") {
+        run.log("agent_start", { callId: id, label: "worker", groupId: "g1", groupKind: "parallel", slotKey: id });
+      } else if (st === "unavailable") {
+        run.log("agent_start", { callId: id, label: "worker", groupId: "g1", groupKind: "parallel", slotKey: id });
+      } else if (st === "replayed") {
+        run.log("agent_end", {
+          callId: id,
+          label: "worker",
+          groupId: "g1",
+          groupKind: "parallel",
+          slotKey: id,
+          status: "completed",
+          replayed: true,
+        });
+      } else {
+        run.log("agent_start", { callId: id, label: "worker", groupId: "g1", groupKind: "parallel", slotKey: id });
+        run.log("agent_end", {
+          callId: id,
+          label: "worker",
+          groupId: "g1",
+          groupKind: "parallel",
+          slotKey: id,
+          status: st,
+        });
+      }
+    }
+    if (!statuses.includes("running") && !statuses.includes("queued")) run.settle("failed");
+    const state = projectWorkflowRun(run.input);
+    expect(flattenGraph(state.graph.nodes).find((n) => n.kind === "agent")?.status).toBe(expected);
+  };
+  checkSeverity("sev-run-vs-q", ["queued", "running", "failed"], "running");
+  checkSeverity("sev-fail-vs-blocked", ["blocked", "failed", "completed"], "failed");
+  checkSeverity("sev-blocked-vs-unavail", ["unavailable", "blocked", "completed"], "blocked");
+  checkSeverity("sev-fail-vs-unavail", ["unavailable", "failed", "completed"], "failed");
+  checkSeverity("sev-unavail-vs-cancel", ["cancelled", "unavailable", "completed"], "unavailable");
+  checkSeverity("sev-cancel-vs-ok", ["cancelled", "completed"], "cancelled");
+  checkSeverity("sev-ok-vs-replay", ["replayed", "completed"], "completed");
+  checkSeverity("sev-all-replay", ["replayed", "replayed"], "replayed");
+
+  // 3. Repeated parallel batches inside a loop: latest batch determines status (round 1 fail -> round 2 all ok => completed).
+  const loopParallelSource = `export default async function run(dsl) {
+    for (let r = 1; r <= 2; r += 1) {
+      await dsl.parallel(["a", "b"].map((item) => () => dsl.agent(item, { label: "worker", title: "Worker" })));
+    }
+  }`;
+  const loopPar = runFixture(loopParallelSource, "loop-mapped-par");
+  loopPar.log("group_start", { groupId: "g1", groupKind: "parallel", groupTotal: 2 });
+  loopPar.log("agent_start", { callId: "r1-1", label: "worker", groupId: "g1", groupKind: "parallel", slotKey: "w1" });
+  loopPar.log("agent_end", {
+    callId: "r1-1",
+    label: "worker",
+    groupId: "g1",
+    groupKind: "parallel",
+    slotKey: "w1",
+    status: "failed",
+  });
+  loopPar.log("agent_start", { callId: "r1-2", label: "worker", groupId: "g1", groupKind: "parallel", slotKey: "w2" });
+  loopPar.log("agent_end", {
+    callId: "r1-2",
+    label: "worker",
+    groupId: "g1",
+    groupKind: "parallel",
+    slotKey: "w2",
+    status: "completed",
+  });
+  loopPar.log("group_end", {
+    groupId: "g1",
+    groupKind: "parallel",
+    groupTotal: 2,
+    groupCompleted: 1,
+    groupFailed: 1,
+    status: "failed",
+  });
+  loopPar.log("group_start", { groupId: "g2", groupKind: "parallel", groupTotal: 2 });
+  for (const id of ["r2-1", "r2-2"]) {
+    loopPar.log("agent_start", { callId: id, label: "worker", groupId: "g2", groupKind: "parallel", slotKey: id });
+    loopPar.log("agent_end", {
+      callId: id,
+      label: "worker",
+      groupId: "g2",
+      groupKind: "parallel",
+      slotKey: id,
+      status: "completed",
+    });
+  }
+  loopPar.log("group_end", {
+    groupId: "g2",
+    groupKind: "parallel",
+    groupTotal: 2,
+    groupCompleted: 2,
+    groupFailed: 0,
+    status: "completed",
+  });
+  loopPar.settle("completed");
+  expect(flattenGraph(projectWorkflowRun(loopPar.input).graph.nodes).find((n) => n.kind === "agent")?.status).toBe(
+    "completed",
+  );
+
+  // 4. Ordinary sequential loop retry: round 1 fails, round 2 completes -> still completed!
+  const seqLoopSource = `export default async function run(dsl) {
+    for (let r = 1; r <= 2; r += 1) {
+      await dsl.agent("retry", { label: "worker", title: "Worker" });
+    }
+  }`;
+  const seqLoop = runFixture(seqLoopSource, "seq-loop-retry");
+  seqLoop.log("agent_start", { callId: "s1", label: "worker", slotKey: "worker" });
+  seqLoop.log("agent_end", { callId: "s1", label: "worker", slotKey: "worker", status: "failed", round: 1 });
+  seqLoop.log("agent_start", { callId: "s2", label: "worker", slotKey: "worker" });
+  seqLoop.log("agent_end", { callId: "s2", label: "worker", slotKey: "worker", status: "completed", round: 2 });
+  seqLoop.settle("completed");
+  expect(flattenGraph(projectWorkflowRun(seqLoop.input).graph.nodes).find((n) => n.kind === "agent")?.status).toBe(
+    "completed",
+  );
+});
