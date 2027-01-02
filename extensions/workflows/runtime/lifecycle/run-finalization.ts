@@ -175,6 +175,8 @@ export interface WorkflowRunFinalizationPorts {
    * child inherits its root's lease and must neither fence-check nor release it.
    */
   readonly ownedRootLease: () => WorkflowRootLease | undefined;
+  /** When active branches did not drain within the crash grace window, retain the lease. */
+  readonly retainLeaseReason?: () => string | undefined;
   /** Final-output lease owned only by the root; released before the workspace lease. */
   /** The source-handoff claim this launch consumed, when it consumed one. */
   readonly operatorHandoffClaim?: WorkflowHandoffClaimLease;
@@ -457,27 +459,32 @@ export function createWorkflowRunFinalizer(
     // run report/result envelope so a release failure becomes terminal evidence
     // instead of escaping after a persisted success.
     if (ownedRootLease !== undefined && !workspaceLeaseReleased) {
-      try {
-        releaseWorkflowRootLease(ownedRootLease);
-        workspaceLeaseReleased = true;
-      } catch (error) {
-        const message = `Workflow workspace lease release failed: ${error instanceof Error ? error.message : String(error)}`;
+      let leaseError = ports.retainLeaseReason?.();
+      if (leaseError === undefined) {
+        try {
+          releaseWorkflowRootLease(ownedRootLease);
+          workspaceLeaseReleased = true;
+        } catch (error) {
+          leaseError = `Workflow workspace lease release failed: ${error instanceof Error ? error.message : String(error)}`;
+          workspaceLeaseReleased = true;
+        }
+      }
+      if (leaseError !== undefined) {
         const leaseFailure: WorkflowJournalLine = {
           ts: new Date().toISOString(),
           runId,
           kind: "error",
           source: "runtime",
-          message,
+          message: leaseError,
         };
         journal.write(leaseFailure);
-        finalizationErrors.push(workflowFinalizationError("lease-release", message));
-        workspaceLeaseReleased = true;
+        finalizationErrors.push(workflowFinalizationError("lease-release", leaseError));
         enrichedFields = withFailureDiagnostic(
           {
             ...enrichedFields,
             ok: false,
             disposition: { status: "failed" },
-            error: enrichedFields.error ?? message,
+            error: enrichedFields.error ?? leaseError,
             journal: [...enrichedFields.journal, leaseFailure],
           },
           artifactStore,

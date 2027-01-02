@@ -111,6 +111,7 @@ describe("extension layer checker negative rules", () => {
       "runtime/lifecycle/run-snapshot",
       "runtime/lifecycle/run-resume",
       "runtime/lifecycle/run-admission",
+      "runtime/lifecycle/host-crash-guard",
       "runtime/workflow-live",
     ];
     const root = await extensionFixture();
@@ -255,6 +256,15 @@ describe("extension layer checker negative rules", () => {
     );
 
     await expectClean(root);
+  });
+
+  it("rejects feature imports from nested read-only owner git-read-policy", async () => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, "extensions/_shared/agent-runtime/read-only/git-read-policy.ts"),
+      '\nimport "../../../workflows/index.js";\n',
+    );
+    await expectRule(root, "rule 1 (no upward import)");
   });
 
   it("keeps the sessions pure presentation model free of host filesystem builtins", async () => {

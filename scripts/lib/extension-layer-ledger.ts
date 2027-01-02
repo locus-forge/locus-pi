@@ -79,6 +79,7 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
     "ui/live-transcript",
     "agent-names",
     "agent-read-only-policy",
+    "read-only/git-read-policy",
     "agent-runner",
     "agent-sdk-host",
     "session/startup",
@@ -302,6 +303,13 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
     facade: WORKFLOW_READ_FACADE,
     reason:
       "the ordered admission reads the same persisted authority to decide which workspace a launch may write and then WRITES the launch binding a later resume trusts, so admitting a run from outside the feature would mint that authority around the facade.",
+  },
+  {
+    module: "extensions/workflows/runtime/lifecycle/host-crash-guard.ts",
+    owner: "extensions/workflows",
+    facade: WORKFLOW_READ_FACADE,
+    reason:
+      "out-of-band crash draining and lease retention belong to the workflow runner lifecycle; outside consumers only read workflow state through the facade.",
   },
   {
     module: "extensions/workflows/runtime/workflow-live.ts",
