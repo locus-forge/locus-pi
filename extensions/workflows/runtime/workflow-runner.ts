@@ -14,7 +14,7 @@ import { canonicalWorkflowJSON, normalizeWorkflowStructuredContract } from "./st
 import { assertDataflowWorkflowSource } from "../source/profiles/workflow-source-dataflow.js";
 import { readWorkflowStructuredCoverage } from "./lifecycle/run-resume.js";
 import { readAgentSdkHostVersion } from "../../_shared/agent-runtime/agent-sdk-host.js";
-import { runGuardedAgainstHostCrash } from "./lifecycle/host-crash-guard.js";
+import { runGuardedAgainstHostCrash, safeErrorMessage } from "./lifecycle/host-crash-guard.js";
 /**
  * workflow-runner.ts — Constrained script loader + executor (trusted-script loader).
  *
@@ -1112,7 +1112,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       },
     );
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     if (err instanceof WorkflowAgentExecutionError) {
       failedChildResult = err.result;
     }
@@ -1152,7 +1152,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
     verifyWorkflowScriptSnapshot(scriptIdentity);
     replayController?.assertComplete();
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     return failExecution(error);
   }
   return finishRun({

@@ -171,4 +171,60 @@ describe("workflow runner — exit draining and drain-time containment", () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 15_000);
+
+  it("drains and contains non-coercible Object.create(null) throws and detached rejections", async () => {
+    let drainReason: Error | undefined;
+    let undrained: [number, boolean] | undefined;
+    await expect(
+      runGuardedAgainstHostCrash(
+        () => {
+          throw Object.create(null);
+        },
+        {
+          drainGraceMs: 30,
+          drain: (error) => {
+            drainReason = error;
+            return new Promise(() => {});
+          },
+          onUndrained: (graceMs, outOfBand) => {
+            undrained = [graceMs, outOfBand];
+          },
+        },
+      ),
+    ).rejects.toBeDefined();
+    expect(drainReason?.message).toBe("[unprintable error]");
+    expect(undrained).toEqual([30, false]);
+
+    const root = mkdtempSync(path.join(os.tmpdir(), "wf-non-coercible-"));
+    try {
+      writeWorkflow(root, "sync-null-proto", `export default function () { throw Object.create(null); }\n`);
+      writeWorkflow(
+        root,
+        "detached-null-proto",
+        `export default async () => { Promise.reject(Object.create(null)); await new Promise((r) => setTimeout(r, 30)); return "ok"; }\n`,
+      );
+      const h = createHarness(root);
+      const syncRes = await runWorkflowScript({
+        pi: h.pi,
+        ctx: h.ctx,
+        signal: new AbortController().signal,
+        name: "sync-null-proto",
+      });
+      expect(syncRes.ok).toBe(false);
+      expect(syncRes.disposition?.status).toBe("failed");
+      expect(syncRes.error).toBe("[unprintable error]");
+
+      const detachedRes = await runWorkflowScript({
+        pi: h.pi,
+        ctx: h.ctx,
+        signal: new AbortController().signal,
+        name: "detached-null-proto",
+      });
+      expect(detachedRes.ok).toBe(false);
+      expect(detachedRes.disposition?.status).toBe("failed");
+      expect(detachedRes.error).toContain("[unprintable error]");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

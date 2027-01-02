@@ -58,6 +58,21 @@ export async function awaitBoundedDrain(
   return settled;
 }
 
+export function safeErrorMessage(error: unknown): string {
+  try {
+    if (error instanceof Error) return typeof error.message === "string" ? error.message : String(error.message);
+    return String(error);
+  } catch {
+    return "[unprintable error]";
+  }
+}
+
+function toSafeError(error: unknown, prefix = ""): Error {
+  if (error instanceof Error) return error;
+  const text = safeErrorMessage(error);
+  return new Error(prefix === "" ? text : `${prefix}${text}`);
+}
+
 export async function runGuardedAgainstHostCrash<T>(
   run: () => Promise<T>,
   options: HostCrashGuardOptions = {},
@@ -66,8 +81,7 @@ export async function runGuardedAgainstHostCrash<T>(
   let sink!: (error: unknown) => void;
   const fatal = new Promise<Error>((resolve) => {
     sink = (error: unknown) => {
-      const normalized =
-        error instanceof Error ? error : new Error(`workflow run failed out-of-band: ${String(error)}`);
+      const normalized = toSafeError(error, "workflow run failed out-of-band: ");
       firstFatal ??= normalized;
       resolve(normalized);
     };
@@ -101,9 +115,7 @@ export async function runGuardedAgainstHostCrash<T>(
       if (options.drain !== undefined) {
         const drainReason = raceWinner.outcome.ok
           ? new Error("workflow entry has settled")
-          : raceWinner.outcome.error instanceof Error
-            ? raceWinner.outcome.error
-            : new Error(String(raceWinner.outcome.error));
+          : toSafeError(raceWinner.outcome.error);
         const drained = await awaitBoundedDrain(() => options.drain!(drainReason), graceMs);
         if (!drained) options.onUndrained?.(graceMs, false);
       }

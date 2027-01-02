@@ -222,8 +222,10 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
       finalOk = false;
       disposition = { status: "failed" };
       journal.push(recordErrorLine(releaseError, true));
-      report = writeRunReport("failed", finalError);
-      if (!report.ok) journal.push(recordErrorLine(`Fusion run report was not written: ${report.message}`, true));
+      if (!resultPersistence.ok) {
+        appendFinalError(resultPersistence.message);
+        journal.push(recordErrorLine(resultPersistence.message, true));
+      }
       resultPersistence = writeWorkflowResultJson(runDir, {
         ...resultPayload,
         ok: false,
@@ -232,12 +234,16 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
         journal,
       });
       if (!resultPersistence.ok) {
+        appendFinalError(resultPersistence.message);
+        journal.push(recordErrorLine(resultPersistence.message, true));
         try {
           removeWorkflowRunFile(runDir, workflowResultFile(runDir));
         } catch {
           // Best-effort confined cleanup so a stale completed receipt cannot survive a failed rewrite.
         }
       }
+      report = writeRunReport("failed", finalError);
+      if (!report.ok) journal.push(recordErrorLine(`Fusion run report was not written: ${report.message}`, true));
     } else if (!resultPersistence.ok) {
       appendFinalError(resultPersistence.message);
       finalOk = false;

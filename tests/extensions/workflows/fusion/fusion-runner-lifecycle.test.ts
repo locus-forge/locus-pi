@@ -240,6 +240,7 @@ describe("direct Fusion runner lifecycle", () => {
         { provider: "test", id: "judge" },
       ],
     });
+    const reportSpy = vi.spyOn(runReportModule, "writeWorkflowRunReport");
     const originalWriteResultJson = resultModule.writeWorkflowResultJson;
     let writeCount = 0;
     vi.spyOn(resultModule, "writeWorkflowResultJson").mockImplementation((runDir, payload) => {
@@ -275,6 +276,11 @@ describe("direct Fusion runner lifecycle", () => {
     expect(result.ok).toBe(false);
     expect(result.disposition.status).toBe("failed");
     expect(result.resultPersistence.ok).toBe(false);
+    expect(result.error).toContain("lease unlock failed");
+    expect(result.error).toContain("disk full");
+    expect(reportSpy).toHaveBeenCalledTimes(2);
+    expect(reportSpy.mock.calls[1]?.[0].error).toContain("lease unlock failed");
+    expect(reportSpy.mock.calls[1]?.[0].error).toContain("disk full");
     expect(existsSync(path.join(result.runDir, "runtime", "result.json"))).toBe(false);
   });
 
