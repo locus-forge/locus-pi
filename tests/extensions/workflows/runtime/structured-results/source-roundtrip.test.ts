@@ -301,14 +301,27 @@ const workflow = (declaration: string, callback: string) => `${declaration}
 export default async function run({agent, input, items}) { const check = ${callback}; await agent('inspect', {schema:{type:'string'}}); return check(input); }`;
 describe("conservative v4 closure coverage, separate from legacy source grammar", () => {
   it.each([
-    ["catch(error){return [error.message];}", false],
-    ['catch(error){return ["invalid"];}', false],
+    ["catch(error){return [error.message];}", true],
+    ['catch(error){return ["invalid"];}', true],
     ['catch(value){return ["invalid"];}', true],
     ['catch{return ["invalid"];}', true],
-  ])("keeps current legacy catch proof separate from dataflow: %s", (caught, covered) => {
+    ["catch(error){return error();}", false],
+    ["catch(error){} return error.message;", false],
+  ])("scopes caught values in both legacy and dataflow replay: %s", (caught, covered) => {
     const legacy = `function read(value){try {return JSON.parse(value);} ${caught}} export default function run({log},input){return read(input);}`;
     expect(assessWorkflowStructuredReplayCoverage(legacy)).toBe(covered);
-    expect(assessWorkflowStructuredReplayCoverage('export const meta={profile:"dataflow-v1"};' + legacy)).toBe(true);
+    expect(assessWorkflowStructuredReplayCoverage('export const meta={profile:"dataflow-v1"};' + legacy)).toBe(covered);
+  });
+  it.each([
+    "class Local {}",
+    "const Local=class {};",
+    "const Local=class { static map=fn=>[fn]; };",
+    "function* later(){}",
+    "const later=function*(){};",
+  ])("refuses classes and generators even outside an agent call: %s", (declaration) => {
+    expect(
+      assessWorkflowStructuredReplayCoverage(`export default function run(dsl,input){${declaration}return input;}`),
+    ).toBe(false);
   });
   it.each([
     workflow("", 'value => value === input ? [] : ["Wrong input id"]'),

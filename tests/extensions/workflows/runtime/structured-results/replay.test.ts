@@ -88,6 +88,21 @@ describe("immutable committed v4 replay on existing record owner", () => {
       });
     }
   });
+  it("keeps legacy full-source keys and receipts usable only on the same source", async () => {
+    const options = { label: "one", schema: { type: "string" } };
+    const first = await structuredSdk(options, [rawTurn(['{"value":"known"}'])]);
+    expect(first.error).toBeUndefined();
+    const identity = {
+      sha256: "a".repeat(64),
+      covered: true,
+      inputSha256: "c".repeat(64),
+      prefixIdentities: new Map([["one", "new prefix"]]),
+    };
+    const same = await resume(first.replayRecord, options, identity);
+    expect(same).toMatchObject({ value: "known", calls: 0 });
+    const changed = await resume(first.replayRecord, options, { ...identity, sha256: "b".repeat(64) });
+    expect(changed.error).toMatchObject({ message: expect.stringContaining("replay-contract-failure") });
+  });
   it.each(["codex-responses-v1", "codex-responses-v2"])(
     "refuses unproven old observer receipt %s",
     async (revision) => {

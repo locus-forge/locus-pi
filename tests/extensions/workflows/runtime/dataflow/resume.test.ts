@@ -162,11 +162,9 @@ describe("full retained source fence before dataflow effects", () => {
     expect(next.replay.replayedCalls).toBe(1);
   });
   it.each([
-    (value: string) => value + "\n// changed comment",
-    (value: string) => value.replace('"Review: "', '"Changed: "'),
     (value: string) => value.replace('profile:"dataflow-v1"', 'profile:"legacy"'),
     (value: string) => value.replace('profile:"dataflow-v1"', 'name:"removed-profile"'),
-  ])("refuses helper, comment and profile edits before workflow code or child start", async (edit) => {
+  ])("refuses profile edits before workflow code or child start", async (edit) => {
     const root = temporaryProject();
     writeWorkflow(root, "dataflow", workflow);
     const first = await runWorkflow(root, "dataflow", { input: "Task", workspaceDir: "same" });
@@ -293,7 +291,7 @@ export default async function run(dsl,input) { await dsl.agent(input.text,{label
 });
 
 describe("typed operator continuation authority", () => {
-  it.each(["ordinary", "retried"])(
+  it.each(["ordinary", "retried", "repaired"])(
     "preserves JSON, answer and child completion across %s handoff ancestry",
     async (mode) => {
       const root = temporaryProject();
@@ -309,7 +307,7 @@ describe("typed operator continuation authority", () => {
         "typed",
         `export const meta = {profile:"dataflow-v1",inputSchema:{type:"object",properties:{id:{type:"string"}},required:["id"],additionalProperties:false}};
 export default async function run(dsl,input,context) {
-  await dsl.invokeWorkflow({name:"handoff-child",key:"unit",keys:["unit"],inputValue:"original"});
+  ${mode === "repaired" ? "" : 'await dsl.invokeWorkflow({name:"handoff-child",key:"unit",keys:["unit"],inputValue:"original"});'}
   if (context === undefined) {
     const intent = dsl.publishArtifact("intent.md","intent");
     dsl.awaitOperator({reason:"decision",operatorHandoff:{title:"Decision",questions:[{kind:"select",id:"decision",prompt:"Choose",options:[{label:"Proceed"}],recommended:"Proceed",allowCustom:true}],continuationArtifactRefs:[intent]}});
@@ -367,12 +365,17 @@ export default async function run(dsl,input,context) {
         operatorAnswer: answer,
       });
       expect(readFileSync(workflowLaunchBindingFile(first.runDir), "utf8")).toBe(originBytes);
+      if (mode === "repaired") {
+        const path = continued.scriptIdentity!.sourcePath;
+        writeFileSync(path, readFileSync(path, "utf8").replace('agent("after-handoff"', 'agent("repaired"'));
+      }
       for (const source of [continued, await runWorkflowScript({ ...options, resumeFromRunId: continued.runId })]) {
         const resumed = await runWorkflowScript({ ...options, resumeFromRunId: source.runId });
         expect(resumed.ok, resumed.error).toBe(true);
         expect(resumed.result).toEqual(continued.result);
         expect(JSON.stringify(resumed.typedInput)).not.toContain(answer);
       }
+      if (mode === "repaired") return;
       expect(childCalls).toBe(1);
       const checkpoint = readdirSync(root, { recursive: true })
         .map(String)

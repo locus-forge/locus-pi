@@ -340,7 +340,7 @@ describe("npm public package boundary", () => {
       "schemas/extension-manifest.schema.json",
       "skills/",
     ]);
-    expect(packedPaths).toHaveLength(345);
+    expect(packedPaths).toHaveLength(346);
     for (const filename of [
       ...["center", "editor", "model"].map((name) => `extensions/agents/fleet/command-center/${name}.ts`),
       ...["chat", "session", "view"].map((name) => `extensions/agents/side-chat/${name}.ts`),
@@ -354,7 +354,7 @@ describe("npm public package boundary", () => {
       "extensions/workflows/source/provenance/query.ts",
       "extensions/_shared/agent-runtime/output-acceptance/agent-output-contract.ts",
       "extensions/_shared/agent-runtime/output-acceptance/agent-output-admission.ts",
-      ...["schema", "return", "receipt", "source-coverage", "types"].map(
+      ...["schema", "return", "receipt", "source-coverage", "prefix-identity", "types"].map(
         (name) => `extensions/workflows/runtime/structured-results/${name}.ts`,
       ),
       ...["budget", "scheduler", "state"].map((name) => `extensions/_shared/runtime/execution/execution-${name}.ts`),

@@ -49,6 +49,7 @@ import {
   readWorkflowCatalogSource,
   type WorkflowBrowserIntent,
 } from "../catalog/workflow-catalog.js";
+import { isOneShotCommandMode } from "../launch/launch-guard.js";
 import type { WorkflowCommandLauncher } from "../launch/workflow-command-launcher.js";
 import { handleWorkflowRunCommand } from "./run.js";
 import { createWorkflowDoctor } from "./skill-doctor/doctor.js";
@@ -94,7 +95,7 @@ export interface WorkflowCommandRouterDependencies {
   /** Open, answer, or advance the oldest actionable handoff for this session. */
   pumpCurrentHandoffs: (
     ctx: ExtensionCommandContext,
-    options?: { runId?: string; answer?: string },
+    options?: { runId?: string; answer?: string; decline?: boolean },
   ) => Promise<WorkflowHandoffPumpResult>;
   /** Latch the roots a later completion callback has to answer from. */
   rememberCompletionContext: (ctx: ExtensionCommandContext) => void;
@@ -348,29 +349,22 @@ export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommand
 
     const parsedContinue = parseContinueCommand(text);
     if (parsedContinue !== null) {
-      if (parsedContinue.runId === undefined) {
-        setOperatorWidget(
-          ctx,
-          "workflows",
-          workflowWarningBlock(
-            "Workflow continuation requires a source run id.",
-            "Retry: /workflows continue <runId> [--answer <text>]",
-          ),
-        );
+      const warning =
+        parsedContinue.runId === undefined || parsedContinue.invalidOptions
+          ? workflowWarningBlock(
+              parsedContinue.invalidOptions
+                ? "Use either --answer <text> or --decline."
+                : "Workflow continuation requires a source run id.",
+              "Retry: /workflows continue <runId> [--answer <text> | --decline]",
+            )
+          : parsedContinue.missingAnswer === true
+            ? workflowWarningBlock("Missing text after --answer.", "Retry: /workflows continue <runId> --answer <text>")
+            : undefined;
+      if (warning !== undefined) {
+        setOperatorWidget(ctx, "workflows", warning);
         return;
       }
-      if (parsedContinue.missingAnswer === true) {
-        setOperatorWidget(
-          ctx,
-          "workflows",
-          workflowWarningBlock("Missing text after --answer.", "Retry: /workflows continue <runId> --answer <text>"),
-        );
-        return;
-      }
-      const result = await pumpCurrentHandoffs(ctx, {
-        runId: parsedContinue.runId,
-        ...(parsedContinue.answer === undefined ? {} : { answer: parsedContinue.answer }),
-      });
+      const result = await pumpCurrentHandoffs(ctx, parsedContinue);
       if (result.status === "none") {
         setOperatorWidget(
           ctx,
@@ -383,6 +377,7 @@ export function registerWorkflowCommands(pi: ExtensionAPI, deps: WorkflowCommand
         return;
       }
       presentWorkflowHandoffPumpResult(ctx, result);
+      if (result.status === "started" && isOneShotCommandMode(ctx)) await commandLauncher.awaitActive();
       return;
     }
 

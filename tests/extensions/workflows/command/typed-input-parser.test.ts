@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRunCommand } from "../../../../extensions/workflows/command/command-parser.js";
+import { parseContinueCommand, parseRunCommand } from "../../../../extensions/workflows/command/command-parser.js";
 
 describe("typed slash input uses JSON syntax rather than shell quoting", () => {
   it.each([
@@ -40,4 +40,17 @@ describe("typed slash input uses JSON syntax rather than shell quoting", () => {
       });
     },
   );
+});
+
+it.each(["run npm test --watch", "use --force", "see --decline-later"])(
+  "preserves flags in a continuation answer: %s",
+  (answer) => {
+    expect(parseContinueCommand(`continue pending --answer ${answer}`)).toEqual({ runId: "pending", answer });
+  },
+);
+it("rejects a standalone decline flag combined with an answer", () => {
+  expect(parseContinueCommand("continue pending --answer yes --decline")).toEqual({
+    runId: "pending",
+    invalidOptions: true,
+  });
 });

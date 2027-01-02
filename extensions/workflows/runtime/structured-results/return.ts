@@ -37,6 +37,7 @@ export function createWorkflowStructuredCall(
   contract: WorkflowStructuredContract,
   identity?: WorkflowStructuredSourceIdentity,
   replayHostVersion?: () => Promise<string | undefined>,
+  prefixIdentity?: string,
 ): WorkflowStructuredCall {
   const ledger: AgentExecutionLedger = { toolCalls: 0, admittedToolCalls: 0, assistantTurns: 0, toolNames: new Set() };
   const { sourceIdentity, inputIdentity } = workflowStructuredSourceIdentities(identity);
@@ -317,6 +318,7 @@ export function createWorkflowStructuredCall(
         contract,
         schemaSha256,
         sourceIdentity,
+        prefixIdentity,
         inputIdentity,
         value: accepted.value,
         limits,
@@ -393,12 +395,18 @@ export function createWorkflowStructuredCall(
       accepted === undefined &&
       failed === undefined &&
       (ledger.deadline === undefined || Date.now() < ledger.deadline),
+    excludeOperatorWait(ms) {
+      startedAt += ms;
+      if (ledger.deadline !== undefined) ledger.deadline += ms;
+    },
     remainingTimeout: () => (ledger.deadline === undefined ? undefined : Math.max(0, ledger.deadline - Date.now())),
     async replay(receipt, text) {
       receipt = verifyWorkflowStructuredReceipt(receipt, text, {
+        allowPrefixIdentityMatch: identity?.allowEditedStructuredSuffix,
         contract,
         limits,
         sourceIdentity,
+        prefixIdentity,
         inputIdentity,
       });
       if (replayHostVersion === undefined || !supportsObservedOutputVersion(await replayHostVersion()))

@@ -30,6 +30,8 @@ export interface ParsedRunCommand {
 export interface ParsedContinueCommand {
   runId?: string;
   answer?: string;
+  decline?: boolean;
+  invalidOptions?: boolean;
   missingAnswer?: boolean;
 }
 
@@ -303,10 +305,11 @@ export function parseContinueCommand(text: string): ParsedContinueCommand | null
   if (match === null) return null;
   const runId = match[1];
   const tail = (match[2] ?? "").trim();
-  if (runId === undefined || runId === "") return {};
+  if (runId === undefined || runId.startsWith("--")) return {};
   if (tail === "") return { runId };
+  if (tail === "--decline") return { runId, decline: true };
   if (tail === "--answer") return { runId, missingAnswer: true };
-  if (!tail.startsWith("--answer ")) return { runId, missingAnswer: true };
+  if (!tail.startsWith("--answer ") || /\s--decline(?:\s|$)/.test(tail)) return { runId, invalidOptions: true };
   const answer = tail.slice("--answer ".length).trim();
   return answer === "" ? { runId, missingAnswer: true } : { runId, answer };
 }

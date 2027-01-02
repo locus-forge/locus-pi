@@ -4,6 +4,12 @@
  * under test belong to `source/workflow-source-bindings.ts`.
  */
 import { describe, expect, it } from "vitest";
+import { Lang, parse } from "@ast-grep/napi";
+import {
+  ownedStandardDslCall,
+  standardBindingOf,
+  standardLexicalBindings,
+} from "../../../../extensions/workflows/source/workflow-source-bindings.js";
 import { standardWorkflowSourceShapeErrors } from "../../../../extensions/workflows/tool/workflow-source-shape.js";
 
 function standardSource(run: string, declarations = ""): string {
@@ -158,5 +164,29 @@ describe("standard workflow source bindings and scopes", () => {
     ],
   ])("rejects trusted binding provenance violation: %s", (_label, text) => {
     expect(standardWorkflowSourceShapeErrors(text)).not.toEqual([]);
+  });
+});
+
+describe("lexical ownership of shadowed DSL calls", () => {
+  it.each([
+    "{class items {} items();}",
+    "const local=class items { static value=items(); };",
+    "{function* items(){} items();}",
+    "const local=function* items(){items();};",
+    "const local=function*(items){items();};",
+    "const local={method(items){items();}};",
+    "const local={method(){var items;items();}};",
+    "function* runLater(){var items;items();}",
+    "try{}catch(items){items();}",
+    "try{}catch({items}){items();}",
+  ])("resolves inner bindings without hiding the outer DSL call: %s", (body) => {
+    const root = parse(Lang.JavaScript, `export default function run({items}){ ${body} items(); }`).root();
+    const bindings = standardLexicalBindings(root, true);
+    const calls = root.findAll({ rule: { kind: "call_expression" } });
+    expect(calls).toHaveLength(2);
+    const [inner, outer] = calls.map((call) => standardBindingOf(call.field("function")!, bindings));
+    expect(inner).toBeDefined();
+    expect(inner?.bindingId).not.toBe(outer?.bindingId);
+    expect(calls.map((call) => ownedStandardDslCall(root, call))).toEqual([undefined, "items"]);
   });
 });

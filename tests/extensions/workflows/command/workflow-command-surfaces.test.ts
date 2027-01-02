@@ -737,7 +737,7 @@ describe("/workflows argument rejections", () => {
     const widget = await runCommand(wideHarness(makeRoot()), "continue");
 
     expect(widget).toContain("Workflow continuation requires a source run id.");
-    expect(widget).toContain("Retry: /workflows continue <runId> [--answer <text>]");
+    expect(widget).toContain("Retry: /workflows continue <runId> [--answer <text> | --decline]");
   });
 
   it("rejects --answer with no text after it", async () => {

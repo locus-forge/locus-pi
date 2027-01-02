@@ -2,10 +2,10 @@
 title: Agent results and output acceptance
 type: guide
 status: active
-updated: "2027-01-02T02:55:08Z"
+updated: "2027-01-02T03:01:03Z"
 source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "changes=L files=24"
+context: "changes=XL files=50"
 description: "Exact text, choices with optional public explanations, and immutable structured results."
 ---
 
@@ -326,7 +326,7 @@ No new global turn/tool/time defaults or durable restart clock is introduced; om
 axes remain unbounded. A new explicit run receives a new ledger and preserves earlier evidence.
 
 **Replay.** Only a committed v4 receipt replays: exact contract/dialect/schema digest,
-observer revision (`codex-responses-v3`), full source and caller-input identities, applied allowances, spent
+observer revision (`codex-responses-v3`), full source or [proven prefix](replay.md#continuing-a-repaired-workflow) and caller-input identities, applied allowances, spent
 counters, completed raw turn/call provenance, and schema validation outcome must
 agree. Changed closure source or caller inputs refuses reuse. Uncovered
 external callbacks/imports or non-replayable source cannot resume v4. The runner uses

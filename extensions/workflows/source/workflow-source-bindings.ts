@@ -1,25 +1,19 @@
-/**
- * source/workflow-source-bindings.ts — the lexical facts of one workflow
- * source: the grammar inventories it is read against, the names it declares,
- * the scopes those names are visible in, and the shapes a call or collection
- * expression spells.
- *
- * Every strict check needs the same answers — which DSL methods this source
- * destructured, which identifier a call actually names, where a binding
- * activates, which bindings a pattern introduces — and those answers depend on
- * nothing but the parsed node. Stating them once keeps the phase checker, the
- * provenance analysis and the permitted-use rules reading the same facts.
- *
- * This module reaches no verdict. It emits no diagnostic and holds no opinion
- * about whether a source is acceptable; a caller that dislikes a fact reported
- * here owns that decision.
- */
+/** Shared lexical facts for source checking, provenance, visualization and replay. */
 import type { SgNode } from "@ast-grep/napi";
 import {
   staticObjectKey,
   /** Named for the standard grammar this checker validates; the unwrapping itself is lexical. */
   unwrapParentheses as unwrapStandardParentheses,
 } from "./workflow-source-literals.js";
+
+const FUNCTION_SCOPES: readonly string[] = [
+  "arrow_function",
+  "function_declaration",
+  "function_expression",
+  "generator_function_declaration",
+  "generator_function",
+  "method_definition",
+];
 
 const STANDARD_EDGE_METHODS: ReadonlySet<string> = new Set(["agent", "invokeWorkflow"]);
 
@@ -91,29 +85,25 @@ export function standardLexicalBindings(root: SgNode, includeCatchParameters = f
     for (const name of names) bindings.push({ activationIndex, bindingId, name, shadowIndex, scopeId: scope.id() });
   };
 
-  for (const callable of [
-    ...root.findAll({ rule: { kind: "arrow_function" } }),
-    ...root.findAll({ rule: { kind: "function_declaration" } }),
-    ...root.findAll({ rule: { kind: "function_expression" } }),
-  ]) {
+  for (const callable of root.findAll({ rule: { any: FUNCTION_SCOPES.map((kind) => ({ kind })) } })) {
     const parameters = standardFunctionParameters(callable);
     add(boundStandardNames(parameters), callable, parameters?.id() ?? callable.id());
-    const name = callable.field("name")?.text();
-    if (name === undefined) continue;
-    add(
-      [name],
-      callable.kind() === "function_expression" ? callable : standardLexicalOwner(callable, root),
-      callable.id(),
-    );
+    // Method keys are properties. Only parameters and locals bind names in a method.
+    const name = callable.field("name");
+    if (!name || callable.kind() === "method_definition") continue;
+    const local = callable.kind() === "function_expression" || callable.kind() === "generator_function";
+    add([name.text()], local ? callable : standardLexicalOwner(callable, root), callable.id());
+  }
+  for (const node of root.findAll({ rule: { any: [{ kind: "class_declaration" }, { kind: "class" }] } })) {
+    const name = node.field("name");
+    if (!name) continue;
+    const scope = node.kind() === "class" ? node : standardLexicalOwner(node, root);
+    add([name.text()], scope, node.id(), node.range().end.index);
   }
 
   for (const declaration of root.findAll({ rule: { kind: "variable_declarator" } })) {
     const scope = standardLexicalOwner(declaration, root);
-    const functionScoped =
-      declaration
-        .ancestors()
-        .find((ancestor) => ["lexical_declaration", "variable_declaration"].includes(String(ancestor.kind())))
-        ?.kind() === "variable_declaration";
+    const functionScoped = declaration.parent()?.kind() === "variable_declaration";
     const activationIndex = functionScoped
       ? scope.range().start.index
       : (declaration.field("value")?.range().end.index ?? declaration.range().end.index);
@@ -148,12 +138,12 @@ export function standardBindingOf(
 }
 
 function standardLexicalOwner(node: SgNode, root: SgNode): SgNode {
-  if (node.ancestors().some((ancestor) => ancestor.kind() === "variable_declaration")) {
+  if (node.parent()?.kind() === "variable_declaration") {
     return (
       node
         .ancestors()
-        .find((ancestor) =>
-          ["arrow_function", "function_declaration", "function_expression"].includes(String(ancestor.kind())),
+        .find(
+          (ancestor) => FUNCTION_SCOPES.includes(String(ancestor.kind())) || ancestor.kind() === "class_static_block",
         ) ?? root
     );
   }
@@ -227,7 +217,7 @@ export function directStandardDslCall(callee: SgNode, bindings: ReadonlySet<stri
 
 /** Resolve a DSL call through the actual lexical parameter or direct destructure owner. */
 export function ownedStandardDslCall(root: SgNode, call: SgNode): StandardDslMethod | undefined {
-  const bindings = standardLexicalBindings(root);
+  const bindings = standardLexicalBindings(root, true);
   const functions = root.findAll({
     rule: { any: [{ kind: "function_declaration" }, { kind: "function_expression" }, { kind: "arrow_function" }] },
   });
@@ -375,7 +365,7 @@ export function isStandardBindingOccurrence(identifier: SgNode, includeCatchPara
             ? includeCatchParameters
               ? owner.field("parameter")
               : undefined
-            : ["arrow_function", "function_declaration", "function_expression"].includes(kind)
+            : FUNCTION_SCOPES.includes(kind)
               ? standardFunctionParameters(owner)
               : undefined;
     return standardPatternBindings(pattern ?? undefined).some((node) => node.id() === identifier.id());

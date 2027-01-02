@@ -137,10 +137,11 @@ export interface WorkflowAgentRequest {
   requireModelRole?: true;
   /** Runtime-owned resolved value. Workflow source cannot override it. */
   permissionMode?: PermissionMode;
-  /** Wall-clock fuse for this attempt; the bridge aborts the child when it expires. */
+  /** Active-time fuse for this attempt; the bridge aborts the child when it expires. */
   timeoutMs?: number;
-  /** Assistant turns this child attempt may take. Also the multiplier the SDK host
-   *  uses for its own child deadline, which is why it is a budget axis and not a detail. */
+  /** Optional limit for a live operator wait, in milliseconds. Requires ask: true. */
+  operatorWaitTimeoutMs?: number;
+  /** Assistant turns this attempt may take, independent of its timeout. */
   maxTurns?: number;
   label?: string;
   /** Human display only; not a callsite or replay identity. */
@@ -262,11 +263,13 @@ export interface WorkflowAgentOptions {
    */
   requireModelRole?: true;
   /**
-   * Wall-clock fuse for one child attempt, in milliseconds. `maxToolCalls` bounds
+   * Active-time fuse for one child attempt, in milliseconds. `maxToolCalls` bounds
    * tool usage and cannot end a stalled child. On expiry the child is aborted and
    * the call fails closed; it never resolves to a partial answer.
    */
   timeoutMs?: number;
+  /** Optional limit for a live operator wait, in milliseconds. Requires ask: true. */
+  operatorWaitTimeoutMs?: number;
   /**
    * SDK model cycles for one child attempt, including ordinary tool use and
    * output clarification. Positive safe integer, not a restart count. The
@@ -377,6 +380,12 @@ export function normalizeMaxToolCalls(maxToolCalls: number, field: string): numb
 export function normalizeTimeoutMs(timeoutMs: number): number {
   assertRepresentableTimeoutMs(timeoutMs, "agent timeoutMs");
   return timeoutMs;
+}
+
+export function validateOperatorWaitTimeout(timeout: unknown, ask: unknown): void {
+  if (ask !== true) throw new Error("agent operatorWaitTimeoutMs requires ask: true");
+  if (typeof timeout !== "number") throw new Error("agent operatorWaitTimeoutMs must be a positive safe integer");
+  assertRepresentableTimeoutMs(timeout, "agent operatorWaitTimeoutMs");
 }
 
 /** Refuse unrepresentable assistant-turn counts before spending on a child. */
@@ -615,6 +624,8 @@ export function workflowAgentDisplayName(req: WorkflowAgentRequest): string {
 }
 
 export interface WorkflowStructuredSourceIdentity {
+  prefixIdentities?: ReadonlyMap<string, string> | undefined;
+  allowEditedStructuredSuffix?: boolean | undefined;
   sha256: string;
   covered: boolean;
   inputSha256?: string;
@@ -629,6 +640,7 @@ export interface WorkflowStructuredCall {
   }): void;
   canRetry(): boolean;
   remainingTimeout(): number | undefined;
+  excludeOperatorWait(ms: number): void;
   replay(receipt: AgentStructuredReceipt, text: string): Promise<WorkflowJSONValue>;
   sourceIdentity: string | "unavailable";
   inputIdentity: string | "unavailable";

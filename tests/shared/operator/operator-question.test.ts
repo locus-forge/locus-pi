@@ -55,6 +55,22 @@ describe("operator question", () => {
     expect(harness.customRenderFrames[0]?.join("\n")).toContain("[INPUT] Workflow");
   });
 
+  it("validates decline labels and preserves cancellation in RPC text entry", async () => {
+    const harness = createHarness(process.cwd(), { mode: "rpc" });
+    harness.ctx.hasUI = true;
+    const spec = { question: "What next?", options: [], allowDecline: true, declineLabel: "End wait" };
+    await expect(requestOperatorQuestion(harness.ctx, { ...spec, declineLabel: "Type response" })).rejects.toThrow(
+      /decline label/,
+    );
+    await expect(requestOperatorQuestion(harness.ctx, { ...spec, options: [{ label: "End wait" }] })).rejects.toThrow(
+      /decline label/,
+    );
+    harness.selectQueue.push("End wait", "Type response");
+    harness.ctx.ui.input = vi.fn(async () => undefined) as never;
+    expect(await requestOperatorQuestion(harness.ctx, spec)).toEqual({ status: "declined" });
+    expect(await requestOperatorQuestion(harness.ctx, spec)).toEqual({ status: "cancelled" });
+  });
+
   it("uses native RPC input directly for a text-only question", async () => {
     const harness = createHarness(process.cwd(), { mode: "rpc" });
     harness.ctx.hasUI = true;
@@ -192,4 +208,19 @@ describe("operator question", () => {
     ).rejects.toThrow("rendered option labels must be unique");
     expect(harness.selectCalls).toEqual([]);
   });
+});
+
+it("uses an explicit custom label for text-only questions with a decline option", async () => {
+  const h = createHarness(process.cwd(), { mode: "rpc" });
+  h.ctx.hasUI = true;
+  h.selectQueue.push("Write back");
+  h.ctx.ui.input = vi.fn(async () => "hello") as never;
+  const result = await requestOperatorQuestion(h.ctx, {
+    question: "Reply?",
+    options: [],
+    allowDecline: true,
+    customLabel: " Write back ",
+  });
+  expect(h.selectCalls[0]?.options).toEqual(["Write back", "Decline / Stop waiting"]);
+  expect(result).toEqual({ status: "answered", kind: "custom", answer: "hello" });
 });

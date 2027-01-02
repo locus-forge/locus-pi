@@ -26,7 +26,7 @@ import { agentLiveStore, type AgentLiveExecutionHandle } from "../../../_shared/
 import { discoverAgentDefinitions } from "../../../_shared/agent-runtime/agents.js";
 import { loadModelRolesState } from "../../../_shared/model/model-settings.js";
 import { resolveLiveModelDisplay } from "../../../_shared/model/live-model-display.js";
-import { workflowSlotKey, WORKFLOW_SHAPED_TRANSPORT_REFUSAL } from "./contract.js";
+import { validateOperatorWaitTimeout, workflowSlotKey, WORKFLOW_SHAPED_TRANSPORT_REFUSAL } from "./contract.js";
 import { trackWorkflowCallExecution, workflowAgentLiveRowId, workflowAgentLiveChildRowId } from "../workflow-live.js";
 import type {
   WorkflowAgentPreflight,
@@ -37,7 +37,11 @@ import type {
   WorkspaceMode,
 } from "./contract.js";
 import { assertRepresentableTimeoutMs } from "../dsl/budget.js";
-import { scheduleLongTimeout } from "../../../_shared/runtime/long-timer.js";
+import {
+  createPauseableDeadline,
+  createDeadlinePauseChannel,
+  scheduleLongTimeout,
+} from "../../../_shared/runtime/long-timer.js";
 import {
   createWorkflowAskTool,
   WORKFLOW_ASK_NO_UI_MESSAGE,
@@ -104,9 +108,10 @@ export interface WorkflowAgentBridgeOptions {
     thinkingLevel?: ThinkingLevel;
     live?: AgentSdkSessionExecutorOptions["live"];
     maxToolCalls?: number;
-    /** The child's whole wall clock, exactly as declared. No derivation: the bridge
+    /** The child's active time, exactly as declared. No derivation: the bridge
      *  fuse and the host deadline are the same number, so neither can surprise the other. */
     childTimeoutMs?: number;
+    deadlinePause?: NonNullable<AgentSdkSessionExecutorOptions["deadlinePause"]>;
     cliRequestTimeoutMs?: number;
     reportsDir?: string;
     onLiveExecution?: (execution: AgentLiveExecutionHandle) => void;
@@ -451,13 +456,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
       options.evidenceDestinations !== undefined && req.callId !== undefined
         ? options.evidenceDestinations(req.callId)
         : undefined;
-    // Live operator questions (owner decision, `.locus/soul.md` direction log
-    // 2026-08-19). The tool closure executes in THIS process while the boundary
-    // call below is in flight; its fuse and abort hooks are late-bound `let`
-    // bindings because the fuse they drive is created further down, next to the
-    // abort controller it shares.
-    let askWaitStarted: () => void = () => {};
-    let askWaitEnded: () => void = () => {};
+    const waits = createDeadlinePauseChannel();
     let failAskCall: (message: string, cause: WorkflowAskFailureCause) => void = () => {};
     const askNotes: string[] = [];
     let askEvidenceCounter = 0;
@@ -470,8 +469,8 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
               agent: executionName,
               label: req.label,
             }),
-            onWaitStart: () => askWaitStarted(),
-            onWaitEnd: () => askWaitEnded(),
+            onWaitStart: waits.start,
+            onWaitEnd: waits.end,
             failCall: (message, cause) => failAskCall(message, cause),
             ...(options.askRequestQuestion !== undefined ? { requestQuestion: options.askRequestQuestion } : {}),
             recordEvidence: (record) => {
@@ -597,18 +596,8 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
     };
     let liveExecution: AgentLiveExecutionHandle | undefined;
     let releaseLiveExecution: (() => void) | undefined;
-    // ONE wall clock per child, and the host receives THE SAME NUMBER the author wrote.
-    //
-    // What used to happen here: the declared fuse was divided by the turn count, a
-    // five-second margin was added per turn, the host multiplied it back, and an
-    // `ask: true` call added a 24-hour allowance on top. That product overflowed Node's
-    // maximum delay for ordinary inputs — the defect L50 names — and it bought nothing,
-    // because the host never applied the per-turn value per turn: it multiplied it into
-    // one deadline immediately. So there is no derivation left. The declared timeout is
-    // the deadline, here and in the host.
-    //
-    // Checked BEFORE the child starts, so an unusable number is an authoring error the
-    // operator reads at once rather than a child that dies on a clamped timer.
+    if (req.operatorWaitTimeoutMs !== undefined)
+      validateOperatorWaitTimeout(req.operatorWaitTimeoutMs, req.operatorAsk);
     if (req.timeoutMs !== undefined) assertRepresentableTimeoutMs(req.timeoutMs, "agent timeoutMs");
     const childTimeoutMs = req.timeoutMs;
     const executor = createExecutorFn({
@@ -632,6 +621,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
       },
       ...(req.maxToolCalls !== undefined ? { maxToolCalls: req.maxToolCalls } : {}),
       ...(childTimeoutMs !== undefined ? { childTimeoutMs } : {}),
+      ...(askTool && { deadlinePause: waits }),
       ...(req.timeoutMs !== undefined ? { cliRequestTimeoutMs: req.timeoutMs } : {}),
       ...(evidenceDestinations !== undefined ? { reportsDir: evidenceDestinations.transcriptDir } : {}),
     });
@@ -653,32 +643,37 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
     };
     if (signal.aborted) abortFromRun();
     else signal.addEventListener("abort", abortFromRun, { once: true });
-    // A call deadline includes operator wait time. Synchronous cleanup can also
-    // overrun it before the event loop lets the timer fire.
-    const choiceDeadline =
-      req.returnContract?.version === 3 && req.timeoutMs !== undefined ? Date.now() + req.timeoutMs : undefined;
-    let cancelFuse: (() => void) | undefined;
-    let askWaitStartedAt: number | undefined;
-    const fireFuse = (): void => {
+    let timeoutMessage = `Agent call exceeded its ${String(req.timeoutMs)} ms timeout and was aborted.`;
+    const fireFuse = (message = timeoutMessage): void => {
       if (abortOwner !== undefined) return;
       abortOwner = "timeout";
-      callAbort.abort(new Error(`workflow agent call exceeded its ${String(req.timeoutMs)} ms timeout`));
+      timeoutMessage = message;
+      callAbort.abort(new Error(message));
     };
-    // A span longer than Node's maximum delay runs as a chain of representable waits
-    // rather than being clamped to one millisecond or refused by a policy ceiling.
-    if (req.timeoutMs !== undefined) cancelFuse = scheduleLongTimeout(req.timeoutMs, fireFuse, "agent timeoutMs");
-    askWaitStarted = (): void => {
-      askWaitStartedAt ??= Date.now();
-    };
-    askWaitEnded = (): void => {
-      if (askWaitStartedAt === undefined) return;
-      const waitedMs = Date.now() - askWaitStartedAt;
-      askWaitStartedAt = undefined;
-      // The evidence for the rule above: the operator's wait is visible in the run's
-      // diagnostics, so a call that died on its deadline while a human was thinking
-      // says so instead of looking like a slow model.
-      askNotes.push(`workflow_ask: operator wait of ${String(waitedMs)} ms counted against the call deadline`);
-    };
+    const deadline =
+      req.timeoutMs === undefined ? undefined : createPauseableDeadline(req.timeoutMs, fireFuse, "agent timeoutMs");
+    let cancelWait: (() => void) | undefined;
+    let started = 0;
+    const limit = req.operatorWaitTimeoutMs;
+    const expireWait = () =>
+      fireFuse(`Operator wait exceeded operatorWaitTimeoutMs (${limit} ms). Agent call aborted.`);
+    const releaseWait = waits.subscribe((paused) => {
+      if (paused) {
+        deadline?.pause();
+        started = Date.now();
+        if (limit !== undefined) cancelWait = scheduleLongTimeout(limit, expireWait, "agent operatorWaitTimeoutMs");
+        return;
+      }
+      cancelWait?.();
+      const waitedMs = Math.max(0, Date.now() - started);
+      if (limit !== undefined && waitedMs >= limit) expireWait();
+      req.structuredCall?.excludeOperatorWait(waitedMs);
+      deadline?.resume();
+      askNotes.push(
+        `workflow_ask: operator wait of ${waitedMs} ms excluded from timeoutMs` +
+          (limit === undefined ? "" : ` (operatorWaitTimeoutMs: ${limit} ms)`),
+      );
+    });
     failAskCall = (message: string, cause: WorkflowAskFailureCause): void => {
       if (abortOwner !== undefined) return;
       abortOwner = cause;
@@ -697,7 +692,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
         // it observed — or return a late success after the fuse already fired. Finalize
         // both status and cause before the envelope is written.
         finalizeResult: (observed) => {
-          if (choiceDeadline !== undefined && Date.now() >= choiceDeadline) fireFuse();
+          if (req.returnContract?.version === 3 && deadline && deadline.remainingMs() <= 0) fireFuse();
           const result = { ...observed, startup: [...startup.marks] };
           if (abortOwner === undefined || (abortOwner === "run" && req.returnContract?.version !== 3)) return result;
           const { text: _lateText, outputAcceptance: _receipt, ...resultWithoutText } = result;
@@ -711,10 +706,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
           return {
             ...resultWithoutText,
             status: "failed",
-            reason:
-              abortOwner === "timeout"
-                ? `Agent call exceeded its ${String(req.timeoutMs)} ms timeout and was aborted.`
-                : (askFailureMessage ?? WORKFLOW_ASK_NO_UI_MESSAGE),
+            reason: abortOwner === "timeout" ? timeoutMessage : (askFailureMessage ?? WORKFLOW_ASK_NO_UI_MESSAGE),
             failureCause: abortOwner === "timeout" ? "call-timeout" : abortOwner,
           };
         },
@@ -722,7 +714,9 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
       });
     } finally {
       releaseLiveExecution?.();
-      cancelFuse?.();
+      releaseWait();
+      cancelWait?.();
+      deadline?.cancel();
       signal.removeEventListener("abort", abortFromRun);
     }
     const displayName =
@@ -730,10 +724,7 @@ export function createWorkflowAgentRunner(options: WorkflowAgentBridgeOptions): 
     if (abortOwner === "timeout" || abortOwner === "ask-unavailable" || abortOwner === "ask-evidence-persistence") {
       // Name the fuse (or the fail-closed ask refusal). Without this the operator
       // reads only the host's generic abort reason and cannot tell them apart.
-      const message =
-        abortOwner === "timeout"
-          ? `Agent call exceeded its ${String(req.timeoutMs)} ms timeout and was aborted.`
-          : (askFailureMessage ?? WORKFLOW_ASK_NO_UI_MESSAGE);
+      const message = abortOwner === "timeout" ? timeoutMessage : (askFailureMessage ?? WORKFLOW_ASK_NO_UI_MESSAGE);
       return {
         ok: false,
         status: "failed",

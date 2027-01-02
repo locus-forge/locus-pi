@@ -1,20 +1,7 @@
 import { workflowSourceDeclaresDataflow } from "../../source/profiles/workflow-source-profile.js";
 import { verifyWorkflowPersistedSnapshot } from "../workflow-persisted-binding.js";
 import { assessWorkflowStructuredReplayCoverage } from "../scripts/script-identity.js";
-/**
- * lifecycle/run-resume.ts — Resume authority: what a stopped run proves about itself.
- *
- * One owner answers every "may this run continue that one?" question asked by the
- * runner, the workflow tool and the operator handoff. It READS persisted state —
- * the result envelope readback, the host launch binding, the retained snapshot,
- * the replay log — and returns a verdict or throws a named refusal.
- *
- * Deliberately incapable of two things, so a refusal can never repair itself into
- * an admission: it never creates a workspace (every workspace it resolves is
- * resolved with `create: false`), and it never executes a workflow. Admission
- * ORDERING lives in `lifecycle/run-admission.ts`, which imports this module; this
- * module must not import that one, and neither imports the runner.
- */
+/** Read-only resume authority. Admission order and workspace creation belong to run-admission.ts. */
 import path from "node:path";
 import { realpathSync } from "node:fs";
 import type { WorkflowContinuation } from "../records/artifacts.js";
@@ -52,6 +39,7 @@ import {
 } from "../scripts/saved-name.js";
 import {
   assessWorkflowReplaySafety,
+  computeWorkflowDataflowPrefixIdentities,
   sha256WorkflowBytes,
   verifyWorkflowScriptSnapshot,
   type WorkflowReplaySafety,
@@ -299,6 +287,8 @@ export function assertWorkflowHandoffWorkspaceReuse(
 // ---------------------------------------------------------------------------
 
 export interface WorkflowReplayPlan {
+  prefixIdentities?: ReadonlyMap<string, string>;
+  allowEditedStructuredSuffix?: boolean;
   /** Whether this run writes a record a later `--resume` can consume. */
   record: boolean;
   /** Recorded entries to replay from. Present only when replay is active. */
@@ -307,15 +297,11 @@ export interface WorkflowReplayPlan {
   sourceRunId?: string;
   refusedReason?: WorkflowReplayRefusalReason;
   notRecordedReason?: WorkflowReplayNotRecordedReason;
-  /**
-   * The source run's script bytes differ from the ones executing now. Repairing
-   * the stopped workflow in place is the expected reason, so this is reported to
-   * the controller instead of ending the resume.
-   */
   sourceScriptChanged?: boolean;
 }
 
 export interface PlanWorkflowReplayInput {
+  typed?: boolean;
   projectRoot: string;
   scriptIdentity: WorkflowScriptIdentity;
   target: ResolvedWorkflowTarget;
@@ -324,12 +310,7 @@ export interface PlanWorkflowReplayInput {
   interruptedRecovery?: true;
 }
 
-/**
- * Decide, once per run, whether recorded calls may be replayed and whether this
- * run may be recorded. Every path out of here is fail-closed: an unproven
- * script, an unreadable source run, or a moved script yields a NAMED refusal and
- * a completely fresh execution, never a partially trusted one.
- */
+/** Decide replay and recording eligibility before running any workflow code. */
 export function planWorkflowReplay(input: PlanWorkflowReplayInput): WorkflowReplayPlan {
   const { projectRoot, scriptIdentity, target, resumeFromRunId } = input;
   // `entry-only` binds only the entry file's bytes, so an imported module can
@@ -344,26 +325,22 @@ export function planWorkflowReplay(input: PlanWorkflowReplayInput): WorkflowRepl
       : undefined;
   const record = notRecordedReason === undefined;
 
+  const current = readWorkflowRunTextFile(path.dirname(scriptIdentity.snapshotPath), scriptIdentity.snapshotPath);
+  const dataflow = workflowSourceDeclaresDataflow(current);
+  const identities = record && (dataflow || input.typed) ? computeWorkflowDataflowPrefixIdentities(current) : undefined;
+  const plan = { record, ...(identities && { prefixIdentities: identities }) };
   if (resumeFromRunId === undefined)
-    return { record, ...(notRecordedReason !== undefined ? { notRecordedReason } : {}) };
+    return { ...plan, ...(notRecordedReason !== undefined ? { notRecordedReason } : {}) };
 
   const refuse = (refusedReason: WorkflowReplayRefusalReason): WorkflowReplayPlan => ({
-    record,
+    ...plan,
     sourceRunId: resumeFromRunId,
     refusedReason,
     ...(notRecordedReason !== undefined ? { notRecordedReason } : {}),
   });
 
   const sourceResult = input.resumeSourceResult ?? readWorkflowRunResult(projectRoot, resumeFromRunId);
-  assertDataflowReplaySource(input, sourceResult);
-  if (
-    sourceResult?.typedInput !== undefined &&
-    (!coverageProven ||
-      replaySafety === "unproven" ||
-      !readWorkflowStructuredCoverage(scriptIdentity) ||
-      sourceResult.scriptIdentity?.scriptSha256 !== scriptIdentity.scriptSha256)
-  )
-    throw new Error("typed input resume requires identical retained source and proven callable coverage");
+  const allowEditedStructuredSuffix = assertDataflowReplaySource(input, sourceResult, dataflow, identities);
   const sourceSha256 = sourceResult?.scriptIdentity?.scriptSha256;
   if (
     sourceResult === null ||
@@ -385,52 +362,76 @@ export function planWorkflowReplay(input: PlanWorkflowReplayInput): WorkflowRepl
   if (!coverageProven) return refuse("identity-coverage-unproven");
   if (replaySafety === "unproven") return refuse("replay-unsafe-script");
 
-  // Edited bytes are the operator's repair, not a reason to erase the progress
-  // that repair is meant to continue. The controller is told, and it makes the
-  // recorded node name mandatory for the rest of the run.
   const sourceScriptChanged = sourceSha256 !== scriptIdentity.scriptSha256;
   const recorded = readWorkflowReplayLog(projectRoot, resumeFromRunId);
   if (sourceResult.typedInput !== undefined && input.interruptedRecovery !== true) {
-    const retryable = readTypedReplayRetryOrdinals(projectRoot, resumeFromRunId, scriptIdentity, recorded);
+    const retryable = readTypedReplayRetryOrdinals(
+      projectRoot,
+      resumeFromRunId,
+      sourceResult.scriptIdentity!,
+      recorded,
+    );
+    if (allowEditedStructuredSuffix)
+      return { ...plan, recorded, sourceRunId: resumeFromRunId, sourceScriptChanged, allowEditedStructuredSuffix };
     const completed =
       projectWorkflowDisposition({ ...sourceResult, ok: sourceResult.ok === true, result: sourceResult.result })
         .status === "completed";
-    return { record, recorded, sourceRunId: resumeFromRunId, typedReplayRetryOrdinals: completed ? [] : retryable };
+    return { ...plan, recorded, sourceRunId: resumeFromRunId, typedReplayRetryOrdinals: completed ? [] : retryable };
   }
   if (recorded.length === 0) return refuse("no-recorded-calls");
-  return { record, recorded, sourceRunId: resumeFromRunId, ...(sourceScriptChanged ? { sourceScriptChanged } : {}) };
+  return {
+    ...plan,
+    recorded,
+    sourceRunId: resumeFromRunId,
+    ...(sourceScriptChanged && { sourceScriptChanged, allowEditedStructuredSuffix }),
+  };
 }
 
-/** Dataflow resume never takes the legacy edited-source or fresh-call fallback. */
-function assertDataflowReplaySource(input: PlanWorkflowReplayInput, source: WorkflowRunResultEnvelope | null): void {
+/** Only a proven repair of the same profile may run a fresh structured suffix. */
+function assertDataflowReplaySource(
+  input: PlanWorkflowReplayInput,
+  source: WorkflowRunResultEnvelope | null,
+  dataflow: boolean,
+  prefixes: ReadonlyMap<string, string> | undefined,
+): boolean {
   const current = input.scriptIdentity;
   verifyWorkflowScriptSnapshot(current);
-  const currentText = readWorkflowRunTextFile(path.dirname(current.snapshotPath), current.snapshotPath);
-  const currentDataflow = workflowSourceDeclaresDataflow(currentText);
   const recorded = source?.scriptIdentity;
-  let recordedDataflow = false;
+  let prior: string | undefined;
   if (recorded?.executionSource === "snapshot") {
     verifyWorkflowPersistedSnapshot(input.projectRoot, input.resumeFromRunId!, recorded);
-    recordedDataflow = workflowSourceDeclaresDataflow(
-      readWorkflowRunTextFile(path.dirname(recorded.snapshotPath), recorded.snapshotPath),
-    );
+    prior = readWorkflowRunTextFile(path.dirname(recorded.snapshotPath), recorded.snapshotPath);
   }
-  if (!currentDataflow && !recordedDataflow) return;
+  const priorDataflow = prior !== undefined && workflowSourceDeclaresDataflow(prior);
+  if (!dataflow && !priorDataflow && !source?.typedInput && !input.typed) return false;
+  const profile = dataflow || priorDataflow ? "dataflow-v1" : "typed input";
   if (
-    recorded === undefined ||
-    source?.scriptIdentityInvalid !== undefined ||
+    !prior ||
+    !recorded ||
+    dataflow !== priorDataflow ||
+    workflowPersistedResultInvalidity(source) !== undefined ||
+    source?.target === undefined ||
     source?.runUnbound !== undefined ||
-    source?.runIdInvalid !== undefined ||
-    recorded.executionSource !== "snapshot" ||
-    recorded.scriptSha256 !== current.scriptSha256
+    recorded.identityCoverage !== "self-contained-static" ||
+    current.executionSource !== "snapshot" ||
+    (!prefixes && readWorkflowReplaySafety(current) === "unproven")
   )
+    throw new Error(profile + " resume refused: retained source identity changed or is unavailable");
+  if (!prefixes && !readWorkflowStructuredCoverage(current))
     throw new Error(
-      "dataflow-v1 resume refused: complete retained source identity changed or is unavailable (including helper, comment and profile edits)",
+      dataflow
+        ? "dataflow-v1 resume refused: source is valid for fresh execution but structured callable coverage is unproven"
+        : "typed input resume requires proven callable coverage",
     );
-  if (!readWorkflowStructuredCoverage(current))
-    throw new Error(
-      "dataflow-v1 resume refused: source is valid for fresh execution but structured callable coverage is unproven",
-    );
+  if (recorded.scriptSha256 === current.scriptSha256) return false;
+  if (
+    input.interruptedRecovery ||
+    !prefixes ||
+    !computeWorkflowDataflowPrefixIdentities(prior) ||
+    assessWorkflowReplaySafety(prior).replaySafety === "unproven"
+  )
+    throw new Error(profile + " resume refused: retained source identity changed without proven prefix coverage");
+  return true;
 }
 
 /** Static replay-safety of the exact bytes this run executes; unreadable reads as unproven. */

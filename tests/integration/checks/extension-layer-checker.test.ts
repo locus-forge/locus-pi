@@ -269,6 +269,7 @@ describe("extension layer checker negative rules", () => {
       "visualizer/pi/surface",
       "source/profiles/workflow-source-dataflow",
       "source/profiles/workflow-source-profile",
+      "runtime/structured-results/prefix-identity",
       "runtime/structured-results/source-coverage",
       "source/workflow-source-structured",
       "source/workflow-source-structured-rules",

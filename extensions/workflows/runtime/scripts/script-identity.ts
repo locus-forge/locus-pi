@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Lang, parse, type SgNode } from "@ast-grep/napi";
+export { computeWorkflowDataflowPrefixIdentities } from "../structured-results/prefix-identity.js";
 import { assessStructuredReplayClosure } from "../structured-results/source-coverage.js";
 import {
   exportedMetaObject,

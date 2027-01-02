@@ -7,7 +7,7 @@ import {
   type AgentLiveExecutionHandle,
 } from "../agent-live-store.js";
 import { installChildBudgetAdmission } from "../output-acceptance/agent-output-admission.js";
-import { scheduleLongTimeout } from "../../runtime/long-timer.js";
+import { createPauseableDeadline, type DeadlinePause } from "../../runtime/long-timer.js";
 
 type ChildTurnSettlement =
   "completed" | "not_dispatched" | "stream_incomplete" | "aborted" | "timed_out" | "tool_limit" | "turn_limit";
@@ -60,6 +60,7 @@ export async function driveChildTurn(
   observedOutput = false,
   acceptSteering = true,
   endDrainTimeoutMs = DEFAULT_END_DRAIN_TIMEOUT_MS,
+  deadlinePause?: DeadlinePause,
 ): Promise<ChildTurnObservation> {
   if (signal.aborted) return { settlement: "aborted", recordedToolNames: [...ledger.toolNames], promptAccepted: false };
   // Subscribe BEFORE prompting so a fast agent_end is never missed.
@@ -162,7 +163,12 @@ export async function driveChildTurn(
     // representable waits, never a clamp to one millisecond.
     const timedOut = new Promise<"timed_out">((resolve) => {
       if (turnBudgetMs !== undefined) {
-        cancelTimer = scheduleLongTimeout(turnBudgetMs, () => resolve("timed_out"), "childTimeoutMs");
+        const deadline = createPauseableDeadline(turnBudgetMs, () => resolve("timed_out"), "childTimeoutMs");
+        const release = deadlinePause?.subscribe((paused) => (paused ? deadline.pause() : deadline.resume()));
+        cancelTimer = () => {
+          release?.();
+          deadline.cancel();
+        };
       }
     });
     // Pi settles prompt() only after the whole agent run. Settling with no child event means an

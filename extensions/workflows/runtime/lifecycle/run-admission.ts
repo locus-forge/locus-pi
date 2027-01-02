@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { workflowSourceInputSchema } from "../../source/workflow-source-structured.js";
 import { type WorkflowInputValue, type WorkflowTypedInput, type WorkflowOperatorContext } from "../dsl/input.js";
-import { prepareWorkflowTypedInput, workflowTypedInputProjection } from "../scripts/input-identity.js";
+import { prepareWorkflowTypedInput } from "../scripts/input-identity.js";
 import { canonicalWorkflowJSON } from "../structured-results/schema.js";
 /**
  * lifecycle/run-admission.ts — The ordered pre-execution admission of one run.
@@ -297,8 +297,9 @@ export async function admitWorkflowRun(request: WorkflowRunAdmissionRequest): Pr
       if (
         origin?.typedInput === undefined ||
         !workflowLaunchBindingMatchesResult(origin, readWorkflowRunResult(projectRoot, operatorContext.originRunId)) ||
-        origin.scriptIdentity.scriptSha256 !== scriptIdentity.scriptSha256 ||
-        canonicalWorkflowJSON(origin.typedInput.schema) !== canonicalWorkflowJSON(schema) ||
+        (opts.operatorHandoffClaim !== undefined &&
+          (origin.scriptIdentity.scriptSha256 !== scriptIdentity.scriptSha256 ||
+            canonicalWorkflowJSON(origin.typedInput.schema) !== canonicalWorkflowJSON(schema))) ||
         canonicalWorkflowJSON(origin.typedInput.value) !== canonicalWorkflowJSON(opts.inputValue)
       )
         throw new Error("typed input operator context origin is invalid");
@@ -402,25 +403,27 @@ export async function admitWorkflowRun(request: WorkflowRunAdmissionRequest): Pr
       const currentOwner = isPostCodeReviewTarget(target, projectRoot);
       const sourceLaunchBinding = readWorkflowLaunchBinding(projectRoot, resumeFromRunId);
       if (sourceLaunchBinding === null) throw new Error(workflowExecutionMigrationMessage(resumeFromRunId));
-      if (
-        typedInput !== undefined &&
-        (sourceLaunchBinding.scriptIdentity.scriptSha256 !== scriptIdentity.scriptSha256 ||
+      const priorInput = sourceLaunchBinding.typedInput;
+      if ((typedInput === undefined) !== (priorInput === undefined))
+        throw new Error("Cannot resume workflow: typed input or operator context differs from the source run.");
+      if (typedInput && priorInput) {
+        // Revalidate the same value against the edited schema. The schema itself
+        // belongs to the prefix key, while the old binding still proves all other inputs.
+        const identity = { ...typedInput.identity, schemaSha256: priorInput.identity.schemaSha256 };
+        if (
+          canonicalWorkflowJSON(typedInput.value) !== canonicalWorkflowJSON(priorInput.value) ||
           sourceLaunchBinding.recoveryInputSha256 !==
             workflowRecoveryInputHash({
-              typedInput,
+              typedInput: { ...typedInput, identity },
               items,
               budget,
               ...(noOperator === undefined ? {} : { noOperator }),
-            }))
-      )
-        throw new Error("Cannot resume workflow: typed input source, items or resolved launch inputs changed.");
-      if (
-        (typedInput === undefined) !== (sourceLaunchBinding.typedInput === undefined) ||
-        (typedInput !== undefined &&
-          canonicalWorkflowJSON(workflowTypedInputProjection(typedInput)) !==
-            canonicalWorkflowJSON(workflowTypedInputProjection(sourceLaunchBinding.typedInput!)))
-      )
-        throw new Error("Cannot resume workflow: typed input or operator context differs from the source run.");
+            })
+        )
+          throw new Error(
+            "Cannot resume workflow: typed input, operator context, items or resolved launch inputs changed.",
+          );
+      }
       if (sourceResult === null || !workflowLaunchBindingMatchesResult(sourceLaunchBinding, sourceResult)) {
         throw new Error(`Cannot resume workflow: source run ${resumeFromRunId} has no valid host launch binding.`);
       }

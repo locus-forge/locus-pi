@@ -22,8 +22,7 @@ import { createHarness } from "../../../../test-harness.js";
  *
  * What must be true of the BRIDGE (the tool itself is unit-tested next door):
  * the stock `ask` is excluded from every child, `workflow_ask` is injected only
- * when the stage declared `ask: true`, an `ask: true` call gets exactly ONE
- * deadline — wall clock, operator wait included, no hidden allowance — the
+ * when declared, the operator wait pauses active deadlines, the
  * question+answer pair lands as a durable run artifact, and the replay key forks
  * on `ask` so a no-ask record is never served to an asking call.
  */
@@ -62,7 +61,7 @@ describe("workflow agent bridge — live ask wiring", () => {
     expect(captured[1]?.customTools?.map((tool) => tool.name)).toEqual([WORKFLOW_ASK_TOOL_NAME]);
   });
 
-  it("counts the operator wait against the call deadline, records it, and keeps the Q&A artifact", async () => {
+  it("excludes the operator wait from the call deadline, records it, and keeps the Q&A artifact", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "workflow-ask-evidence-"));
     const h = createHarness(root);
     const runId = "ask-pause-run";
@@ -75,7 +74,7 @@ describe("workflow agent bridge — live ask wiring", () => {
       signal: new AbortController().signal,
       workflowRunId: runId,
       evidenceDestinations: (callId) => artifactStore.childEvidenceDestinations(callId),
-      // A scripted operator that takes 200 ms to answer — four times the fuse.
+      // A scripted operator that takes 200 ms to answer.
       askRequestQuestion: async () => {
         await new Promise((resolve) => setTimeout(resolve, 200));
         return { status: "answered", kind: "option", answer: "sqlite", label: "sqlite" };
@@ -101,19 +100,13 @@ describe("workflow agent bridge — live ask wiring", () => {
       timeoutMs: 5_000,
       callId: "ask-call-1",
     });
-    // ONE clock. The declared 5 s deadline is wall clock and the 200 ms human wait
-    // is inside it; the fuse no longer pauses, so the call and the SDK host cannot
-    // disagree about how much time has passed and no hidden 24-hour allowance
-    // exists to cover a pause.
     expect(result.failureCause).toBeUndefined();
     expect(result.ok).toBe(true);
     expect(result.text).toContain("Answer: sqlite");
     expect(result.diagnostics.some((line) => line.includes("workflow_ask: operator answered 1/1"))).toBe(true);
-    // The wait is visible evidence: a call that dies on its deadline while a human
-    // was thinking says so instead of looking like a slow model.
     const waitNote = result.diagnostics.find((line) => line.includes("operator wait of"));
     expect(waitNote).toBeDefined();
-    expect(waitNote).toContain("counted against the call deadline");
+    expect(waitNote).toContain("excluded from timeoutMs");
     const index = readWorkflowArtifactIndex(root, runId);
     expect(index.status).toBe("ready");
     if (index.status !== "ready") throw new Error(index.message);
@@ -262,7 +255,10 @@ describe("workflow agent bridge — live ask wiring", () => {
     const { dsl } = createWorkflowRuntime({ runId: "ask-key-run", agentRunner: runner, replay });
     await dsl.agent("same prompt");
     await dsl.agent("same prompt", { ask: true });
-    expect(keys).toHaveLength(2);
+    await dsl.agent("same prompt", { ask: true, operatorWaitTimeoutMs: 7000 });
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).not.toContain("operatorWaitTimeoutMs");
+    expect(keys[2]).toContain('"operatorWaitTimeoutMs":7000');
     expect(keys[0]).not.toEqual(keys[1]);
     expect(keys[0]).toContain('"operatorAsk":null');
     expect(keys[1]).toContain('"operatorAsk":true');

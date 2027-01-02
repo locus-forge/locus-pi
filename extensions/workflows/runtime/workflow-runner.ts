@@ -60,7 +60,6 @@ import {
   WORKFLOW_NO_OPERATOR_PRELUDE,
   type WorkflowAgentResult,
 } from "./workflow-runtime.js";
-import type { AgentExecutor } from "../../_shared/agent-runtime/agent-runner.js";
 import {
   createWorkflowAgentPreflight,
   createWorkflowAgentRunner,
@@ -236,13 +235,7 @@ export interface RunWorkflowScriptOptions {
    * reached; embedders that call the runner directly opt in themselves.
    */
   noOperator?: true;
-  createExecutor?: (o: {
-    model?: unknown;
-    live?: import("../../_shared/agent-runtime/agent-sdk-host.js").AgentSdkSessionExecutorOptions["live"];
-    maxToolCalls?: number;
-    childTimeoutMs?: number;
-    reportsDir?: string;
-  }) => AgentExecutor; // pass-through to the bridge (tests)
+  createExecutor?: WorkflowAgentBridgeOptions["createExecutor"];
   resolveModel?: import("../../_shared/model/workflow-model-resolve.js").WorkflowModelResolver; // pass-through to the bridge (tests)
   /** Called once after the run directory and first journal line exist. Presentation-only. */
   onRunStart?: (run: { runId: string; runDir: string }) => void;
@@ -812,6 +805,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
 
   try {
     replayPlan = planWorkflowReplay({
+      typed: typedInput !== undefined,
       projectRoot,
       scriptIdentity,
       target,
@@ -834,11 +828,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
     replayController = createWorkflowReplayController({
       runDir,
       ...(interruptedRecovery ? { requireRecordedPrefix: true } : {}),
-      ...(replayPlan.typedReplayRetryOrdinals === undefined
-        ? {}
-        : { typedReplayRetryOrdinals: replayPlan.typedReplayRetryOrdinals }),
-      ...(replayPlan.recorded === undefined ? {} : { recorded: replayPlan.recorded }),
-      ...(replayPlan.sourceScriptChanged === true ? { sourceScriptChanged: true } : {}),
+      ...replayPlan,
     });
   }
   // Silent on the default path. A plain run that records normally is the norm,
@@ -959,9 +949,11 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
     agentRunner,
     structuredReplayHostVersion: readAgentSdkHostVersion,
     structuredSourceIdentity: {
+      prefixIdentities: replayPlan.prefixIdentities,
+      allowEditedStructuredSuffix: replayPlan.allowEditedStructuredSuffix,
       sha256: scriptIdentity.scriptSha256,
       covered:
-        readWorkflowStructuredCoverage(scriptIdentity) &&
+        (replayPlan.prefixIdentities !== undefined || readWorkflowStructuredCoverage(scriptIdentity)) &&
         replayPlan.record &&
         scriptIdentity.identityCoverage === "self-contained-static" &&
         scriptIdentity.builtinImports.length === 0 &&
