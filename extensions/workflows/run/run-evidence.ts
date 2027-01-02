@@ -7,6 +7,7 @@
  * because every value it shows comes from disk, never from live state.
  */
 
+import { stripVTControlCharacters } from "node:util";
 import { errorMessage } from "../../_shared/host/error-text.js";
 import { readWorkflowArtifactIndex, type WorkflowArtifactRecord } from "../runtime/records/artifacts.js";
 import type { WorkflowJournalDiagnostic, WorkflowRunStatus } from "../runtime/records/journal.js";
@@ -35,7 +36,7 @@ import {
   workflowStatusTone,
   workflowWarningBlock,
 } from "../operator/operator-ui.js";
-import { WORKFLOW_SOURCE_LEGEND, workflowSourceBadge } from "../catalog/workflow-catalog.js";
+import { safeRecentWorkflowLabel, WORKFLOW_SOURCE_LEGEND, workflowSourceBadge } from "../catalog/workflow-catalog.js";
 import { matchWorkflowPhaseGroups, staticWorkflowMetaPhases } from "../catalog/workflow-meta.js";
 
 export const WORKFLOW_RPC_STATUS_ROWS = 4;
@@ -71,23 +72,52 @@ export function buildRunsListBlock(projectRoot: string, limit: number, compact =
   };
 }
 
+export function formatRunTargetRef(
+  target: WorkflowRunResultEnvelope["target"],
+  projectRoot: string,
+): string | undefined {
+  if (target === undefined) return undefined;
+  const cleaned = stripVTControlCharacters(target.ref)
+    .replace(/[\u0000-\u001f\u007f]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (cleaned === "") return undefined;
+  if (target.kind === "name") return cleaned;
+  const safe = safeRecentWorkflowLabel({ kind: target.kind, ref: cleaned }, projectRoot).replace(/\s+/gu, " ").trim();
+  return safe === "" || safe === "unknown" ? undefined : safe;
+}
+
+export function formatRunTargetLabel(
+  target: WorkflowRunResultEnvelope["target"],
+  projectRoot: string,
+): string | undefined {
+  if (target === undefined) return undefined;
+  const badge = workflowSourceBadge(target.source);
+  const ref = formatRunTargetRef(target, projectRoot);
+  return ref === undefined ? badge : `${badge} ${ref}`;
+}
+
 function formatRunRow(projectRoot: string, runId: string, runDir: string, compact = false): string {
   const s = readWorkflowRunSummary(projectRoot, runId, runDir);
   const journalDiagnostics = readWorkflowRunJournalState(projectRoot, runId, runDir).diagnostics.length;
-  const source = readWorkflowRunResult(projectRoot, runId, runDir)?.target?.source;
+  const target = readWorkflowRunResult(projectRoot, runId, runDir)?.target;
+  const source = target?.source;
+  const targetRef = formatRunTargetRef(target, projectRoot);
   if (compact) {
     // The replayed marker survives compaction: a reader must never see a green
     // row and assume every agent in it actually ran.
     const replayed = s.agentsReplayed > 0 ? ` replayed=${s.agentsReplayed}` : "";
     const corruption = journalDiagnostics > 0 ? ` journal-corrupt=${journalDiagnostics}` : "";
+    const targetText = targetRef === undefined ? "" : ` ${targetRef}`;
     return compactWorkflowLine(
-      `[R]${source === undefined ? "" : ` ${workflowSourceBadge(source)}`} ${s.status} ${runId} phase=${s.phase ?? "-"}${replayed}${corruption}`,
+      `[R]${source === undefined ? "" : ` ${workflowSourceBadge(source)}`} ${s.status} ${runId}${replayed}${corruption}${targetText} phase=${s.phase ?? "-"}`,
     );
   }
   const parts = [
     `[R]${source === undefined ? "" : ` ${workflowSourceBadge(source)}`}`,
     s.status.padEnd(9),
     runId,
+    ...(targetRef === undefined ? [] : [targetRef]),
     `phase=${s.phase ?? "-"}`,
     `agents=${s.agentsEnded}/${s.agentsStarted}`,
   ];
@@ -345,15 +375,7 @@ export function loadRunEvidence(projectRoot: string, runId: string): RunEvidence
       : undefined;
   const recordedFailure =
     summary.status === "failed" && result?.ok === false && persistedInvalidity === undefined
-      ? result.error?.trim()
-        ? { title: "reason", text: result.error }
-        : {
-            title: "recorded result",
-            text:
-              result.result === undefined
-                ? "The saved result contains no failure reason."
-                : JSON.stringify(result.result, null, 2),
-          }
+      ? formatRecordedFailure(result)
       : undefined;
   const artifactState = readWorkflowArtifactIndex(projectRoot, runId, runDir);
   const records = artifactState.status === "ready" ? artifactState.index.artifacts : [];
@@ -418,22 +440,16 @@ function compareArtifactRecords(left: WorkflowArtifactRecord, right: WorkflowArt
 }
 
 function artifactKindOrder(kind: WorkflowArtifactRecord["kind"]): number {
-  switch (kind) {
-    case "answer":
-      return 0;
-    case "transcript":
-      return 1;
-    case "result":
-      return 2;
-    case "published":
-      return 3;
-    case "primary":
-      return 4;
-    case "input":
-      return 5;
-    case "operator-ask":
-      return 6;
-  }
+  const order: Record<WorkflowArtifactRecord["kind"], number> = {
+    answer: 0,
+    transcript: 1,
+    result: 2,
+    published: 3,
+    primary: 4,
+    input: 5,
+    "operator-ask": 6,
+  };
+  return order[kind];
 }
 
 function formatJournalProblem(diagnostics: readonly WorkflowJournalDiagnostic[]): string | undefined {
@@ -448,6 +464,28 @@ function formatJournalProblem(diagnostics: readonly WorkflowJournalDiagnostic[])
     ...shown,
     ...(omitted > 0 ? [`${omitted} additional diagnostic(s) omitted from this bounded view.`] : []),
   ].join("\n");
+}
+
+function formatRecordedFailure(result: WorkflowRunResultEnvelope): { title: string; text: string } {
+  const diagnostic =
+    result.failureDiagnostic === undefined
+      ? undefined
+      : [
+          `origin: ${result.failureDiagnostic.origin}`,
+          ...formatWorkflowFailureDiagnosticLines(result.failureDiagnostic, { repairRequest: true }),
+        ].join("\n");
+  const reason = result.error?.trim() ? result.error : undefined;
+  if (reason !== undefined) {
+    return { title: "reason", text: diagnostic === undefined ? reason : `${reason}\n\n${diagnostic}` };
+  }
+  if (result.result !== undefined) {
+    const serialized = JSON.stringify(result.result, null, 2);
+    return { title: "recorded result", text: diagnostic === undefined ? serialized : `${serialized}\n\n${diagnostic}` };
+  }
+  if (diagnostic !== undefined) {
+    return { title: "reason", text: `${result.failureDiagnostic!.message}\n\n${diagnostic}` };
+  }
+  return { title: "recorded result", text: "The saved result contains no failure reason." };
 }
 
 function stageKey(value: string | undefined): string {
