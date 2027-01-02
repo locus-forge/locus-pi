@@ -2,11 +2,11 @@
 title: Recovery and operator continuation
 type: guide
 status: active
-updated: "2026-12-15T23:47:09Z"
-source_commit: "7fe82e2cacc2"
+updated: "2027-01-02T02:55:08Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
 context: "changes=L files=24"
-description: "Align the documented workflow host floor with Pi 0.84.3."
+description: "Recover interrupted runs and continue workflows with operator input."
 ---
 
 # Recovery and operator continuation
@@ -162,7 +162,7 @@ Mode behavior stays explicit:
 | JSON/print         | Readable one-way lifecycle output              | `/workflows continue … --answer …` only    |
 | Embedded child SDK | Existing `session.subscribe(...)` observation  | Not applicable                             |
 
-The minimum supported host floor for automatic questions is Pi 0.84.3. The exact tested Pi version is pinned in the development dependencies and may be newer. Locus
+Automatic questions require Pi `>=1.8.0`. The exact tested Pi version is pinned in the development dependencies and may be newer. Locus
 serializes its own inline components and rechecks the current idle session before
 mounting. Pi exposes no global custom-UI lock for unrelated third-party
 extensions, so `/workflows` opens the recovery menu if another extension

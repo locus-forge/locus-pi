@@ -54,7 +54,7 @@ describe("historical native-v5 evidence after live adapter removal", () => {
           runId: "resume",
           replaySourceRunId: "history",
           structuredSourceIdentity: identity,
-          structuredReplayHostVersion: async () => "1.0.0",
+          structuredReplayHostVersion: async () => "1.8.0",
           replay: createWorkflowReplayController({ runDir: tempRun(root, "resume"), recorded: records }),
           agentRunner: async () => {
             children++;
@@ -100,7 +100,7 @@ describe("historical native-v5 evidence after live adapter removal", () => {
         runId: "resume",
         replaySourceRunId: "history",
         structuredSourceIdentity: identity,
-        structuredReplayHostVersion: async () => "1.0.0",
+        structuredReplayHostVersion: async () => "1.8.0",
         replay: createWorkflowReplayController({ runDir: tempRun(root, "resume"), recorded: records }),
         agentRunner: async () => {
           children++;
@@ -129,7 +129,7 @@ it.each(["plain", "choice", "schema"])(
           runId: marker,
           replaySourceRunId: "history",
           structuredSourceIdentity: identity,
-          structuredReplayHostVersion: async () => "1.0.0",
+          structuredReplayHostVersion: async () => "1.8.0",
           replay,
           agentRunner: async () => {
             children++;

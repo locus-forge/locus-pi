@@ -27,6 +27,7 @@ import { registerAgentSpawnTools } from "./tool/task-tool.js";
 /** Registers safe catalog commands and fail-closed agent execution tools. */
 export default function agents(pi: ExtensionAPI): void {
   let agentSessionEpoch = 0;
+  let parentTurnEpoch = 0;
   let screen = new AgentScreenController();
   let stopCenterBindings = () => {};
   const agentSessionAuthority: AgentSessionAuthority = {
@@ -50,13 +51,14 @@ export default function agents(pi: ExtensionAPI): void {
     screen = new AgentScreenController();
     stopCenterBindings();
     agentSessionEpoch += 1;
+    parentTurnEpoch += 1;
     disposeAgentSessionViewers();
     fleetMenu.invalidate();
     await shutdownAgentCommands();
     await agentLiveStore.shutdownAgents();
     agentLiveStore.reset();
     agentLiveStore.retainSessions = ctx.mode === "tui" && ctx.hasUI === true;
-    installAgentInterruptGuard(ctx);
+    installAgentInterruptGuard(ctx, { captureParentTurn: () => parentTurnEpoch });
     fleetMenuState.setFallbackFocusAvailable(ctx.mode === "tui" && fallbackFocusRegistered);
     // Parent Pi owns bare Up/Down. Fleet entry is explicit via /ps or shift+down.
     fleetMenuState.setEmptyEditorFocusAvailable(false);
@@ -96,6 +98,7 @@ export default function agents(pi: ExtensionAPI): void {
       ctx.ui.notify(`Agent shutdown failed: ${String(error)}`, "error");
     } finally {
       agentSessionEpoch += 1;
+      parentTurnEpoch += 1;
       disposeAgentSessionViewers();
       fleetMenu.invalidate();
     }
@@ -104,8 +107,12 @@ export default function agents(pi: ExtensionAPI): void {
   // not at the moment it calls: refresh before the turn, exactly like the other
   // refreshAgents call sites do before a command or a tool body runs.
   pi.on("before_agent_start", async (_event, ctx) => {
+    parentTurnEpoch += 1;
     refreshAgents(getProjectRoot(ctx));
     await refreshModelRoleHint(getProjectRoot(ctx));
+  });
+  pi.on("agent_settled", () => {
+    parentTurnEpoch += 1;
   });
   pi.registerCommand("exit", {
     description: "Exit main and stop every agent (inside an agent: exit only that agent).",

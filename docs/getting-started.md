@@ -4,16 +4,16 @@ type: guide
 status: active
 owner: locus-pi maintainers
 tags: [installation, getting-started]
-updated: "2026-12-30T20:29:34Z"
-source_commit: "79e00a62ba1a"
+updated: "2027-01-02T02:55:07Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "changes=S files=4"
+context: "changes=L files=24"
 description: "Verify both Pi SDK overrides and retain the ordinary installation check"
 ---
 
 # Getting started
 
-Requires Node.js `>=22.19.0`, Pi `>=1.3.0`, and a configured model provider.
+Requires Node.js `>=22.19.0`, Pi `>=1.8.0`, and a configured model provider.
 Development checks use Pi `1.11.0`. Pi supplies TypeBox to loaded extensions.
 The package declares it as a peer to avoid a separate runtime copy.
 Choose one installation source: a Git checkout or the published npm package.

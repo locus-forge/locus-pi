@@ -2,10 +2,10 @@
 title: Agent results and output acceptance
 type: guide
 status: active
-updated: "2026-12-30T21:45:48Z"
-source_commit: "a3368629e591"
+updated: "2027-01-02T02:55:08Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "changes=XL files=31"
+context: "changes=L files=24"
 description: "Exact text, choices with optional public explanations, and immutable structured results."
 ---
 
@@ -237,8 +237,8 @@ It cannot combine with choice, fallback or report mode. `output`, `returnVia` an
 `handoffs` remain removed aliases. Choice v3 has its own replay policy revision.
 
 **Host boundary.** V4 uses the existing Pi coding-agent SDK `openai-codex` Responses
-route, with Pi **>=1.0.0 and actual raw/admission/tool/cancellation capabilities**.
-Other routes and older hosts fail `output-contract-unavailable` before prompt.
+route, with Pi **>=1.8.0 and actual raw/admission/tool/cancellation capabilities**.
+Other routes and hosts missing those capabilities fail with `output-contract-unavailable` before the prompt.
 Version alone is insufficient: callbacks must be installable and chainable, active-tool
 restriction must round-trip, and raw call identity/final arguments/terminal status must
 remain observable. This route is

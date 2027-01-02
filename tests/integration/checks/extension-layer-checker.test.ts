@@ -214,8 +214,11 @@ describe("extension layer checker negative rules", () => {
       path.join(root, CROSS_FEATURE_READER),
       '\nconst duplicateActivity = Symbol.for("locus-pi.activity-store.v1");\n',
     );
-    const output = await expectRule(root, "rule 1 (no upward import)");
-    expect(output).toContain("rule 4");
+    const output = await expectRule(
+      root,
+      "rule 1 (no upward import): extensions/_shared/agent-runtime/activity-store.ts",
+    );
+    expect(output).toContain('rule 4 (registry ownership): Symbol.for("locus-pi.activity-store.v1")');
   });
 
   it("keeps model-role persistence below features and selector choices inside model", async () => {
@@ -225,15 +228,17 @@ describe("extension layer checker negative rules", () => {
       '\nimport "../../agents/index.js";\n',
     );
     await appendFile(path.join(root, CROSS_FEATURE_READER), '\nimport "../model/selector/options.js";\n');
-    const output = await expectRule(root, "rule 1 (no upward import)");
-    expect(output).toContain("rule 6 (feature-internal facade)");
+    const output = await expectRule(root, "rule 1 (no upward import): extensions/_shared/model/model-role-config.ts");
+    expect(output).toContain(`rule 6 (feature-internal facade): ${CROSS_FEATURE_READER}`);
+    expect(output).toContain('value import of "../model/selector/options.js"');
   });
   it("keeps typed input admission inside the workflow facade and free of filesystem I/O", async () => {
     const root = await extensionFixture();
     await appendFile(path.join(root, CROSS_FEATURE_READER), '\nimport "../workflows/runtime/dsl/input.js";\n', "utf8");
     await appendFile(path.join(root, "extensions/workflows/runtime/dsl/input.ts"), '\nimport "node:fs";\n', "utf8");
-    const output = await expectRule(root, "rule 6 (feature-internal facade)");
-    expect(output).toContain("rule 7 (pure modules)");
+    const output = await expectRule(root, `rule 6 (feature-internal facade): ${CROSS_FEATURE_READER}`);
+    expect(output).toContain('value import of "../workflows/runtime/dsl/input.js"');
+    expect(output).toContain("rule 7 (pure modules): extensions/workflows/runtime/dsl/input.ts reaches node:fs");
   });
   it("reports each forbidden import across the workflow facade", async () => {
     const owners = [
@@ -282,6 +287,7 @@ describe("extension layer checker negative rules", () => {
       "runtime/lifecycle/run-snapshot",
       "runtime/lifecycle/run-resume",
       "runtime/lifecycle/run-admission",
+      "runtime/lifecycle/host-crash-guard",
       "runtime/workflow-live",
     ];
     const root = await extensionFixture();
@@ -426,6 +432,15 @@ describe("extension layer checker negative rules", () => {
     );
 
     await expectClean(root);
+  });
+
+  it("rejects feature imports from nested read-only owner git-read-policy", async () => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, "extensions/_shared/agent-runtime/read-only/git-read-policy.ts"),
+      '\nimport "../../../workflows/index.js";\n',
+    );
+    await expectRule(root, "rule 1 (no upward import)");
   });
 
   it("keeps the sessions pure presentation model free of host filesystem builtins", async () => {
