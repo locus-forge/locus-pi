@@ -303,7 +303,7 @@ describe("isSafeViewerUrl and openViewerInBrowser safety, headless fallback, and
     const safeUrls = [
       "http://127.0.0.1:43210/runs/r1/#cap_0123456789abcdef",
       "file:///tmp/locus-preview/index.html",
-      "file:///C:/Users/dev/a&b%20(1)/index.html",
+      "file:///C:/work/a&b%20(1)/index.html",
     ];
     for (const url of safeUrls) expect(isSafeViewerUrl(url), url).toBe(true);
 
@@ -390,7 +390,7 @@ describe("isSafeViewerUrl and openViewerInBrowser safety, headless fallback, and
     }
 
     // Windows file URLs with cmd metacharacters (&, (1), %20) go directly to rundll32.exe, never cmd.exe
-    const winMetaUrl = "file:///C:/Users/dev/a&b%20(1)/index.html";
+    const winMetaUrl = "file:///C:/work/a&b%20(1)/index.html";
     const winChild = makeFakeChild();
     const winSpawn = vi.fn((_cmd: string) => winChild);
     expect(openViewerInBrowser(winMetaUrl, { platform: "win32", env: {}, spawnProcess: winSpawn })).toEqual({
