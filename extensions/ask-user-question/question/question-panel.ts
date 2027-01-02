@@ -58,6 +58,7 @@ export class AskQuestionComponent implements CustomUiComponent {
   #question: OmpQuestion;
   #optionLabels: string[];
   #multi: boolean;
+  #allowCustom: boolean;
   #timeoutMs: number | undefined;
   #signal: AbortSignal;
   #done: (result: AskSelection) => void;
@@ -79,21 +80,22 @@ export class AskQuestionComponent implements CustomUiComponent {
     this.#question = args.question;
     this.#optionLabels = args.optionLabels;
     this.#multi = args.multi;
+    this.#allowCustom = args.question.allowCustom !== false;
     this.#timeoutMs = args.timeoutMs;
     this.#signal = args.signal;
     this.#done = args.done;
     this.#navigation = args.navigation;
     this.#theme = args.theme;
-    this.#customInput = args.previous?.customInput;
+    this.#customInput = this.#allowCustom ? args.previous?.customInput : undefined;
     this.#customEditor.focused = true;
     if (this.#customInput !== undefined) this.#customEditor.setValue(this.#customInput);
     this.#customEditor.onSubmit = (value) => this.#submitCustomInput(value);
     this.#customEditor.onEscape = () => this.#cancel();
 
     if (this.#multi) {
-      this.#selected = new Set(
-        (args.previous?.selectedOptions ?? []).filter((label) => this.#optionLabels.includes(label)),
-      );
+      const initialSelected =
+        args.previous !== undefined ? args.previous.selectedOptions : (args.question.defaultSelected ?? []);
+      this.#selected = new Set(initialSelected.filter((label) => this.#optionLabels.includes(label)));
     } else {
       this.#selectedValue = (args.previous?.selectedOptions ?? []).find((label) => this.#optionLabels.includes(label));
     }
@@ -193,13 +195,13 @@ export class AskQuestionComponent implements CustomUiComponent {
         value: label,
       }));
       if (this.#selected.size > 0) choices.push({ kind: "done" as const, label: DONE_OPTION });
-      choices.push({ kind: "other" as const, label: OTHER_OPTION });
+      if (this.#allowCustom) choices.push({ kind: "other" as const, label: OTHER_OPTION });
       return choices;
     }
     const shownLabels = addRecommendedSuffix(this.#optionLabels, this.#question.recommended);
     return [
       ...shownLabels.map((label, index) => ({ kind: "option" as const, label, value: this.#optionLabels[index]! })),
-      { kind: "other" as const, label: OTHER_OPTION },
+      ...(this.#allowCustom ? [{ kind: "other" as const, label: OTHER_OPTION }] : []),
     ];
   }
 
@@ -228,7 +230,7 @@ export class AskQuestionComponent implements CustomUiComponent {
   }
 
   #initialCursorIndex(previous: Pick<AskSelection, "selectedOptions" | "customInput"> | undefined): number {
-    if (previous?.customInput !== undefined) {
+    if (previous?.customInput !== undefined && this.#allowCustom) {
       return Math.max(
         0,
         this.#choices().findIndex((choice) => choice.kind === "other"),
@@ -245,6 +247,13 @@ export class AskQuestionComponent implements CustomUiComponent {
       this.#question.recommended < this.#optionLabels.length
     ) {
       return this.#question.recommended;
+    }
+    const defaultSelected = this.#multi
+      ? this.#question.defaultSelected?.find((label) => this.#optionLabels.includes(label))
+      : undefined;
+    if (defaultSelected !== undefined) {
+      const index = this.#optionLabels.indexOf(defaultSelected);
+      if (index >= 0) return index;
     }
     return 0;
   }
@@ -308,6 +317,7 @@ export class AskQuestionComponent implements CustomUiComponent {
   }
 
   #openCustomInput(): void {
+    if (!this.#allowCustom) return;
     this.#clearTimeout();
     this.#mode = "custom";
     this.#validationMessage = undefined;
@@ -317,6 +327,7 @@ export class AskQuestionComponent implements CustomUiComponent {
   }
 
   #submitCustomInput(value: string): void {
+    if (!this.#allowCustom) return;
     const custom = value.trim();
     if (custom === "") {
       this.#validationMessage = "Response must not be empty.";

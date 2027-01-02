@@ -45,23 +45,33 @@ export async function finalizeQuestionOutcomes(
     // Rich timeout promises auto-cancel. Legacy OMP keeps its automatic choice,
     // but neither its text nor its durable status can claim a human answer.
     const answerSource = outcome.status === "answered" ? "human" : timedOut && !rich ? "automatic" : "none";
-    const value = richValue(outcome, rich);
+    const sensitivity = rich?.sensitivity ?? "internal";
+    const isSecret = rich?.sensitivity === "secret";
+    const redact = (text: string): string => redactForSensitivity(text, sensitivity).text;
+    const redactedOptions = outcome.options.map(redact);
+    const redactedSelectedOptions = outcome.selectedOptions.map(redact);
+    const redactedCustomInput = outcome.customInput === undefined ? undefined : redact(outcome.customInput);
+    const redactedOutcome: QuestionOutcome = {
+      id: outcome.id,
+      question: outcome.question,
+      options: redactedOptions,
+      multi: outcome.multi,
+      selectedOptions: redactedSelectedOptions,
+      ...(redactedCustomInput !== undefined ? { customInput: redactedCustomInput } : {}),
+      status: outcome.status,
+    };
+    const value = richValue(redactedOutcome, rich);
     const optionQuestion = !rich || rich.kind === "select" || rich.kind === "multi-select";
     const collectedAnswer = optionQuestion
       ? {
-          selectedOptions: outcome.selectedOptions,
-          ...(outcome.customInput !== undefined ? { customInput: outcome.customInput } : {}),
+          selectedOptions: redactedSelectedOptions,
+          ...(redactedCustomInput !== undefined ? { customInput: redactedCustomInput } : {}),
         }
       : value;
-    const answer =
-      answerSource === "none"
-        ? undefined
-        : rich?.sensitivity === "secret"
-          ? "[REDACTED:secret-answer]"
-          : collectedAnswer;
+    const answer = answerSource === "none" ? undefined : isSecret ? "[REDACTED:secret-answer]" : collectedAnswer;
     const metadata = {
       ...(optionQuestion ? { multi: outcome.multi } : {}),
-      ...(rich ? { kind: rich.kind, sensitivity: rich.sensitivity ?? "internal" } : {}),
+      ...(rich ? { kind: rich.kind, sensitivity } : {}),
       timedOut,
       answerSource,
     };
@@ -75,23 +85,31 @@ export async function finalizeQuestionOutcomes(
     });
     emitDevEvent(`ask:${outcome.status}`, { ...metadata, cancelled: answerSource === "none" });
     if (rich) {
-      const visibleValue = Array.isArray(value)
-        ? value.map((item) => redactForSensitivity(item, rich.sensitivity).text)
-        : redactForSensitivity(value, rich.sensitivity).text;
+      const visibleValue = Array.isArray(value) ? value.map(redact) : redact(value);
+      const includeOptionDetails =
+        (rich.kind === "select" || rich.kind === "multi-select") && !isSecret && answerSource !== "none";
       const details = {
         questionId: outcome.id,
+        question: outcome.question,
         kind: rich.kind,
-        value: rich.sensitivity === "secret" || answerSource === "none" ? undefined : value,
+        ...(includeOptionDetails
+          ? {
+              options: redactedOptions,
+              selectedOptions: redactedSelectedOptions,
+              ...(redactedCustomInput !== undefined ? { customInput: redactedCustomInput } : {}),
+            }
+          : {}),
+        value: isSecret || answerSource === "none" ? undefined : value,
         visibleValue: answerSource === "none" ? undefined : visibleValue,
         status: outcome.status,
         answerSource,
         cancelled: answerSource === "none",
         timedOut,
         decision,
-        sensitivity: rich.sensitivity ?? "internal",
+        sensitivity,
       };
       if (outcome.status === "cancelled" && (rich.kind === "select" || rich.kind === "multi-select")) {
-        return errorResult("Ask tool was cancelled by the user", { ...details, question: outcome.id });
+        return errorResult("Ask tool was cancelled by the user", details);
       }
       return textResult(
         timedOut
@@ -111,7 +129,7 @@ export async function finalizeQuestionOutcomes(
         decision,
       });
     }
-    results.push({ ...outcome, timedOut, answerSource });
+    results.push({ ...redactedOutcome, timedOut, answerSource });
     decisions.push(decision);
   }
   if (results.length === 1) {

@@ -77,11 +77,14 @@ export async function askRichQuestion(
   }
 
   const recommended = recommendedIndex(params);
+  const defaultSelected = defaultSelectedOptions(params);
   const question: OmpQuestion = {
     id: stableQuestionId(params.question),
     question: promptWithReason(params),
     options: (params.options ?? []).map((label) => ({ label })),
     multi: params.kind === "multi-select",
+    ...(params.allowCustom === undefined ? {} : { allowCustom: params.allowCustom }),
+    ...(defaultSelected === undefined ? {} : { defaultSelected }),
     ...(params.timeoutMs === undefined ? {} : { timeoutMs: params.timeoutMs }),
   };
   if (recommended !== undefined) question.recommended = recommended;
@@ -120,10 +123,20 @@ function finalizeInput(
 }
 
 function recommendedIndex(params: RichAskParams): number | undefined {
-  const defaultValue = Array.isArray(params.default) ? params.default[0] : params.default;
+  const options = params.options ?? [];
+  const defaultValue = Array.isArray(params.default)
+    ? params.default.find((value) => options.includes(value))
+    : params.default;
   if (!defaultValue) return undefined;
-  const index = (params.options ?? []).indexOf(defaultValue);
+  const index = options.indexOf(defaultValue);
   return index >= 0 ? index : undefined;
+}
+
+function defaultSelectedOptions(params: RichAskParams): string[] | undefined {
+  if (params.kind !== "multi-select" || !Array.isArray(params.default)) return undefined;
+  const optionSet = new Set(params.options ?? []);
+  const selected = [...new Set(params.default.filter((label) => optionSet.has(label)))];
+  return selected.length > 0 ? selected : undefined;
 }
 
 function asString(value: string | string[] | undefined): string {
