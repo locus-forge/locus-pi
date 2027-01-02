@@ -75,6 +75,7 @@ export function copyWorkflowNamespace(
   const conflictCandidates = isFlat
     ? [flatDestinationPath, folderDestinationPath]
     : [folderDestinationPath, flatDestinationPath];
+  assertSafeDestinationChain(boundaryRoot, [WORKFLOW_ROOT_DIRNAME, WORKFLOW_SAVED_SOURCE_DIRNAME]);
   for (const conflictPath of conflictCandidates) {
     if (lstatSync(conflictPath, { throwIfNoEntry: false }) !== undefined) {
       return {
@@ -97,9 +98,7 @@ export function copyWorkflowNamespace(
       );
     }
     const sourceBytes = readConfinedRegularFlatWorkflow(flatSourcePath, selected.source, projectRoot);
-    assertSafeDestinationChain(boundaryRoot, [WORKFLOW_ROOT_DIRNAME, WORKFLOW_SAVED_SOURCE_DIRNAME]);
-    mkdirSync(catalogDirectory, { recursive: true });
-    assertPathWithinBoundary(realpathSync(catalogDirectory), realpathSync(boundaryRoot));
+    prepareDestinationCatalog(boundaryRoot, catalogDirectory);
     writeExclusiveFile(destinationPath, sourceBytes);
     return { status: "copied", destination, destinationPath, rootName: selected.rootName };
   }
@@ -111,9 +110,7 @@ export function copyWorkflowNamespace(
   }
   assertNamespaceSymlinksConfined(sourceDirectory);
 
-  assertSafeDestinationChain(boundaryRoot, [WORKFLOW_ROOT_DIRNAME, WORKFLOW_SAVED_SOURCE_DIRNAME]);
-  mkdirSync(catalogDirectory, { recursive: true });
-  assertPathWithinBoundary(realpathSync(catalogDirectory), realpathSync(boundaryRoot));
+  prepareDestinationCatalog(boundaryRoot, catalogDirectory);
 
   let claimed = false;
   try {
@@ -228,6 +225,12 @@ function flatRootWorkflowPath(row: WorkflowCatalogCurrentRow): string | undefine
   if (row.role !== "root" || row.name !== row.rootName) return undefined;
   if (path.basename(row.originPath) !== `${row.rootName}${WORKFLOW_ENTRY_SUFFIX}`) return undefined;
   return row.originPath;
+}
+
+function prepareDestinationCatalog(boundaryRoot: string, catalogDirectory: string): void {
+  assertSafeDestinationChain(boundaryRoot, [WORKFLOW_ROOT_DIRNAME, WORKFLOW_SAVED_SOURCE_DIRNAME]);
+  mkdirSync(catalogDirectory, { recursive: true });
+  assertPathWithinBoundary(realpathSync(catalogDirectory), realpathSync(boundaryRoot));
 }
 
 function assertSafeDestinationChain(boundaryRoot: string, relativeParts: readonly string[]): void {

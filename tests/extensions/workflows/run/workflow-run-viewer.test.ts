@@ -363,8 +363,8 @@ describe("workflow persisted evidence viewer", () => {
     const root = makeRoot();
     const scriptFile = path.join(root, "scripts", "local.workflow.mjs");
     mkdirSync(path.dirname(scriptFile), { recursive: true });
-    writeFileSync(scriptFile, "export default async () => 'ok';\n", "utf8");
-    const cases = [
+    writeFileSync(scriptFile, "export default async () => 'ok';\n");
+    const cases: Array<[string, string, string, Record<string, string>]> = [
       ["20260722-010205-proj", "[P]", "deploy-check", { kind: "name", ref: "deploy-check", source: "project" }],
       ["20260722-010204-user", "[U]", "personal-audit", { kind: "name", ref: "personal-audit", source: "personal" }],
       [
@@ -379,7 +379,7 @@ describe("workflow persisted evidence viewer", () => {
         "scripts/local.workflow.mjs",
         { kind: "scriptPath", ref: scriptFile, source: "project" },
       ],
-    ] as const;
+    ];
     for (const [runId, , , target] of cases) {
       writeJournal(root, runId, [journal(runId, "phase", { phase: "plan" })], { runId, ok: true, target });
     }
@@ -430,21 +430,36 @@ describe("workflow persisted evidence viewer", () => {
       expect(screen).toContain(`copy: ${repairRequest}`);
     }
   });
+
+  it("hides invalid persisted targets and strips C1 control chars from valid scriptPath targets", () => {
+    const root = makeRoot();
+    const runs: Array<[string, Record<string, string>]> = [
+      ["20260722-010403-bad1", { kind: "scriptPath", ref: "../../../../etc/passwd", source: "project" }],
+      ["20260722-010402-bad2", { kind: "name", ref: "deploy", source: "project", path: "/etc/passwd" }],
+      [
+        "20260722-010401-ctrl",
+        { kind: "scriptPath", ref: "scripts/\u009d0;pwned\u009cline1\u0085line2.workflow.mjs", source: "project" },
+      ],
+    ];
+    for (const [runId, target] of runs) {
+      writeJournal(root, runId, [journal(runId, "phase", { phase: "p" })], { runId, ok: true, target });
+    }
+    const viewer80 = openViewer(root, { rows: 24, columns: 80 }).render(80).join("\n");
+    const wide = buildRunsListBlock(root, 10, false).body?.join("\n") ?? "";
+    const compact = buildRunsListBlock(root, 10, true).body?.join("\n") ?? "";
+    for (const surface of [viewer80, wide, compact]) expect(surface).not.toMatch(/passwd|deploy|[\u0080-\u009f]/u);
+    for (const badId of ["20260722-010403-bad1", "20260722-010402-bad2"]) {
+      expect(viewer80).toContain(`${badId} · unknown · phase=p`);
+      expect(wide).toContain(`[R]  unknown    ${badId}  phase=p`);
+      expect(compact).toContain(`[R] unknown ${badId} phase=p`);
+    }
+    expect(viewer80).toMatch(/20260722-010401-ctrl · \[P\] .*\.\.\. · completed/u);
+  });
 });
 
-function openViewer(
-  root: string,
-  options: { rows?: number; columns?: number; runId?: string; done?: () => void } = {},
-): WorkflowRunViewer {
-  const terminal = { rows: options.rows ?? 20, columns: options.columns ?? 80 };
-  return new WorkflowRunViewer(
-    { requestRender: vi.fn(), terminal },
-    {},
-    {},
-    root,
-    options.done ?? vi.fn(),
-    options.runId,
-  );
+function openViewer(root: string, opt: { rows?: number; columns?: number; runId?: string; done?: () => void } = {}) {
+  const tui = { requestRender: vi.fn(), terminal: { rows: opt.rows ?? 20, columns: opt.columns ?? 80 } };
+  return new WorkflowRunViewer(tui, {}, {}, root, opt.done ?? vi.fn(), opt.runId);
 }
 
 function makeRoot(): string {
@@ -457,40 +472,40 @@ function createEvidenceRun(
   root: string,
   runId: string,
   calls: Array<{ callId: string; name: string; answer: string }>,
-): void {
-  const lines = [journal(runId, "phase", { phase: "plan" })];
-  for (const call of calls) {
-    lines.push(journal(runId, "agent_start", { phase: "plan", callId: call.callId, agent: "planner" }));
-    lines.push(
-      journal(runId, "agent_end", { phase: "plan", callId: call.callId, agent: "planner", status: "completed" }),
-    );
-  }
-  const runDir = writeJournal(root, runId, lines);
+) {
+  const lines = [
+    journal(runId, "phase", { phase: "plan" }),
+    ...calls.flatMap((c) => [
+      journal(runId, "agent_start", { phase: "plan", callId: c.callId, agent: "planner" }),
+      journal(runId, "agent_end", { phase: "plan", callId: c.callId, agent: "planner", status: "completed" }),
+    ]),
+  ];
   const store = createWorkflowArtifactStore({
     projectRoot: root,
     runId,
-    runDir,
+    runDir: writeJournal(root, runId, lines),
     now: () => "2026-07-22T01:01:01.000Z",
   });
-  for (const call of calls) {
-    const destinations = store.childEvidenceDestinations(call.callId);
-    const transcript = path.join(destinations.transcriptDir, "session.jsonl");
-    const result = path.join(destinations.resultArtifactsDir, "result.json");
-    mkdirSync(destinations.transcriptDir, { recursive: true });
-    mkdirSync(destinations.resultArtifactsDir, { recursive: true });
+  for (const { callId, name, answer } of calls) {
+    const { transcriptDir, resultArtifactsDir } = store.childEvidenceDestinations(callId);
+    const [transcript, result] = [
+      path.join(transcriptDir, "session.jsonl"),
+      path.join(resultArtifactsDir, "result.json"),
+    ];
+    mkdirSync(transcriptDir, { recursive: true });
+    mkdirSync(resultArtifactsDir, { recursive: true });
     writeFileSync(
       transcript,
-      `${JSON.stringify({ type: "session", id: `child-${call.callId}` })}\n${JSON.stringify({ type: "message", role: "assistant", text: call.answer })}\n`,
-      "utf8",
+      `${JSON.stringify({ type: "session", id: `child-${callId}` })}\n${JSON.stringify({ type: "message", role: "assistant", text: answer })}\n`,
     );
-    writeFileSync(result, `${JSON.stringify({ ok: true, answer: call.answer })}\n`, "utf8");
+    writeFileSync(result, `${JSON.stringify({ ok: true, answer })}\n`);
     store.recordAgentEvidence({
-      callId: call.callId,
-      name: call.name,
+      callId,
+      name,
       stage: "plan",
-      text: call.answer,
+      text: answer,
       replayed: false,
-      childSessionId: `child-${call.callId}`,
+      childSessionId: `child-${callId}`,
       childTracePath: transcript,
       resultArtifactPath: result,
     });
@@ -509,10 +524,6 @@ function writeJournal(
   return runDir;
 }
 
-function journal(
-  runId: string,
-  kind: "phase" | "agent_start" | "agent_end",
-  extra: Record<string, unknown>,
-): Record<string, unknown> {
+function journal(runId: string, kind: "phase" | "agent_start" | "agent_end", extra: Record<string, unknown>) {
   return { ts: "2026-07-22T01:01:01.000Z", runId, kind, ...extra };
 }

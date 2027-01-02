@@ -72,35 +72,54 @@ export function buildRunsListBlock(projectRoot: string, limit: number, compact =
   };
 }
 
+export function readValidRunTarget(
+  projectRoot: string,
+  runId: string,
+  runDir?: string,
+): WorkflowRunResultEnvelope["target"] {
+  const persisted = readWorkflowRunResult(projectRoot, runId, runDir);
+  return persisted !== null && workflowPersistedResultInvalidity(persisted) === undefined
+    ? persisted.target
+    : undefined;
+}
+
 export function formatRunTargetRef(
   target: WorkflowRunResultEnvelope["target"],
   projectRoot: string,
 ): string | undefined {
   if (target === undefined) return undefined;
-  const cleaned = stripVTControlCharacters(target.ref)
-    .replace(/[\u0000-\u001f\u007f]+/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
+  const cleaned = sanitizeRunTargetText(target.ref);
   if (cleaned === "") return undefined;
   if (target.kind === "name") return cleaned;
-  const safe = safeRecentWorkflowLabel({ kind: target.kind, ref: cleaned }, projectRoot).replace(/\s+/gu, " ").trim();
+  const safe = sanitizeRunTargetText(safeRecentWorkflowLabel({ kind: target.kind, ref: cleaned }, projectRoot));
   return safe === "" || safe === "unknown" ? undefined : safe;
 }
 
 export function formatRunTargetLabel(
   target: WorkflowRunResultEnvelope["target"],
   projectRoot: string,
+  maxRefChars?: number,
 ): string | undefined {
   if (target === undefined) return undefined;
   const badge = workflowSourceBadge(target.source);
   const ref = formatRunTargetRef(target, projectRoot);
-  return ref === undefined ? badge : `${badge} ${ref}`;
+  if (ref === undefined) return badge;
+  const capped =
+    maxRefChars !== undefined && ref.length > maxRefChars ? `${ref.slice(0, Math.max(1, maxRefChars - 3))}...` : ref;
+  return `${badge} ${capped}`;
+}
+
+function sanitizeRunTargetText(value: string): string {
+  return stripVTControlCharacters(value)
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
 }
 
 function formatRunRow(projectRoot: string, runId: string, runDir: string, compact = false): string {
   const s = readWorkflowRunSummary(projectRoot, runId, runDir);
   const journalDiagnostics = readWorkflowRunJournalState(projectRoot, runId, runDir).diagnostics.length;
-  const target = readWorkflowRunResult(projectRoot, runId, runDir)?.target;
+  const target = readValidRunTarget(projectRoot, runId, runDir);
   const source = target?.source;
   const targetRef = formatRunTargetRef(target, projectRoot);
   if (compact) {
@@ -198,14 +217,13 @@ export function buildRunDetailBlock(projectRoot: string, runId: string, compact 
         : persisted.error !== undefined
           ? `error: ${persisted.error}`
           : `result: ${persistedWorkflowDisposition(persisted).summary}`;
+  const formatMeta = (value: string): string => (compact ? compactWorkflowLine(value) : value);
   return {
     type: "VIEW",
     subject: "Workflow run",
-    primary: compact
-      ? compactWorkflowLine(
-          `[R]${source === undefined ? "" : ` ${workflowSourceBadge(source)}`} ${runId} · ${summary.status}${summary.phase === null ? "" : ` · phase=${summary.phase}`}`,
-        )
-      : `[R]${source === undefined ? "" : ` ${workflowSourceBadge(source)}`} ${runId} · ${summary.status}${summary.phase === null ? "" : ` · phase=${summary.phase}`}`,
+    primary: formatMeta(
+      `[R]${source === undefined ? "" : ` ${workflowSourceBadge(source)}`} ${runId} · ${summary.status}${summary.phase === null ? "" : ` · phase=${summary.phase}`}`,
+    ),
     badges: [
       { text: `status:${summary.status}`, tone: workflowStatusTone(summary.status) },
       ...(source === undefined ? [] : [{ text: workflowSourceBadge(source).slice(1, -1), tone: "muted" as const }]),
@@ -216,42 +234,23 @@ export function buildRunDetailBlock(projectRoot: string, runId: string, compact 
         : compact
           ? newestJournalLines.map(compactWorkflowLine)
           : newestJournalLines,
-    metadata: compact
-      ? [
-          WORKFLOW_SOURCE_LEGEND,
-          ...(journalCorruptionLine === null ? [] : [compactWorkflowLine(journalCorruptionLine)]),
-          compactWorkflowLine(`runDir: ${runDir}`),
-          ...(persisted?.workspaceDir === undefined
-            ? []
-            : [compactWorkflowLine(`workspaceDir: ${persisted.workspaceDir}`)]),
-          ...(scriptIdentity === undefined
-            ? []
-            : [compactWorkflowLine(formatOperatorScriptIdentity(scriptIdentity, persisted?.target?.ref))]),
-          ...(phaseLine === null ? [] : [compactWorkflowLine(phaseLine)]),
-          ...(replayLine === null ? [] : [compactWorkflowLine(replayLine)]),
-          ...(appliedBudgetLine === null ? [] : [compactWorkflowLine(appliedBudgetLine)]),
-          ...(budgetLine === null ? [] : [compactWorkflowLine(budgetLine)]),
-          compactWorkflowLine(compactResult),
-          ...failureLines,
-          ...(older > 0 ? [`+${older} older journal row(s) hidden`] : []),
-        ]
-      : [
-          WORKFLOW_SOURCE_LEGEND,
-          `Source: [R]${source === undefined ? "" : ` ${workflowSourceBadge(source)}`}`,
-          ...(journalCorruptionLine === null ? [] : [journalCorruptionLine]),
-          `runDir: ${runDir}`,
-          ...(persisted?.workspaceDir === undefined ? [] : [`workspaceDir: ${persisted.workspaceDir}`]),
-          ...(scriptIdentity === undefined
-            ? []
-            : [formatOperatorScriptIdentity(scriptIdentity, persisted?.target?.ref)]),
-          ...(phaseLine === null ? [] : [phaseLine]),
-          ...(replayLine === null ? [] : [replayLine]),
-          ...(appliedBudgetLine === null ? [] : [appliedBudgetLine]),
-          ...(budgetLine === null ? [] : [budgetLine]),
-          resultDetail,
-          ...failureLines,
-          ...(older > 0 ? [`+${older} older journal row(s) hidden`] : []),
-        ],
+    metadata: [
+      WORKFLOW_SOURCE_LEGEND,
+      ...(compact ? [] : [`Source: [R]${source === undefined ? "" : ` ${workflowSourceBadge(source)}`}`]),
+      ...(journalCorruptionLine === null ? [] : [formatMeta(journalCorruptionLine)]),
+      formatMeta(`runDir: ${runDir}`),
+      ...(persisted?.workspaceDir === undefined ? [] : [formatMeta(`workspaceDir: ${persisted.workspaceDir}`)]),
+      ...(scriptIdentity === undefined
+        ? []
+        : [formatMeta(formatOperatorScriptIdentity(scriptIdentity, persisted?.target?.ref))]),
+      ...(phaseLine === null ? [] : [formatMeta(phaseLine)]),
+      ...(replayLine === null ? [] : [formatMeta(replayLine)]),
+      ...(appliedBudgetLine === null ? [] : [formatMeta(appliedBudgetLine)]),
+      ...(budgetLine === null ? [] : [formatMeta(budgetLine)]),
+      formatMeta(compact ? compactResult : resultDetail),
+      ...failureLines,
+      ...(older > 0 ? [`+${older} older journal row(s) hidden`] : []),
+    ],
     controls: ["Refresh/list: /workflows status · Full artifact: result.json"],
   };
 }

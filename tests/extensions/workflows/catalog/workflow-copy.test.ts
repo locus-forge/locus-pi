@@ -300,6 +300,35 @@ describe("workflow namespace copy", () => {
     expect(existsSync(path.join(home, ".locus-pi", "workflows", "gone-wf.workflow.mjs"))).toBe(false);
     expect(existsSync(path.join(home, ".locus-pi", "workflows", "converted-wf.workflow.mjs"))).toBe(false);
   });
+
+  it("rejects symlinked or non-directory destination parent chains before probing conflicts", () => {
+    const symlinkEnv = temporaryEnvironment();
+    writeFlatWorkflow(symlinkEnv.project, "solo", 'export default async()=>"solo";\n');
+    const selectedSymlink = buildWorkflowCatalogModel(symlinkEnv.project, symlinkEnv.project).current.find(
+      (row) => row.name === "solo",
+    )!;
+    const externalDir = mkdtempSync(path.join(tmpdir(), "workflow-copy-external-"));
+    roots.push(externalDir);
+    writeFileSync(path.join(externalDir, "solo.workflow.mjs"), "existing outside\n", "utf8");
+    mkdirSync(path.join(symlinkEnv.home, ".locus-pi"), { recursive: true });
+    symlinkSync(externalDir, path.join(symlinkEnv.home, ".locus-pi", "workflows"));
+
+    expect(() => copyWorkflowNamespace(selectedSymlink, "personal", symlinkEnv.project, symlinkEnv.project)).toThrow(
+      /symbolic link/u,
+    );
+
+    const fileEnv = temporaryEnvironment();
+    writeFlatWorkflow(fileEnv.project, "solo", 'export default async()=>"solo";\n');
+    const selectedFile = buildWorkflowCatalogModel(fileEnv.project, fileEnv.project).current.find(
+      (row) => row.name === "solo",
+    )!;
+    mkdirSync(path.join(fileEnv.home, ".locus-pi"), { recursive: true });
+    writeFileSync(path.join(fileEnv.home, ".locus-pi", "workflows"), "not a directory\n", "utf8");
+
+    expect(() => copyWorkflowNamespace(selectedFile, "personal", fileEnv.project, fileEnv.project)).toThrow(
+      /not a directory/u,
+    );
+  });
 });
 
 function writeFlatWorkflow(scopeRoot: string, name: string, content: string): string {

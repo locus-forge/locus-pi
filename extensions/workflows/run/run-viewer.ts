@@ -6,13 +6,13 @@ import { readWorkflowArtifactRecord, type WorkflowArtifactRecord } from "../runt
 import {
   listWorkflowRuns,
   readWorkflowRunJournalState,
-  readWorkflowRunResult,
   readWorkflowRunSummary,
   type WorkflowRunStatus,
 } from "../runtime/records/journal.js";
 import {
   formatRunTargetLabel,
   loadRunEvidence,
+  readValidRunTarget,
   type RunEvidenceModel,
   type StageRow,
   type EvidenceRow,
@@ -435,7 +435,7 @@ export class WorkflowResultViewer implements CustomUiComponent {
 function runRow(projectRoot: string, runId: string, runDir: string): RunRow {
   const summary = readWorkflowRunSummary(projectRoot, runId, runDir);
   const journal = readWorkflowRunJournalState(projectRoot, runId, runDir);
-  const targetLabel = formatRunTargetLabel(readWorkflowRunResult(projectRoot, runId, runDir)?.target, projectRoot);
+  const targetLabel = formatRunTargetLabel(readValidRunTarget(projectRoot, runId, runDir), projectRoot, 36);
   return {
     runId,
     ...(targetLabel === undefined ? {} : { targetLabel }),
