@@ -146,6 +146,39 @@ it.each([
   expect(computeWorkflowDataflowPrefixIdentities(script)?.has("one")).toBe(true);
 });
 
+it.each([
+  [
+    "block class",
+    `const rows=[input]; {class rows { static map = fn => [fn]; } var tasks=rows.map(()=>${summarize});}`,
+  ],
+  ["items", `try { throw () => ({map:fn=>[fn]}); } catch(items) { var tasks=items().map(()=>${summarize}); }`],
+  ["dsl", `try { throw {items:()=>({map:fn=>[fn]})}; } catch(dsl) { var tasks=dsl.items().map(()=>${summarize}); }`],
+  ["parallel", `try { throw list=>list; } catch(parallel) { var tasks=parallel([()=>${summarize}]); }`],
+  ["pipeline", `try { throw (value,fn)=>[fn]; } catch(pipeline) { var tasks=pipeline(input,()=>${summarize}); }`],
+  ["workflow", `try { throw fn=>[fn]; } catch(workflow) { var tasks=workflow(()=>${summarize}); }`],
+])("refuses stale replay when a local %s captures a task before publication", async (_kind, capture) => {
+  // Function-scoped tasks survive the shadowing block and run after the edit.
+  const script = `export const meta={inputSchema:{type:"string"}};
+  export default async function run(dsl,input) {
+    const {agent,parallel,items,pipeline,workflow,publishArtifact}=dsl;
+    ${capture}
+    publishArtifact("context.md","v1");
+    return await parallel(tasks);
+  }`;
+  const edited = script.replace('"v1"', '"v2"');
+  await withStructuredSourceSdk(script, [rawTurn(['{"value":"summary of v1"}'])], async (fixture) => {
+    const first = await fixture.run({ inputValue: "task" });
+    expect(first.ok, first.error).toBe(true);
+    expect(first.result).toEqual(["summary of v1"]);
+    const next = await fixture.run({ source: edited, inputValue: "task", resumeFromRunId: first.runId });
+    expect(next.ok).toBe(false);
+    expect(next.error).toContain("requires proven callable coverage");
+    expect(fixture.counters.physical).toBe(1);
+  });
+  expect(assessWorkflowStructuredReplayCoverage(edited)).toBe(false);
+  expect(computeWorkflowDataflowPrefixIdentities(edited)).toBeUndefined();
+});
+
 it("rejects callbacks passed through an arbitrary helper", () => {
   const script = `function save(task){return task;}
   export default async function run({agent,parallel},input){
