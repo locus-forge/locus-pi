@@ -20,7 +20,7 @@
  * }} StageDiffRow
  * @typedef {{
  *   identity: {
- *     runIdA: string, runIdB: string, workflowNameA: string | null, workflowNameB: string | null, workflowChanged: boolean,
+ *     runIdA: string, runIdB: string, workflowNameA: string | null, workflowNameB: string | null, workflowIdentityKnown: boolean, workflowChanged: boolean,
  *     scriptSha256A: string | null, scriptSha256B: string | null, scriptIdentityKnown: boolean, scriptChanged: boolean,
  *     statusA: string, statusB: string, statusChanged: boolean, okA: boolean | null, okB: boolean | null, okChanged: boolean,
  *     dispositionA: NormalizedDisposition | null, dispositionB: NormalizedDisposition | null,
@@ -82,11 +82,21 @@ function buildStageRow(matchStatus, callA, callB) {
   const fallbackA = callA?.modelRoleFallback ?? null;
   const fallbackB = callB?.modelRoleFallback ?? null;
   const fallbackChanged = matched && fallbackA !== fallbackB;
-  const modelChanged =
+  const replayedMissingModel =
     matched &&
-    ((callA.executedModel ?? null) !== (callB.executedModel ?? null) ||
-      (callA.modelRole ?? null) !== (callB.modelRole ?? null) ||
-      fallbackChanged);
+    ((callA.replayed === true && callA.executedModel === null) ||
+      (callB.replayed === true && callB.executedModel === null));
+  const execModelChanged =
+    matched &&
+    (replayedMissingModel
+      ? callA.executedModel !== null && callB.executedModel !== null && callA.executedModel !== callB.executedModel
+      : (callA.executedModel ?? null) !== (callB.executedModel ?? null));
+  const roleChanged =
+    matched &&
+    (replayedMissingModel
+      ? callA.modelRole !== null && callB.modelRole !== null && callA.modelRole !== callB.modelRole
+      : (callA.modelRole ?? null) !== (callB.modelRole ?? null));
+  const modelChanged = matched && (execModelChanged || roleChanged || fallbackChanged);
 
   const cA = callA?.choiceDecision ?? null;
   const cB = callB?.choiceDecision ?? null;
@@ -219,10 +229,13 @@ export function compareWorkflowRuns(runA, runB) {
   const warn = (/** @type {string} */ code, /** @type {string} */ message) =>
     diagnostics.push({ scope: "compare", code, message });
 
-  const workflowChanged = runA.workflowName !== runB.workflowName;
+  const workflowIdentityKnown = runA.workflowName !== null && runB.workflowName !== null;
+  const workflowChanged = workflowIdentityKnown && runA.workflowName !== runB.workflowName;
   const scriptIdentityKnown = runA.scriptSha256 !== null && runB.scriptSha256 !== null;
-  const scriptChanged = runA.scriptSha256 !== runB.scriptSha256;
+  const scriptChanged = scriptIdentityKnown && runA.scriptSha256 !== runB.scriptSha256;
 
+  if (!workflowIdentityKnown)
+    warn("workflow-identity-missing", "Workflow name missing on one or both runs; workflow equivalence is unproven.");
   if (workflowChanged)
     warn(
       "workflow-changed",
@@ -279,6 +292,7 @@ export function compareWorkflowRuns(runA, runB) {
       runIdB: runB.runId,
       workflowNameA: runA.workflowName,
       workflowNameB: runB.workflowName,
+      workflowIdentityKnown,
       workflowChanged,
       scriptSha256A: runA.scriptSha256,
       scriptSha256B: runB.scriptSha256,

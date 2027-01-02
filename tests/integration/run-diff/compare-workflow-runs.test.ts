@@ -262,6 +262,7 @@ describe("workflow run diff engine and CLI", () => {
     expect(diff.totals.freshCalls).toEqual({ a: 2, b: 1, delta: -1 });
     expect(diff.stages[0]!.replayChanged).toBe(true);
     expect(diff.stages[0]!.replay).toEqual({ a: false, b: true });
+    expect(diff.stages[0]!.modelChanged).toBe(false);
     expect(diff.stages[1]!.replayChanged).toBe(false);
     expect(diff.stages[1]!.replay).toEqual({ a: false, b: false });
   });

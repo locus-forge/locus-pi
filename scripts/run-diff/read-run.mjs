@@ -5,7 +5,7 @@ import {
   isRecord,
   makeExcerpt,
   nonEmptyString,
-  openRunRoot,
+  openRunContext,
   readArtifactIndex,
   readCallMetricsFromArtifacts,
   readJournalLines,
@@ -20,6 +20,7 @@ const VALID_AGENT_END_STATUSES = new Set(["completed", "failed", "cancelled", "b
 const VALID_CANCELLATION_REASONS = new Set(["operator_stop", "session_shutdown", "aborted"]);
 
 /**
+ * @typedef {import("./fs-safe.mjs").RunReadContext} RunReadContext
  * @typedef {import("./fs-safe.mjs").RunReadDiagnostic} RunReadDiagnostic
  * @typedef {import("./fs-safe.mjs").PrimaryArtifactProjection} PrimaryArtifactProjection
  * @typedef {import("./fs-safe.mjs").ReplayLogSummary} ReplayLogSummary
@@ -166,8 +167,9 @@ function createCallState(callId, logicalCallId, line) {
   };
 }
 
-/** @param {Record<string, unknown>[]} lines @param {string} rootDir @param {string} rootReal @param {Map<string, Record<string, unknown>>} artifactById @param {RunReadDiagnostic[]} diags */
-function extractCallsFromJournal(lines, rootDir, rootReal, artifactById, diags) {
+/** @param {Record<string, unknown>[]} lines @param {RunReadContext} ctx @param {Map<string, Record<string, unknown>>} artifactById */
+function extractCallsFromJournal(lines, ctx, artifactById) {
+  const { diags } = ctx;
   /** @type {Map<string, ReturnType<typeof createCallState>>} */
   const builders = new Map();
   /** @type {Map<string, ReturnType<typeof createCallState>>} */
@@ -276,7 +278,7 @@ function extractCallsFromJournal(lines, rootDir, rootReal, artifactById, diags) 
     const pairKey = JSON.stringify([r.phase, r.label]);
     const occ = (counts.get(pairKey) ?? 0) + 1;
     counts.set(pairKey, occ);
-    const { turns, toolCalls } = readCallMetricsFromArtifacts(rootDir, rootReal, artifactById, state.lastRecord, diags);
+    const { turns, toolCalls } = readCallMetricsFromArtifacts(ctx, artifactById, state.lastRecord);
     const spanMs =
       state.startedAtMs !== null && state.endedAtMs !== null && state.endedAtMs >= state.startedAtMs
         ? state.endedAtMs - state.startedAtMs
@@ -294,16 +296,15 @@ function extractCallsFromJournal(lines, rootDir, rootReal, artifactById, diags) 
   return { calls, sawCancellation, errorLines, firstTsMs, lastTsMs };
 }
 
-/** @param {string} runDir @returns {WorkflowRunSnapshot} */
-export function readWorkflowRun(runDir) {
-  const { rootDir, rootReal } = openRunRoot(runDir);
-  /** @type {RunReadDiagnostic[]} */
-  const diags = [];
+/** @param {string} runDir @param {{ maxBytes?: number }} [options] @returns {WorkflowRunSnapshot} */
+export function readWorkflowRun(runDir, options = {}) {
+  const ctx = openRunContext(runDir, options);
+  const { rootDir, diags } = ctx;
   const resultRel = path.join("runtime", "result.json");
-  const journalLines = readJournalLines(rootDir, rootReal, diags);
-  const resultJson = safeReadJsonObject(rootDir, rootReal, resultRel, diags);
-  const launchBinding = safeReadJsonObject(rootDir, rootReal, path.join("runtime", "launch-binding.json"), diags);
-  const replayLog = readReplayLog(rootDir, rootReal, diags);
+  const journalLines = readJournalLines(ctx);
+  const resultJson = safeReadJsonObject(ctx, resultRel);
+  const launchBinding = safeReadJsonObject(ctx, path.join("runtime", "launch-binding.json"));
+  const replayLog = readReplayLog(ctx);
 
   const journalRunId = journalLines.map((l) => nonEmptyString(l.runId)).find((id) => id !== null) ?? null;
   const resultRunId = resultJson ? nonEmptyString(resultJson.runId) : null;
@@ -314,8 +315,8 @@ export function readWorkflowRun(runDir) {
   if (!resultRunId && !bindingRunId && !journalRunId)
     addDiag(diags, "runid-inferred", `Inferred runId ${JSON.stringify(runId)} from directory name.`);
 
-  const artifacts = readArtifactIndex(rootDir, rootReal, runId, diags);
-  const ex = extractCallsFromJournal(journalLines, rootDir, rootReal, artifacts.byId, diags);
+  const artifacts = readArtifactIndex(ctx, runId);
+  const ex = extractCallsFromJournal(journalLines, ctx, artifacts.byId);
   const outcome = resolveRunOutcome(
     resultJson,
     resultRel,
@@ -365,7 +366,7 @@ export function readWorkflowRun(runDir) {
   const resultError = resultJson ? nonEmptyString(resultJson.error) : null;
   const resVal = resultJson && Object.hasOwn(resultJson, "result") ? resultJson.result : undefined;
   const resSummary = summarizeResultValue(resVal, resultError);
-  verifyResultTextProjection(rootDir, rootReal, resultJson, diags);
+  verifyResultTextProjection(ctx, resultJson);
 
   return {
     runDir: rootDir,

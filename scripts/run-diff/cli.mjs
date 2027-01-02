@@ -55,8 +55,13 @@ export function parseCliArgs(argv) {
 }
 
 /** @param {string} value @returns {string} */
+function sanitizeLine(value) {
+  return value.replace(/\r\n|\r|\n/gu, " ");
+}
+
+/** @param {string} value @returns {string} */
 function escapeCell(value) {
-  return value.replace(/\r?\n/gu, " ").replace(/\|/gu, "\\|");
+  return sanitizeLine(value).replace(/\|/gu, "&#124;");
 }
 
 /** @param {string | null} sha @returns {string} */
@@ -99,8 +104,10 @@ function formatStageTitle(stage) {
 
 /** @param {StageDiffRow} stage @returns {string} */
 function formatModelCell(stage) {
-  const a = stage.model.a ?? (stage.callA === null ? "—" : "unknown");
-  const b = stage.model.b ?? (stage.callB === null ? "—" : "unknown");
+  const fmtOne = (/** @type {string | null} */ m, /** @type {boolean | null} */ rep, /** @type {boolean} */ present) =>
+    m ?? (!present ? "—" : rep === true ? "replayed" : "unknown");
+  const a = fmtOne(stage.model.a, stage.replay.a, stage.callA !== null);
+  const b = fmtOne(stage.model.b, stage.replay.b, stage.callB !== null);
   const tags = [];
   if (stage.modelChanged) tags.push("changed");
   if (stage.model.fallbackA !== null || stage.model.fallbackB !== null) tags.push("role-fallback");
@@ -158,13 +165,8 @@ export function formatMarkdownDiff(diff) {
   const [tokOutA, tokOutB, tokOutDelta] = fmtNullableDeltaRow(totals.tokens.output);
   const [tokTotA, tokTotB, tokTotDelta] = fmtNullableDeltaRow(totals.tokens.total);
 
-  const scriptNote = !identity.scriptIdentityKnown
-    ? identity.scriptChanged
-      ? "changed (partial identity)"
-      : "unknown"
-    : identity.scriptChanged
-      ? "changed"
-      : "same";
+  const workflowNote = !identity.workflowIdentityKnown ? "unknown" : identity.workflowChanged ? "changed" : "same";
+  const scriptNote = !identity.scriptIdentityKnown ? "unknown" : identity.scriptChanged ? "changed" : "same";
 
   const lines = [
     "# Workflow Run Diff",
@@ -174,8 +176,8 @@ export function formatMarkdownDiff(diff) {
     "| Field | Run A | Run B | Delta / State |",
     "| --- | --- | --- | --- |",
     `| Run ID | ${escapeCell(identity.runIdA)} | ${escapeCell(identity.runIdB)} | — |`,
-    `| Workflow | ${escapeCell(identity.workflowNameA ?? "n/a")} | ${escapeCell(identity.workflowNameB ?? "n/a")} | ${identity.workflowChanged ? "changed" : "same"} |`,
-    `| Script SHA-256 | ${shortSha(identity.scriptSha256A)} | ${shortSha(identity.scriptSha256B)} | ${scriptNote} |`,
+    `| Workflow | ${escapeCell(identity.workflowNameA ?? "n/a")} | ${escapeCell(identity.workflowNameB ?? "n/a")} | ${workflowNote} |`,
+    `| Script SHA-256 | ${escapeCell(shortSha(identity.scriptSha256A))} | ${escapeCell(shortSha(identity.scriptSha256B))} | ${scriptNote} |`,
     `| Status | ${escapeCell(identity.statusA)} | ${escapeCell(identity.statusB)} | ${identity.statusChanged ? "changed" : "same"} |`,
     `| OK | ${fmtBool(identity.okA)} | ${fmtBool(identity.okB)} | ${identity.okChanged ? "changed" : "same"} |`,
     `| Elapsed | ${elapsedA} | ${elapsedB} | ${elapsedDelta} |`,
@@ -211,7 +213,7 @@ export function formatMarkdownDiff(diff) {
     "| Surface | Run A | Run B | State |",
     "| --- | --- | --- | --- |",
     `| Disposition | ${escapeCell(resultDiff.statusA)} | ${escapeCell(resultDiff.statusB)} | ${resultDiff.dispositionChanged ? "changed" : "same"} |`,
-    `| Result Digest | ${shortSha(resultDiff.sha256A)} | ${shortSha(resultDiff.sha256B)} | ${resultDiff.resultChanged === null ? "unavailable" : resultDiff.resultChanged ? "changed" : "same"} |`,
+    `| Result Digest | ${escapeCell(shortSha(resultDiff.sha256A))} | ${escapeCell(shortSha(resultDiff.sha256B))} | ${resultDiff.resultChanged === null ? "unavailable" : resultDiff.resultChanged ? "changed" : "same"} |`,
     `| Result Summary | ${escapeCell(resultDiff.summaryA ?? "n/a")} | ${escapeCell(resultDiff.summaryB ?? "n/a")} | ${resultDiff.errorChanged ? "error-changed" : resultDiff.decisionChanged ? "decision-changed" : "—"} |`,
     `| Primary Artifact | ${escapeCell(primary.presentA ? `${primary.nameA ?? "primary"} (${shortSha(primary.sha256A)}${primary.verifiedA ? "" : ", unverified"})` : "none")} | ${escapeCell(primary.presentB ? `${primary.nameB ?? "primary"} (${shortSha(primary.sha256B)}${primary.verifiedB ? "" : ", unverified"})` : "none")} | ${primary.changed ? "changed" : primary.presentA ? "same" : "none"} |`,
   );
@@ -221,8 +223,8 @@ export function formatMarkdownDiff(diff) {
     lines.push("- None.");
   } else {
     for (const diag of diagnostics) {
-      const loc = diag.file ? ` (${diag.file}${diag.lineNumber ? `:${diag.lineNumber}` : ""})` : "";
-      lines.push(`- [${diag.scope}][${diag.code}]${loc}: ${diag.message}`);
+      const loc = diag.file ? ` (${sanitizeLine(diag.file)}${diag.lineNumber ? `:${diag.lineNumber}` : ""})` : "";
+      lines.push(`- [${sanitizeLine(diag.scope)}][${sanitizeLine(diag.code)}]${loc}: ${sanitizeLine(diag.message)}`);
     }
   }
   lines.push("");

@@ -4,9 +4,11 @@ import path from "node:path";
 
 const ARTIFACT_INDEX_VERSION = "locus.workflow.artifacts.v1";
 const EXCERPT_MAX_CHARS = 240;
+export const MAX_RUN_FILE_BYTES = 32 * 1024 * 1024;
 
 /**
  * @typedef {{ code: string, message: string, file?: string, lineNumber?: number | null }} RunReadDiagnostic
+ * @typedef {{ rootDir: string, rootReal: string, diags: RunReadDiagnostic[], maxBytes: number }} RunReadContext
  * @typedef {{ artifactId: string, name: string, sha256: string, size: number, relativePath: string, verified: boolean, excerpt: string | null }} PrimaryArtifactProjection
  * @typedef {{ present: boolean, entryCount: number, agentEntries: number, recordedNodes: string[] }} ReplayLogSummary
  */
@@ -46,60 +48,74 @@ export function addDiag(list, code, message, file, lineNumber) {
   list.push(diag);
 }
 
-/** @param {string} runDir @returns {{ rootDir: string, rootReal: string }} */
-export function openRunRoot(runDir) {
-  if (typeof runDir !== "string" || runDir.trim() === "") {
-    throw new Error("Run directory path must be a non-empty string.");
+/** @param {string} runDir @param {{ maxBytes?: number }} [options] @returns {RunReadContext} */
+export function openRunContext(runDir, options = {}) {
+  if (typeof runDir !== "string" || runDir.trim() === "" || runDir.includes("\0")) {
+    throw new Error("Run directory path must be a valid non-empty string.");
   }
   const rootDir = path.resolve(runDir);
   const stat = lstatSync(rootDir, { throwIfNoEntry: false });
   if (stat === undefined) throw new Error(`Run directory does not exist: ${rootDir}`);
   if (stat.isSymbolicLink()) throw new Error(`Run directory must not be a symlink: ${rootDir}`);
   if (!stat.isDirectory()) throw new Error(`Run path is not a directory: ${rootDir}`);
-  return { rootDir, rootReal: realpathSync(rootDir) };
+  const maxBytes =
+    typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes >= 0
+      ? options.maxBytes
+      : MAX_RUN_FILE_BYTES;
+  return { rootDir, rootReal: realpathSync(rootDir), diags: [], maxBytes };
+}
+
+/** @param {string} rel */
+function isEscapingRel(rel) {
+  const n = path.normalize(rel);
+  return n === "." || n === ".." || path.isAbsolute(n) || n.startsWith(`..${path.sep}`);
 }
 
 /**
- * Read one regular file inside a validated run directory without following symlinks.
- * @param {string} rootDir @param {string} rootReal @param {string} relPath @param {RunReadDiagnostic[]} diags
+ * Read one regular file inside a validated run directory without following symlinks or exceeding maxBytes.
+ * @param {string} rootDir @param {string} rootReal @param {string} relPath @param {RunReadDiagnostic[]} diags @param {number} [maxBytes]
  * @returns {{ status: "ok", bytes: Buffer } | { status: "missing" } | { status: "unsafe" }}
  */
-export function safeReadRunFile(rootDir, rootReal, relPath, diags) {
-  const norm = path.normalize(relPath);
-  if (norm === "." || norm === ".." || path.isAbsolute(norm) || norm.startsWith(`..${path.sep}`)) {
-    addDiag(diags, "unsafe-path", `Refused path outside run dir: ${relPath}`, relPath);
+export function safeReadRunFile(rootDir, rootReal, relPath, diags, maxBytes = MAX_RUN_FILE_BYTES) {
+  if (relPath.includes("\0") || isEscapingRel(relPath)) {
+    const why = relPath.includes("\0") ? "path with null byte" : "path outside run dir";
+    addDiag(diags, "unsafe-path", `Refused ${why}: ${JSON.stringify(relPath)}`, relPath);
     return { status: "unsafe" };
   }
-  const parts = norm.split(path.sep).filter(Boolean);
-  let current = rootDir;
-  for (let i = 0; i < parts.length; i += 1) {
-    const part = parts[i];
-    if (part === undefined) continue;
-    current = path.join(current, part);
-    const isLeaf = i === parts.length - 1;
-    const stat = lstatSync(current, { throwIfNoEntry: false });
-    if (stat === undefined) return { status: "missing" };
-    if (stat.isSymbolicLink()) {
-      addDiag(diags, "unsafe-symlink", `Refused symlink: ${relPath}`, relPath);
-      return { status: "unsafe" };
-    }
-    if (isLeaf ? !stat.isFile() : !stat.isDirectory()) {
-      addDiag(diags, "unsafe-file-type", `Expected ${isLeaf ? "regular file" : "directory"} at ${relPath}`, relPath);
-      return { status: "unsafe" };
-    }
-  }
-  const relReal = path.relative(rootReal, realpathSync(current));
-  if (relReal === ".." || relReal.startsWith(`..${path.sep}`) || path.isAbsolute(relReal)) {
-    addDiag(diags, "path-escape", `Path escapes run boundary: ${relPath}`, relPath);
-    return { status: "unsafe" };
-  }
+  const parts = path.normalize(relPath).split(path.sep).filter(Boolean);
   let fd;
   try {
+    let current = rootDir;
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      if (part === undefined) continue;
+      current = path.join(current, part);
+      const isLeaf = i === parts.length - 1;
+      const stat = lstatSync(current, { throwIfNoEntry: false });
+      if (stat === undefined) return { status: "missing" };
+      if (stat.isSymbolicLink()) {
+        addDiag(diags, "unsafe-symlink", `Refused symlink: ${relPath}`, relPath);
+        return { status: "unsafe" };
+      }
+      if (isLeaf ? !stat.isFile() : !stat.isDirectory()) {
+        addDiag(diags, "unsafe-file-type", `Expected ${isLeaf ? "regular file" : "directory"} at ${relPath}`, relPath);
+        return { status: "unsafe" };
+      }
+    }
+    const relReal = path.relative(rootReal, realpathSync(current));
+    if (relReal === ".." || relReal.startsWith(`..${path.sep}`) || path.isAbsolute(relReal)) {
+      addDiag(diags, "path-escape", `Path escapes run boundary: ${relPath}`, relPath);
+      return { status: "unsafe" };
+    }
     fd = openSync(current, constants.O_RDONLY | constants.O_NOFOLLOW);
     const opened = fstatSync(fd);
     const listed = lstatSync(current);
     if (!opened.isFile() || opened.dev !== listed.dev || opened.ino !== listed.ino) {
       addDiag(diags, "file-changed", `File changed during read: ${relPath}`, relPath);
+      return { status: "unsafe" };
+    }
+    if (opened.size > maxBytes) {
+      addDiag(diags, "file-too-large", `File exceeds ${maxBytes}B limit (${opened.size}B): ${relPath}`, relPath);
       return { status: "unsafe" };
     }
     return { status: "ok", bytes: readFileSync(fd) };
@@ -113,17 +129,20 @@ export function safeReadRunFile(rootDir, rootReal, relPath, diags) {
   }
 }
 
-/** @param {string} rootDir @param {string} rootReal @param {string} relPath @param {RunReadDiagnostic[]} diags @returns {Record<string, unknown> | null} */
-export function safeReadJsonObject(rootDir, rootReal, relPath, diags) {
-  const read = safeReadRunFile(rootDir, rootReal, relPath, diags);
+/** @param {RunReadContext} ctx @param {string} relPath */
+const readCtxFile = (ctx, relPath) => safeReadRunFile(ctx.rootDir, ctx.rootReal, relPath, ctx.diags, ctx.maxBytes);
+
+/** @param {RunReadContext} ctx @param {string} relPath @returns {Record<string, unknown> | null} */
+export function safeReadJsonObject(ctx, relPath) {
+  const read = readCtxFile(ctx, relPath);
   if (read.status !== "ok") return null;
   try {
     const parsed = JSON.parse(read.bytes.toString("utf8"));
     if (isRecord(parsed)) return parsed;
-    addDiag(diags, "malformed-json", `Expected JSON object in ${relPath}.`, relPath);
+    addDiag(ctx.diags, "malformed-json", `Expected JSON object in ${relPath}.`, relPath);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    addDiag(diags, "malformed-json", `Invalid JSON in ${relPath}: ${msg}`, relPath);
+    addDiag(ctx.diags, "malformed-json", `Invalid JSON in ${relPath}: ${msg}`, relPath);
   }
   return null;
 }
@@ -152,40 +171,45 @@ function parseNdjson(bytes, relPath, prefix, accept, diags) {
   return out;
 }
 
-/** @param {string} rootDir @param {string} rootReal @param {RunReadDiagnostic[]} diags @returns {Record<string, unknown>[]} */
-export function readJournalLines(rootDir, rootReal, diags) {
+/** @param {RunReadContext} ctx @returns {Record<string, unknown>[]} */
+export function readJournalLines(ctx) {
   const canonicalRel = path.join("runtime", "journal.ndjson");
   const flatRel = "journal.ndjson";
-  const canonical = safeReadRunFile(rootDir, rootReal, canonicalRel, diags);
-  const flatExists = lstatSync(path.join(rootDir, flatRel), { throwIfNoEntry: false }) !== undefined;
+  const canonical = readCtxFile(ctx, canonicalRel);
+  let flatExists = false;
+  try {
+    flatExists = lstatSync(path.join(ctx.rootDir, flatRel), { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    flatExists = false;
+  }
   let selected = canonical;
   let file = canonical.status === "ok" ? canonicalRel : null;
 
   if (canonical.status === "ok" && flatExists) {
-    addDiag(diags, "duplicate-journal", `Both ${canonicalRel} and ${flatRel} exist; using ${canonicalRel}.`, flatRel);
+    addDiag(ctx.diags, "duplicate-journal", `Both ${canonicalRel} and ${flatRel} exist; using canonical.`, flatRel);
   } else if (canonical.status === "missing") {
-    selected = safeReadRunFile(rootDir, rootReal, flatRel, diags);
+    selected = readCtxFile(ctx, flatRel);
     file = selected.status === "ok" ? flatRel : null;
   }
   if (selected.status !== "ok" || file === null) {
     if (canonical.status === "missing" && selected.status === "missing") {
-      addDiag(diags, "journal-missing", `Missing journal.ndjson (${canonicalRel} / ${flatRel}).`, canonicalRel);
+      addDiag(ctx.diags, "journal-missing", `Missing journal.ndjson (${canonicalRel} / ${flatRel}).`, canonicalRel);
     }
     return [];
   }
-  return parseNdjson(selected.bytes, file, "journal", (row) => typeof row.kind === "string", diags);
+  return parseNdjson(selected.bytes, file, "journal", (row) => typeof row.kind === "string", ctx.diags);
 }
 
-/** @param {string} rootDir @param {string} rootReal @param {RunReadDiagnostic[]} diags @returns {ReplayLogSummary} */
-export function readReplayLog(rootDir, rootReal, diags) {
+/** @param {RunReadContext} ctx @returns {ReplayLogSummary} */
+export function readReplayLog(ctx) {
   const rel = path.join("runtime", "replay.ndjson");
-  const read = safeReadRunFile(rootDir, rootReal, rel, diags);
+  const read = readCtxFile(ctx, rel);
   if (read.status !== "ok") return { present: false, entryCount: 0, agentEntries: 0, recordedNodes: [] };
   const validReplay = (/** @type {Record<string, unknown>} */ row) =>
     (row.v === 3 || row.v === 4) &&
     isNonNegInt(row.seq) &&
     (row.kind === "agent" || row.kind === "clock" || row.kind === "random");
-  const rows = parseNdjson(read.bytes, rel, "replay", validReplay, diags);
+  const rows = parseNdjson(read.bytes, rel, "replay", validReplay, ctx.diags);
   let agentEntries = 0;
   /** @type {string[]} */
   const recordedNodes = [];
@@ -198,51 +222,60 @@ export function readReplayLog(rootDir, rootReal, diags) {
   return { present: true, entryCount: rows.length, agentEntries, recordedNodes };
 }
 
-/** @param {string} rootDir @param {string} rootReal @param {Record<string, unknown>} rec @param {RunReadDiagnostic[]} diags */
-function readIndexedArtifact(rootDir, rootReal, rec, diags) {
-  if (typeof rec.relativePath !== "string") return null;
-  const normArt = path.normalize(rec.relativePath);
-  if (normArt === "." || normArt === ".." || path.isAbsolute(normArt) || normArt.startsWith(`..${path.sep}`)) {
-    addDiag(
-      diags,
-      "unsafe-artifact-path",
-      `Artifact path escapes artifacts dir: ${rec.relativePath}`,
-      rec.relativePath,
-    );
+/** @param {RunReadContext} ctx @param {Record<string, unknown>} rec */
+function readIndexedArtifact(ctx, rec) {
+  const rel = typeof rec.relativePath === "string" ? rec.relativePath : null;
+  if (rel === null) return null;
+  if (rel.includes("\0")) {
+    addDiag(ctx.diags, "unsafe-path", `Refused artifact path with null byte: ${JSON.stringify(rel)}`, rel);
     return null;
   }
-  const fullRel = path.join("runtime", "artifacts", normArt);
-  const read = safeReadRunFile(rootDir, rootReal, fullRel, diags);
+  if (isEscapingRel(rel)) {
+    addDiag(ctx.diags, "unsafe-artifact-path", `Artifact path escapes artifacts dir: ${rel}`, rel);
+    return null;
+  }
+  const fullRel = path.join("runtime", "artifacts", path.normalize(rel));
+  const read = readCtxFile(ctx, fullRel);
   if (read.status !== "ok") return null;
   const sha = createHash("sha256").update(read.bytes).digest("hex");
   const sizeOk = typeof rec.size !== "number" || read.bytes.byteLength === rec.size;
   const shaOk = typeof rec.sha256 !== "string" || sha === rec.sha256;
-  if (!sizeOk || !shaOk) addDiag(diags, "artifact-digest-mismatch", `Digest/size mismatch for ${fullRel}.`, fullRel);
+  if (!sizeOk || !shaOk) addDiag(ctx.diags, "artifact-digest-mismatch", `Digest mismatch for ${fullRel}.`, fullRel);
   return { bytes: read.bytes, verified: sizeOk && shaOk, fullRel };
 }
 
-/** @param {string} rootDir @param {string} rootReal @param {Map<string, Record<string, unknown>>} byId @param {unknown} ref @param {RunReadDiagnostic[]} diags */
-function readArtifactByRef(rootDir, rootReal, byId, ref, diags) {
-  const id = isRecord(ref) ? nonEmptyString(ref.artifactId) : null;
+/** @param {RunReadContext} ctx @param {Map<string, Record<string, unknown>>} byId @param {unknown} ref */
+function readArtifactByRef(ctx, byId, ref) {
+  if (!isRecord(ref)) return null;
+  const id = nonEmptyString(ref.artifactId);
   const rec = id ? byId.get(id) : undefined;
-  return rec ? { id, ...readIndexedArtifact(rootDir, rootReal, rec, diags) } : null;
+  if (!rec) return null;
+  const refSha = nonEmptyString(ref.sha256);
+  const recSha = nonEmptyString(rec.sha256);
+  if (refSha !== null && recSha !== null && refSha !== recSha) {
+    const file = typeof rec.relativePath === "string" ? path.join("runtime", "artifacts", rec.relativePath) : undefined;
+    addDiag(ctx.diags, "artifact-ref-sha-mismatch", `Artifact ref ${id} sha256 disagrees with index.json.`, file);
+    return null;
+  }
+  const loaded = readIndexedArtifact(ctx, rec);
+  return loaded ? { id, ...loaded } : null;
 }
 
-/** @param {string} rootDir @param {string} rootReal @param {string | null} expectedRunId @param {RunReadDiagnostic[]} diags @returns {{ byId: Map<string, Record<string, unknown>>, primary: PrimaryArtifactProjection | null }} */
-export function readArtifactIndex(rootDir, rootReal, expectedRunId, diags) {
+/** @param {RunReadContext} ctx @param {string | null} expectedRunId @returns {{ byId: Map<string, Record<string, unknown>>, primary: PrimaryArtifactProjection | null }} */
+export function readArtifactIndex(ctx, expectedRunId) {
   const rel = path.join("runtime", "artifacts", "index.json");
   /** @type {Map<string, Record<string, unknown>>} */
   const byId = new Map();
-  const parsed = safeReadJsonObject(rootDir, rootReal, rel, diags);
+  const parsed = safeReadJsonObject(ctx, rel);
   if (parsed === null) return { byId, primary: null };
 
   const indexRunId = nonEmptyString(parsed.runId);
   if (parsed.version !== ARTIFACT_INDEX_VERSION || !Array.isArray(parsed.artifacts)) {
-    addDiag(diags, "artifact-index-invalid", `Unexpected artifact index schema in ${rel}.`, rel);
+    addDiag(ctx.diags, "artifact-index-invalid", `Unexpected artifact index schema in ${rel}.`, rel);
     return { byId, primary: null };
   }
   if (expectedRunId && indexRunId && indexRunId !== expectedRunId) {
-    addDiag(diags, "artifact-index-runid-mismatch", `Index runId ${indexRunId} != ${expectedRunId}.`, rel);
+    addDiag(ctx.diags, "artifact-index-runid-mismatch", `Index runId ${indexRunId} != ${expectedRunId}.`, rel);
   }
   /** @type {Record<string, unknown>[]} */
   const primaries = [];
@@ -254,7 +287,7 @@ export function readArtifactIndex(rootDir, rootReal, expectedRunId, diags) {
   /** @type {PrimaryArtifactProjection | null} */
   let primary = null;
   if (primaries.length > 1) {
-    addDiag(diags, "multiple-primary-artifacts", `Artifact index has ${primaries.length} primary artifacts.`, rel);
+    addDiag(ctx.diags, "multiple-primary-artifacts", `Artifact index has ${primaries.length} primary artifacts.`, rel);
   } else if (primaries.length === 1) {
     const rec = primaries[0];
     if (
@@ -265,7 +298,7 @@ export function readArtifactIndex(rootDir, rootReal, expectedRunId, diags) {
       typeof rec.size === "number" &&
       typeof rec.relativePath === "string"
     ) {
-      const read = readIndexedArtifact(rootDir, rootReal, rec, diags);
+      const read = readIndexedArtifact(ctx, rec);
       primary = {
         artifactId: rec.artifactId,
         name: rec.name,
@@ -273,24 +306,24 @@ export function readArtifactIndex(rootDir, rootReal, expectedRunId, diags) {
         size: rec.size,
         relativePath: rec.relativePath,
         verified: read !== null && read.verified,
-        excerpt: read !== null ? makeExcerpt(read.bytes.toString("utf8")) : null,
+        excerpt: read !== null && read.verified ? makeExcerpt(read.bytes.toString("utf8")) : null,
       };
     } else {
-      addDiag(diags, "primary-artifact-invalid", "Primary artifact entry is missing required fields.", rel);
+      addDiag(ctx.diags, "primary-artifact-invalid", "Primary artifact entry is missing required fields.", rel);
     }
   }
   return { byId, primary };
 }
 
-/** @param {string} rootDir @param {string} rootReal @param {Map<string, Record<string, unknown>>} artifactById @param {Record<string, unknown>} callRecord @param {RunReadDiagnostic[]} diags @returns {{ turns: number | null, toolCalls: number | null }} */
-export function readCallMetricsFromArtifacts(rootDir, rootReal, artifactById, callRecord, diags) {
+/** @param {RunReadContext} ctx @param {Map<string, Record<string, unknown>>} artifactById @param {Record<string, unknown>} callRecord @returns {{ turns: number | null, toolCalls: number | null }} */
+export function readCallMetricsFromArtifacts(ctx, artifactById, callRecord) {
   /** @type {number | null} */
   let turns = null;
   /** @type {number | null} */
   let toolCalls = null;
 
-  const envRead = readArtifactByRef(rootDir, rootReal, artifactById, callRecord.resultEnvelopeArtifact, diags);
-  if (envRead?.bytes) {
+  const envRead = readArtifactByRef(ctx, artifactById, callRecord.resultEnvelopeArtifact);
+  if (envRead?.verified) {
     try {
       const parsed = JSON.parse(envRead.bytes.toString("utf8"));
       if (isRecord(parsed)) {
@@ -298,21 +331,20 @@ export function readCallMetricsFromArtifacts(rootDir, rootReal, artifactById, ca
         if (spent && isNonNegInt(spent.assistantTurns)) turns = spent.assistantTurns;
         if (spent && isNonNegInt(spent.toolCalls)) toolCalls = spent.toolCalls;
         const stats = subRecord(parsed, "childOutputStats");
-        if (toolCalls === null && stats && isNonNegInt(stats.assistantToolCallCount)) {
+        if (toolCalls === null && stats && isNonNegInt(stats.assistantToolCallCount))
           toolCalls = stats.assistantToolCallCount;
-        }
         if (turns === null && stats && isNonNegInt(stats.assistantMessageCount) && stats.assistantMessageCount > 0) {
           turns = stats.assistantMessageCount;
         }
       }
     } catch {
-      addDiag(diags, "malformed-child-result", `Malformed child result JSON for ${envRead.id}.`, envRead.fullRel);
+      addDiag(ctx.diags, "malformed-child-result", `Malformed child result JSON for ${envRead.id}.`, envRead.fullRel);
     }
   }
   if (turns !== null && toolCalls !== null) return { turns, toolCalls };
 
-  const trRead = readArtifactByRef(rootDir, rootReal, artifactById, callRecord.transcriptArtifact, diags);
-  if (trRead?.bytes) {
+  const trRead = readArtifactByRef(ctx, artifactById, callRecord.transcriptArtifact);
+  if (trRead?.verified) {
     let countedTurns = 0;
     let countedTools = 0;
     let sawHeader = false;
@@ -329,9 +361,7 @@ export function readCallMetricsFromArtifacts(rootDir, rootReal, artifactById, ca
           if (Array.isArray(entry.message.content)) {
             for (const b of entry.message.content) if (isRecord(b) && b.type === "toolCall") countedTools += 1;
           }
-        } else if (entry.message.role === "bashExecution") {
-          countedTools += 1;
-        }
+        } else if (entry.message.role === "bashExecution") countedTools += 1;
       } catch {
         // Malformed transcript line skipped; journal remains primary truth.
       }
@@ -344,13 +374,18 @@ export function readCallMetricsFromArtifacts(rootDir, rootReal, artifactById, ca
   return { turns, toolCalls };
 }
 
-/** @param {string} rootDir @param {string} rootReal @param {Record<string, unknown> | null} resultJson @param {RunReadDiagnostic[]} diags */
-export function verifyResultTextProjection(rootDir, rootReal, resultJson, diags) {
+/** @param {RunReadContext} ctx @param {Record<string, unknown> | null} resultJson */
+export function verifyResultTextProjection(ctx, resultJson) {
   const outputRel = path.join("outputs", "workflow-result.md");
-  const read = safeReadRunFile(rootDir, rootReal, outputRel, diags);
+  const read = readCtxFile(ctx, outputRel);
   if (read.status !== "ok" || !resultJson || typeof resultJson.result !== "string") return;
   const expected = resultJson.result.endsWith("\n") ? resultJson.result : `${resultJson.result}\n`;
   if (read.bytes.toString("utf8") !== expected) {
-    addDiag(diags, "result-text-mismatch", "outputs/workflow-result.md disagrees with runtime/result.json.", outputRel);
+    addDiag(
+      ctx.diags,
+      "result-text-mismatch",
+      "outputs/workflow-result.md disagrees with runtime/result.json.",
+      outputRel,
+    );
   }
 }
