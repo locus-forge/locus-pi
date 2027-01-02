@@ -29,11 +29,14 @@ export interface AgentFleetMenuController {
 
 export function createAgentFleetMenuController(agentSessionAuthority: AgentSessionAuthority): AgentFleetMenuController {
   const fleetFocusComponents = new Set<FleetFocusComponent>();
+  const stopConfirmControllers = new Set<AbortController>();
   let fleetMenuEpoch = 0;
   let currentFleetMenuOwner: symbol | undefined;
   const invalidateFleetMenuOwnership = (): void => {
     fleetMenuEpoch += 1;
     currentFleetMenuOwner = undefined;
+    for (const controller of stopConfirmControllers) controller.abort();
+    stopConfirmControllers.clear();
     // `close()`, not `dispose()`: a session reset that only disposed the live
     // menu left Pi holding a dead surface in its single editor slot and the
     // `/ps` handler awaiting a promise nobody could settle — which stopped Pi's
@@ -65,7 +68,14 @@ export function createAgentFleetMenuController(agentSessionAuthority: AgentSessi
     try {
       let initialRowId: string | undefined;
       for (;;) {
-        const outcome = await openFleetMenu(ctx, fleetFocusComponents, ownership, agentSessionAuthority, initialRowId);
+        const outcome = await openFleetMenu(
+          ctx,
+          fleetFocusComponents,
+          stopConfirmControllers,
+          ownership,
+          agentSessionAuthority,
+          initialRowId,
+        );
         if (outcome === undefined) return;
         // The drill released ownership before it opened (the agent screen must
         // own the passive panel alone), so the loop reclaims it here. A reload
@@ -90,6 +100,7 @@ interface FleetMenuOutcome {
 async function openFleetMenu(
   ctx: ExtensionContext,
   fleetFocusComponents: Set<FleetFocusComponent>,
+  stopConfirmControllers: Set<AbortController>,
   ownership: { isCurrent(): boolean; finish(): void },
   agentSessionAuthority: AgentSessionAuthority,
   initialRowId?: string,
@@ -157,29 +168,62 @@ async function openFleetMenu(
     disposeComponent();
     if (!ownership.isCurrent()) return;
     if (action.kind === "stop") {
-      const cancellationAuthority = agentLiveStore.captureCancellationAuthority(action.rowId);
-      const row = agentLiveStore.rows.get(action.rowId);
+      const { rowId } = action;
+      const cancellationAuthority = agentLiveStore.captureCancellationAuthority(rowId);
+      const row = agentLiveStore.rows.get(rowId);
       if (!isFleetRowStoppable(row) || cancellationAuthority === undefined) {
-        ctx.ui.notify(`Agent ${action.rowId} is no longer stoppable.`, "warning");
+        ctx.ui.notify(`Agent ${rowId} is no longer stoppable.`, "warning");
         return;
       }
-      const confirmed = await ctx.ui.confirm(
-        "Stop agent?",
-        `Stop ${row.displayName ?? row.agentName ?? row.id} — ${row.title ?? row.label}?`,
-      );
+      const controller = new AbortController();
+      stopConfirmControllers.add(controller);
+      const isStillStoppable = (): boolean =>
+        ownership.isCurrent() &&
+        isFleetRowStoppable(agentLiveStore.rows.get(rowId)) &&
+        agentLiveStore.isCancellationAuthorityCurrent(cancellationAuthority);
+      const abortIfStale = (): void => {
+        if (!controller.signal.aborted && !isStillStoppable()) controller.abort();
+      };
+      agentLiveStore.emitter.on("change", abortIfStale);
+      let confirmed: boolean;
+      try {
+        abortIfStale();
+        if (controller.signal.aborted) {
+          if (ownership.isCurrent()) ctx.ui.notify(`Agent ${rowId} is no longer stoppable.`, "warning");
+          return;
+        }
+        confirmed = await ctx.ui.confirm(
+          "Stop agent?",
+          `Stop ${row.displayName ?? row.agentName ?? row.id} — ${row.title ?? row.label}?`,
+          { signal: controller.signal },
+        );
+      } catch (error) {
+        if (controller.signal.aborted) {
+          if (ownership.isCurrent()) ctx.ui.notify(`Agent ${rowId} is no longer stoppable.`, "warning");
+          return;
+        }
+        throw error;
+      } finally {
+        agentLiveStore.emitter.off("change", abortIfStale);
+        stopConfirmControllers.delete(controller);
+      }
       if (!ownership.isCurrent()) return;
+      if (controller.signal.aborted) {
+        ctx.ui.notify(`Agent ${rowId} is no longer stoppable.`, "warning");
+        return;
+      }
       if (!confirmed) {
         ctx.ui.notify("Agent continues running.", "info");
         return;
       }
-      const currentRow = agentLiveStore.rows.get(action.rowId);
+      const currentRow = agentLiveStore.rows.get(rowId);
       if (!isFleetRowStoppable(currentRow) || !agentLiveStore.isCancellationAuthorityCurrent(cancellationAuthority)) {
-        ctx.ui.notify(`Agent ${action.rowId} is no longer stoppable.`, "warning");
+        ctx.ui.notify(`Agent ${rowId} is no longer stoppable.`, "warning");
         return;
       }
       if (agentLiveStore.cancelWithAuthority(cancellationAuthority))
         ctx.ui.notify("Agent cancellation requested.", "warning");
-      else ctx.ui.notify(`Agent ${action.rowId} is no longer stoppable.`, "warning");
+      else ctx.ui.notify(`Agent ${rowId} is no longer stoppable.`, "warning");
       return;
     }
     if (action.kind === "close") {
