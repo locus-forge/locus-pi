@@ -29,6 +29,7 @@ interface PackageJson {
   bin?: Record<string, string>;
   pi: { extensions: string[]; skills: string[] };
   peerDependencies: Record<string, string>;
+  dependencies: Record<string, string>;
   devDependencies: Record<string, string>;
 }
 
@@ -339,7 +340,7 @@ describe("npm public package boundary", () => {
       "schemas/extension-manifest.schema.json",
       "skills/",
     ]);
-    expect(packedPaths).toHaveLength(352);
+    expect(packedPaths).toHaveLength(345);
     for (const filename of [
       ...["center", "editor", "model"].map((name) => `extensions/agents/fleet/command-center/${name}.ts`),
       ...["chat", "session", "view"].map((name) => `extensions/agents/side-chat/${name}.ts`),
@@ -377,10 +378,12 @@ describe("npm public package boundary", () => {
     }
   });
 
-  it("ships all six extensions, their manifests, the named review example and their local imports", () => {
+  it("ships five core extensions, their manifests, the named review example and their local imports", () => {
     const review = "extensions/workflows/references/examples/named-review/named-review.workflow.mjs";
     const packedPaths = new Set(dryRun.files.map((file) => file.path));
-    expect(pkg.pi.extensions).toHaveLength(6);
+    expect(pkg.pi.extensions).toHaveLength(5);
+    expect(pkg.dependencies).not.toHaveProperty("@ast-grep/lang-python");
+    expect([...packedPaths].filter((file) => /^(packages|extensions\/ast-structural-edit)\//.test(file))).toEqual([]);
     for (const entrypoint of pkg.pi.extensions) {
       const normalizedEntrypoint = entrypoint.replace(/^\.\//, "");
       const manifest = path.posix.join(path.posix.dirname(normalizedEntrypoint), "manifest.json");
@@ -404,8 +407,6 @@ describe("npm public package boundary", () => {
       })
       .sort();
 
-    // Named checkout workflows and installed workflows must be the same set;
-    // otherwise a working local workflow disappears after npm install.
     expect(packedPaths).not.toContain("examples/README.md");
     expect(packedPaths).toContain("examples/workflows/README.md");
     expect(packedPaths.some((file) => file.startsWith("extensions/workflows/examples/"))).toBe(false);
@@ -421,9 +422,7 @@ describe("npm public package boundary", () => {
   it("ships every declared skill, and every document a skill sends the reader to", () => {
     const packedPaths = new Set(dryRun.files.map((file) => file.path));
 
-    // Pi discovers package skills from `pi.skills`, so an install that ships the
-    // file without the declaration teaches nobody anything, and a declaration
-    // without the file is an empty promise in the system prompt.
+    // Pi discovers package skills from `pi.skills`.
     expect(pkg.pi.skills).toEqual(["./skills"]);
 
     // The host loads root `.md` files under a skills directory as skills too, and

@@ -90,14 +90,14 @@ describe("generated public catalogs", () => {
     );
   });
 
-  it("publishes the six active extensions exactly once each", async () => {
+  it("publishes the five active extensions exactly once each", async () => {
     const [catalogFile] = await generatedPublicCatalogFiles(root);
     const catalogs = JSON.parse(catalogFile?.content ?? "") as {
       extensions: Array<{ id: string }>;
       workflows: Array<{ name: string; namespace: string }>;
     };
     expect(catalogFile?.path).toBe(CATALOG_FILE);
-    expect(catalogs.extensions).toHaveLength(6);
+    expect(catalogs.extensions).toHaveLength(5);
     expect(catalogs.extensions.map(({ id }) => id)).toEqual(defaultExtensionManifests().map(({ id }) => id));
   });
 

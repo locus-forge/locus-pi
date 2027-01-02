@@ -462,18 +462,6 @@ export const MUTABLE_MODULE_STATE: readonly MutableStateEntry[] = [
     note: "Tracks launches through preflight so shutdown can abort and await them.",
   },
   {
-    file: "extensions/ast-structural-edit/ast-engine.ts",
-    binding: "previews",
-    scope: "module",
-    note: "Keeps structural edit previews until application or discard.",
-  },
-  {
-    file: "extensions/ast-structural-edit/ast-engine.ts",
-    binding: "pythonRegistered",
-    scope: "module",
-    note: "Guards one-time ast-grep Python registration in this module instance.",
-  },
-  {
     file: "extensions/workflows/runtime/agent/ask-tool.ts",
     binding: "liveAskQueues",
     scope: "process",

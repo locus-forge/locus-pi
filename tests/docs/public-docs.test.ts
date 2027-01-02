@@ -43,6 +43,14 @@ describe("public documentation topology", () => {
     expect(existsSync(path.join(root, "extensions/workflows/AUTHORING.md"))).toBe(false);
   });
 
+  it("directs structural editing users to a separate package from every installation guide", () => {
+    for (const file of ["README.md", "docs/extensions.md", "docs/getting-started.md"]) {
+      const guide = readFileSync(path.join(root, file), "utf8");
+      expect(guide).toContain("@locus-forge/locus-pi-ast-edit");
+      expect(guide).not.toContain("extensions/ast-structural-edit/README.md");
+    }
+  });
+
   it("co-locates one manual with every default extension", () => {
     const index = readFileSync(path.join(root, "docs/extensions.md"), "utf8");
     for (const { id, manifest } of defaultExtensionManifests()) {

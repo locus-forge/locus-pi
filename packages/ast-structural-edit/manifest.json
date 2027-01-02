@@ -38,7 +38,7 @@
     "ui": []
   },
   "risk": "high",
-  "docsPath": "extensions/ast-structural-edit/README.md",
+  "docsPath": "README.md",
   "tests": [
     "tests/extensions/ast-structural-edit/tools.test.ts",
     "tests/contracts/extensions/runtime-registration.test.ts"

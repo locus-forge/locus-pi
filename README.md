@@ -40,7 +40,7 @@ Three core capabilities, shipped as Pi extensions.
 
 Model assignments are yours to configure; no provider or model assignments ship with the package.
 
-### All six extensions
+### Five bundled extensions
 
 <table>
   <tr>
@@ -52,13 +52,15 @@ Model assignments are yours to configure; no provider or model assignments ship 
     <td><a href="extensions/ask-user-question/README.md"><strong>ask-user-question</strong></a><br/>Let an agent ask you a question when it needs a decision.</td>
   </tr>
   <tr>
-    <td><a href="extensions/ast-structural-edit/README.md"><strong>ast-structural-edit</strong></a><br/>Find code by structure, preview edits, and apply or discard them.</td>
-    <td><a href="extensions/status-line/README.md"><strong>status-line</strong></a><br/>See the active model, context use, and working directory at a glance.</td>
+    <td colspan="2"><a href="extensions/status-line/README.md"><strong>status-line</strong></a><br/>See the active model, context use, and working directory at a glance.</td>
   </tr>
 </table>
 
 See the [extension guide](docs/extensions.md) for commands and tools. Install the extensions together,
 or choose the resources you need with [package filters](docs/getting-started.md#load-only-selected-extensions).
+
+For structural search and editing, [install the optional extension](docs/getting-started.md#optional-structural-editing)
+`@locus-forge/locus-pi-ast-edit`. It provides `ast_grep`, `ast_edit`, and `resolve`.
 
 ## Install
 

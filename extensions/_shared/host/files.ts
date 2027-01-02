@@ -1,4 +1,5 @@
-import { readdir, stat } from "node:fs/promises";
+import { lstatSync, realpathSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 
 export const LOCUS_PI_ROOT_DIRNAME = ".locus-pi";
@@ -9,25 +10,79 @@ export function locusPiRootDir(projectRoot: string): string {
 
 const SUPPORTED_EXTENSIONS: ReadonlySet<string> = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py"]);
 
-export async function expandPaths(inputs: string[], projectRoot: string, limit = 200): Promise<string[]> {
-  const files: string[] = [];
-  for (const input of inputs) {
-    if (files.length >= limit) break;
-    const resolved = path.resolve(projectRoot, input);
+function containsGit(input: string): boolean {
+  return input.split(/[/\\]/).some((part) => part.toLowerCase() === ".git");
+}
+
+function projectPaths(projectRoot: string) {
+  const root = path.resolve(projectRoot);
+  const physicalRoot = realpathSync(root);
+
+  function escapes(relative: string) {
+    return relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative);
+  }
+
+  function inspect(candidate: string) {
+    if (containsGit(candidate)) return;
+    const file = path.resolve(root, candidate);
+    let relative = path.relative(root, file);
+    if (escapes(relative)) {
+      if (!path.isAbsolute(candidate)) return;
+      relative = path.relative(physicalRoot, file);
+      if (escapes(relative)) return;
+    }
+    // Accept an alias for the root only. No path below it may redirect traversal.
+    const target = path.resolve(physicalRoot, relative);
     try {
-      const info = await stat(resolved);
-      if (info.isFile()) files.push(resolved);
-      else if (info.isDirectory()) await collectFiles(resolved, files, limit);
+      const info = lstatSync(target);
+      if (info.isSymbolicLink()) return;
+      const physical = realpathSync(target);
+      if (physical !== target || containsGit(path.relative(physicalRoot, physical))) return;
+      return { file, physical, info };
     } catch {
-      // Minimal glob support: prefix before first wildcard.
-      const wildcard = input.search(/[*?]/);
-      if (wildcard >= 0) {
-        const base = path.resolve(projectRoot, input.slice(0, wildcard).replace(/[/\\][^/\\]*$/, ""));
-        await collectFiles(base, files, limit);
-      }
+      return;
     }
   }
-  return [...new Set(files)].slice(0, limit);
+
+  return { physicalRoot, inspect };
+}
+
+export async function expandPaths(inputs: string[], projectRoot: string, limit = 200): Promise<string[]> {
+  const { inspect } = projectPaths(projectRoot);
+  const files = new Map<string, string>();
+  const visitedDirs = new Set<string>();
+
+  async function collectFiles(candidate: string, explicit = false): Promise<void> {
+    if (files.size >= limit) return;
+    const entry = inspect(candidate);
+    if (!entry) return;
+    const { file, physical, info } = entry;
+    if (info.isFile()) {
+      if (explicit || SUPPORTED_EXTENSIONS.has(path.extname(file))) files.set(physical, file);
+      return;
+    }
+    if (!info.isDirectory() || visitedDirs.has(physical)) return;
+    visitedDirs.add(physical);
+    const names = await readdir(physical);
+    for (const name of names) {
+      if (files.size >= limit) break;
+      if (name === "node_modules" || name === "dist" || containsGit(name)) continue;
+      await collectFiles(path.join(file, name));
+    }
+  }
+
+  for (const input of inputs) {
+    if (files.size >= limit) break;
+    if (containsGit(input)) continue;
+    const wildcard = input.search(/[*?]/);
+    if (wildcard < 0) await collectFiles(input, true);
+    else {
+      // Globs select a tree rooted at the last complete directory before the wildcard.
+      if (input.slice(wildcard).split(/[/\\]/).includes("..")) continue;
+      await collectFiles(path.dirname(input.slice(0, wildcard) + "*"));
+    }
+  }
+  return [...files.values()];
 }
 
 export function runtimeStateDir(projectRoot: string): string {
@@ -40,16 +95,4 @@ export function sessionJsonlPath(projectRoot: string): string {
 
 export function artifactStoreDir(projectRoot: string): string {
   return path.join(runtimeStateDir(projectRoot), "artifacts");
-}
-
-async function collectFiles(dir: string, files: string[], limit: number): Promise<void> {
-  if (files.length >= limit) return;
-  const entries = await readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (files.length >= limit) return;
-    if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) await collectFiles(full, files, limit);
-    else if (entry.isFile() && SUPPORTED_EXTENSIONS.has(path.extname(entry.name))) files.push(full);
-  }
 }
