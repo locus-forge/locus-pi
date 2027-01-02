@@ -49,7 +49,7 @@ Install Gitleaks and ripgrep on the development machine.
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Local commit                                                | Block direct commits to `dev` and `main`, format staged files, check whitespace and secrets, run TypeScript                                          |
 | Local push                                                  | Block direct pushes to either base branch and run `npm run check:push`                                                                               |
-| PR to `dev` or push to `dev`                                | Install locked dependencies without scripts, check manifests and release metadata, enforce branch policy and topology on PRs                         |
+| PR to `dev` or push to `dev`                                | Install locked dependencies without scripts, run `check:fast` and `check:release`, enforce branch policy and topology on PRs                         |
 | PR to `main`, push to `main`, manual CI or stable candidate | Run the complete checks, production audit, Pi host check, archive validation and clean consumer installs. Enforce release policy and topology on PRs |
 
 Automatic dev checks do not attest that local hooks ran. For a change made
@@ -95,8 +95,10 @@ git fetch origin dev &&
     -f channel=next -f version="$version" -f dev_sha="$dev_sha"
 ```
 
-The preview uses a separate read-only build for the requested dev commit.
-The trusted workflow stays on `main`. Check the source commit in the run
+A read-only job runs the full checks, production audit and clean consumer
+installs against the pinned dev commit. It discards the test archive. A fresh
+runner then packs the same commit with tooling from `main` for independent
+verification before publication. Check the source commit in the run
 and compare the public archive with the locally tested dev package.
 Install with `npm install @locus-forge/locus-pi@next` in a clean project
 and confirm `latest` still points to the recorded stable version.

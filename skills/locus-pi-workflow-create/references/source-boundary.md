@@ -1,8 +1,8 @@
 ---
-updated: "2026-12-30T21:45:49Z"
-source_commit: "a3368629e591"
+updated: "2027-01-02T02:55:09Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "changes=XL files=31"
+context: "changes=L files=24"
 description: "Choose a workflow result and forward opaque text within the checked source rules."
 ---
 
@@ -73,7 +73,7 @@ aliases. Optional guards do not establish field presence. The
 [source contract](../../../docs/workflows/source-shape.md#checked-structured-results)
 owns the exact boundary; the [DSL reference](dsl.md#agent) has checked array examples.
 
-V4 uses the existing return tool on verified Pi >=1.0.0 `openai-codex` hosts; version
+V4 uses the existing return tool on verified Pi >=1.8.0 `openai-codex` hosts; version
 alone is insufficient. The tool carries the actual schema; Pi strict preference is used
 only where it preserves that schema. There is no second transport or new permission. Shape validation
 is not proof of truth or permission to skip required review. Source acceptance also does

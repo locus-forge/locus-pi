@@ -59,6 +59,48 @@ describe.skipIf(process.platform === "win32")("publish.yml next preview offline 
   const bindStep = "Bind verified candidate metadata to job outputs";
   const publishStep = "Publish verified tarball to npm via OIDC";
   const postVerifyStep = "Verify published version, tarball integrity, and provenance metadata";
+  it("checks dev in isolation and builds the upload from a fresh checkout only after success", () => {
+    const verify = publishWorkflow.jobs["next-verify"]!;
+    const build = publishWorkflow.jobs["next-candidate"]!;
+    expect(verify).toMatchObject({ needs: "preflight", permissions: { contents: "read" } });
+    expect(build.needs).toEqual(["preflight", "next-verify"]);
+    const steps = verify.steps!;
+    expect(steps.slice(0, 2)).toEqual(build.steps!.slice(0, 2));
+    for (const step of steps.slice(0, 2)) {
+      expect(step.with).toMatchObject({ "fetch-depth": 1, "persist-credentials": false });
+    }
+    expect(steps.find((step) => step.uses?.startsWith("actions/setup-node@"))?.with).toEqual({
+      "node-version": "22.19.0",
+      cache: "npm",
+      "cache-dependency-path": "dev-source/package-lock.json",
+    });
+    expect(steps.some((step) => step.uses?.startsWith("actions/upload-artifact@"))).toBe(false);
+    const commands = steps.filter((step) => step.run);
+    expect(commands.map((step) => step.run)).toEqual([
+      expect.stringContaining("ripgrep"),
+      expect.stringContaining("--ignore-scripts --registry=https://registry.npmjs.org/ npm@11.19.1"),
+      "npm ci --ignore-scripts",
+      "npm run check",
+      "npm audit --omit=dev",
+      'node ../trusted-main/scripts/lib/publish-next-candidate.mjs pack . "$RUNNER_TEMP/smoke-candidate"',
+      'node ../trusted-main/scripts/release-consumer-smoke.mjs "$RUNNER_TEMP/smoke-candidate"',
+    ]);
+    for (const step of commands.slice(2)) {
+      expect(step).toMatchObject({ "working-directory": "dev-source" });
+      expect(step).not.toHaveProperty("if");
+      expect(step).not.toHaveProperty("continue-on-error");
+    }
+    expect(commands.at(-2)?.env).toEqual({
+      NPM_CONFIG_USERCONFIG: "/dev/null",
+      RELEASE_VERSION: "${{ inputs.version }}",
+      DEV_SHA: "${{ inputs.dev_sha }}",
+    });
+    expect(build.steps!.filter((step) => step.run).map((step) => step.run)).toEqual([
+      commands[1]?.run,
+      'node trusted-main/scripts/lib/publish-next-candidate.mjs pack "$SOURCE_DIR" "$CANDIDATE_DIR"',
+    ]);
+  });
+
   it("rejects a top-level tag before packing and again before binding the archive", () => {
     const f = makeNextFixture({ withTarball: true, pkgOverrides: { tag: "latest" } });
     expect(f.runStep("preflight", metadataStep).stderr).toContain("top-level tag override");

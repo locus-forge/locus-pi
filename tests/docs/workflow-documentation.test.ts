@@ -46,6 +46,15 @@ describe("installed workflow documentation ownership", () => {
     }
   });
 
+  it("keeps the advertised Pi minimum aligned with the package peer range", () => {
+    const range = JSON.parse(read("package.json")).peerDependencies["@earendil-works/pi-tui"] as string;
+    const minimum = range.slice(2);
+    const workflow = read("extensions/workflows/manifest.json");
+    expect(workflow).toContain(`Pi ${minimum} is the minimum supported workflow host`);
+    expect(workflow).not.toContain("benchmarks/weak-model-workflow-v2");
+    expect(read("extensions/status-line/manifest.json")).toContain(`minimum host floor ${minimum}`);
+  });
+
   it("advertises bounded checked schema results without widening the standard tool or host contract", () => {
     const manifest = JSON.parse(read("extensions/workflows/manifest.json")) as { runtimeRequirements: string[] };
     const contract = manifest.runtimeRequirements.find((requirement) =>
@@ -62,7 +71,7 @@ describe("installed workflow documentation ownership", () => {
       "validate, output, repair, outputTransport",
       "refused by name before any child starts, before the replay lookup",
       "same workflow_return tool carrying the actual caller schema",
-      "Pi >=1.0.0 and the verified openai-codex raw/admission capabilities",
+      "Pi >=1.8.0 and the verified openai-codex raw/admission capabilities",
       "strict:prefer is requested only for closed/all-required objects, typed arrays and no grapheme length bounds",
       "local schema/raw-terminal validation remains authoritative",
       "the package owns two submissions total",
