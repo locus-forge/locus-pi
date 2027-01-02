@@ -6,54 +6,10 @@ import {
   SupersededInlineOperatorInteractionError,
 } from "../../../extensions/_shared/operator/operator-interaction.js";
 import type { CustomUiComponent, CustomUiFactory, ExtensionContext } from "../../../extensions/_shared/host/pi-api.js";
-
-/**
- * Models Pi's interactive host faithfully in the one respect that matters here:
- * it owns a single editor slot, and mounting a component runs
- * `editorContainer.clear(); addChild(component)` — the component already there
- * is detached without `dispose()` and without its `custom()` promise ever
- * settling (`@earendil-works/pi-coding-agent`, interactive mode).
- */
-function hostWithSingleEditorSlot() {
-  const mounted: CustomUiComponent[] = [];
-  const ui = {
-    notify() {},
-    async custom<T>(factory: CustomUiFactory<T>): Promise<T> {
-      return await new Promise<T>((resolve, reject) => {
-        let closed = false;
-        const close = (value: T): void => {
-          if (closed) return;
-          closed = true;
-          // Pi's own close path for a non-overlay component: it clears the editor
-          // container and puts the editor back, whatever is in there now.
-          mounted.length = 0;
-          resolve(value);
-        };
-        void Promise.resolve(factory({ requestRender() {} } as never, {} as never, {} as never, close))
-          .then((component) => {
-            if (closed) return;
-            mounted.length = 0;
-            mounted.push(component);
-          })
-          .catch((error: unknown) => {
-            if (closed) return;
-            closed = true;
-            // The host restores the editor and rejects when a factory fails.
-            mounted.length = 0;
-            reject(error instanceof Error ? error : new Error(String(error)));
-          });
-      });
-    },
-  };
-  return { ui, mounted };
-}
+import { createSingleSlotHost, flushMicrotasks } from "../../helpers/single-slot-host.js";
 
 function component(): CustomUiComponent {
   return { render: () => [], invalidate: () => {} };
-}
-
-async function flush(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100 && !predicate(); attempt += 1) await Promise.resolve();
 }
 
 function contextFor(ui: unknown, id = "session-1"): ExtensionContext {
@@ -62,7 +18,7 @@ function contextFor(ui: unknown, id = "session-1"): ExtensionContext {
 
 describe("inline operator interaction slot", () => {
   it("lets a later interaction open after the host silently replaced an earlier one", async () => {
-    const { ui, mounted } = hostWithSingleEditorSlot();
+    const { ui, mounted } = createSingleSlotHost();
     const ctx = contextFor(ui);
 
     // The fleet selector opens. The host will replace it without disposing it,
@@ -71,7 +27,7 @@ describe("inline operator interaction slot", () => {
     const fleet = requestInlineOperatorInteraction(ctx, async () => component()).catch((error: unknown) => {
       fleetError = error;
     });
-    await flush(() => mounted.length === 1);
+    await flushMicrotasks(() => mounted.length === 1);
 
     // A workflow clarification arrives and takes the slot.
     let questionMounted = false;
@@ -80,7 +36,7 @@ describe("inline operator interaction slot", () => {
       queueMicrotask(() => done("answered"));
       return component();
     });
-    await flush(() => questionMounted);
+    await flushMicrotasks(() => questionMounted);
     expect(questionMounted).toBe(true);
     expect(await question).toBe("answered");
 
@@ -97,12 +53,12 @@ describe("inline operator interaction slot", () => {
       queueMicrotask(() => done("closed"));
       return component();
     });
-    await flush(() => reopened);
+    await flushMicrotasks(() => reopened);
     expect(await again).toBe("closed");
   });
 
   it("leaves the live component alone when the newcomer cannot mount", async () => {
-    const { ui, mounted } = hostWithSingleEditorSlot();
+    const { ui, mounted } = createSingleSlotHost();
     const ctx = contextFor(ui, "session-2");
 
     let holderDone: ((value: string) => void) | undefined;
@@ -110,7 +66,7 @@ describe("inline operator interaction slot", () => {
       holderDone = done;
       return component();
     });
-    await flush(() => mounted.length === 1);
+    await flushMicrotasks(() => mounted.length === 1);
     expect(holderDone).toBeDefined();
 
     // A caller whose lease is gone must not take a question off the screen.
@@ -127,7 +83,7 @@ describe("inline operator interaction slot", () => {
       refusedError = error;
     });
 
-    await flush(() => false);
+    await flushMicrotasks(() => false);
     expect(refusedMounted).toBe(false);
 
     holderDone?.("holder");
@@ -138,7 +94,7 @@ describe("inline operator interaction slot", () => {
   });
 
   it("does not let a replaced surface blank the interaction that took its place", async () => {
-    const { ui, mounted } = hostWithSingleEditorSlot();
+    const { ui, mounted } = createSingleSlotHost();
     const ctx = contextFor(ui, "session-late-close");
 
     // An ask prompt opens and keeps the callback Pi handed it — exactly what an
@@ -152,7 +108,7 @@ describe("inline operator interaction slot", () => {
       askError = error;
       return "superseded";
     });
-    await flush(() => mounted.length === 1);
+    await flushMicrotasks(() => mounted.length === 1);
 
     // The operator opens the agent fleet, which takes the slot.
     let fleetDone: ((value: string) => void) | undefined;
@@ -161,7 +117,7 @@ describe("inline operator interaction slot", () => {
       fleetDone = done;
       return fleetComponent;
     });
-    await flush(() => mounted[0] === fleetComponent);
+    await flushMicrotasks(() => mounted[0] === fleetComponent);
     expect(await ask).toBe("superseded");
     expect(askError).toBeInstanceOf(SupersededInlineOperatorInteractionError);
 
@@ -169,7 +125,7 @@ describe("inline operator interaction slot", () => {
     // ran Pi's close path and cleared the container holding the fleet: the
     // operator saw an empty editor and /ps looked like it had done nothing.
     askDone?.("late");
-    await flush(() => false);
+    await flushMicrotasks(() => false);
     expect(mounted).toEqual([fleetComponent]);
 
     // And the fleet still closes on its own terms.
@@ -178,7 +134,7 @@ describe("inline operator interaction slot", () => {
   });
 
   it("keeps the slot with the live interaction while a newcomer is still constructing", async () => {
-    const { ui, mounted } = hostWithSingleEditorSlot();
+    const { ui, mounted } = createSingleSlotHost();
     const ctx = contextFor(ui, "session-slow-mount");
 
     let holderDone: ((value: string) => void) | undefined;
@@ -191,7 +147,7 @@ describe("inline operator interaction slot", () => {
       holderError = error;
       return "lost";
     });
-    await flush(() => mounted.length === 1);
+    await flushMicrotasks(() => mounted.length === 1);
 
     // A newcomer whose factory has not resolved yet holds no component, so the
     // host has not mounted anything and the live surface is untouched.
@@ -204,7 +160,7 @@ describe("inline operator interaction slot", () => {
       queueMicrotask(() => done("slow"));
       return component();
     });
-    await flush(() => false);
+    await flushMicrotasks(() => false);
     expect(mounted).toEqual([holderComponent]);
     expect(holderError).toBeUndefined();
 
@@ -216,7 +172,7 @@ describe("inline operator interaction slot", () => {
   });
 
   it("tells the live interaction's owner when a newcomer's failed mount cleared the screen", async () => {
-    const { ui, mounted } = hostWithSingleEditorSlot();
+    const { ui, mounted } = createSingleSlotHost();
     const ctx = contextFor(ui, "session-failed-mount");
 
     let holderError: unknown;
@@ -227,7 +183,7 @@ describe("inline operator interaction slot", () => {
       holderError = error;
       return "lost";
     });
-    await flush(() => mounted.length === 1);
+    await flushMicrotasks(() => mounted.length === 1);
 
     const failed = requestInlineOperatorInteraction<string>(ctx, async () => {
       throw new Error("selector could not be constructed");
@@ -250,7 +206,7 @@ describe("inline operator interaction slot", () => {
   });
 
   it("still delivers the answer of a component that disposes itself before reporting", async () => {
-    const { ui, mounted } = hostWithSingleEditorSlot();
+    const { ui, mounted } = createSingleSlotHost();
     const ctx = contextFor(ui, "session-dispose-then-done");
 
     // The agent viewer closes exactly this way on Esc: dispose, then report. The
@@ -272,7 +228,7 @@ describe("inline operator interaction slot", () => {
       };
       return self;
     });
-    await flush(() => mounted.length === 1);
+    await flushMicrotasks(() => mounted.length === 1);
     const wrappedDispose = mounted[0]?.dispose;
     mounted[0]?.handleInput?.("escape");
 
@@ -290,11 +246,11 @@ describe("inline operator interaction slot", () => {
     // caller is a slash-command handler, and Pi's interactive loop awaits the
     // handler before it re-arms the editor callback, so one stranded request
     // stopped EVERY later command in the session from being dispatched.
-    const { ui, mounted } = hostWithSingleEditorSlot();
+    const { ui, mounted } = createSingleSlotHost();
     const ctx = contextFor(ui, "session-wedge");
 
     const opening = requestInlineOperatorInteraction<string>(ctx, async () => component());
-    await flush(() => mounted.length === 1);
+    await flushMicrotasks(() => mounted.length === 1);
 
     mounted[0]?.dispose?.();
 
@@ -313,7 +269,7 @@ describe("inline operator interaction slot", () => {
   it("does not abandon a caller that disposes its own component and then reports", async () => {
     // The agent viewer's Escape does exactly this, synchronously, and the answer
     // it reports afterwards must still reach the caller.
-    const { ui, mounted } = hostWithSingleEditorSlot();
+    const { ui, mounted } = createSingleSlotHost();
     const ctx = contextFor(ui, "session-dispose-then-report");
 
     const opening = requestInlineOperatorInteraction<string>(ctx, async (_tui, _theme, _keys, done) => {
@@ -327,7 +283,7 @@ describe("inline operator interaction slot", () => {
       };
       return self;
     });
-    await flush(() => mounted.length === 1);
+    await flushMicrotasks(() => mounted.length === 1);
     mounted[0]?.handleInput?.("escape");
 
     await expect(opening).resolves.toBe("reported after disposing");
@@ -362,7 +318,7 @@ describe("inline operator interaction slot", () => {
       return self;
     });
 
-    await flush(() => previous?.handleInput !== undefined);
+    await flushMicrotasks(() => previous?.handleInput !== undefined);
     await Promise.resolve();
     previous?.handleInput?.("enter");
 
@@ -370,7 +326,7 @@ describe("inline operator interaction slot", () => {
   });
 
   it("keeps ordinary sequential interactions unchanged", async () => {
-    const { ui } = hostWithSingleEditorSlot();
+    const { ui } = createSingleSlotHost();
     const ctx = contextFor(ui, "session-3");
 
     const first = await requestInlineOperatorInteraction<string>(ctx, async (_tui, _theme, _keys, done) => {

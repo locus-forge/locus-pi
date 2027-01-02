@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
+import { attachSingleSlotHost, type SingleSlotHost, type SingleSlotHostOptions } from "./helpers/single-slot-host.js";
 import type {
   CommandOptions,
   CustomEntry,
@@ -127,6 +128,7 @@ export interface Harness {
   editorFactory?: EditorFactory;
   /** The latest custom footer factory installed via ctx.ui.setFooter. */
   footerFactory?: FooterFactory;
+  singleSlotHost?: SingleSlotHost;
 }
 
 export function createHarness(
@@ -139,6 +141,7 @@ export function createHarness(
     mode?: "tui" | "rpc" | "json" | "print";
     isStreaming?: boolean;
     liveViewer?: boolean;
+    singleSlotHost?: boolean | SingleSlotHostOptions;
   } = {},
 ): Harness {
   const commands = new Map<string, CommandOptions>();
@@ -465,6 +468,7 @@ export function createHarness(
   if (footerFactory) harness.footerFactory = footerFactory;
   if (selectedModel) harness.selectedModel = selectedModel;
   if (thinkingLevel) harness.thinkingLevel = thinkingLevel;
+  if (opts.singleSlotHost) harness.singleSlotHost = attachSingleSlotHost(harness, opts.singleSlotHost);
   return harness;
 }
 
