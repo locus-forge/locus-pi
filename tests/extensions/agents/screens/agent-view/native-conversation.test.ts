@@ -104,3 +104,63 @@ it("retains the generic renderer for unknown tools without treating escaped stri
   expect(frame).toContain("value");
   expect(messages).toEqual(original);
 });
+
+it("invalidates stale UserMessageComponent instances when user text changes at the same index", () => {
+  let messages: Array<Record<string, unknown>> = [
+    { role: "user", content: "Original prompt before compaction" },
+    { role: "assistant", content: [{ type: "text", text: "Early reply" }] },
+  ];
+  let initialTask: string | undefined;
+  const tui = { requestRender: vi.fn() } as unknown as TUI;
+  const view = new NativeAgentConversation(
+    () => messages,
+    tui,
+    "/project",
+    () => initialTask,
+  );
+
+  const before = plain(view.render(120));
+  expect(before).toContain("Original prompt before compaction");
+
+  // Compaction shifts messages so index 0 is still a user message with different content.
+  messages = [
+    { role: "user", content: "Compacted summary prompt" },
+    { role: "assistant", content: [{ type: "text", text: "Later reply" }] },
+  ];
+  const afterCompaction = plain(view.render(120));
+  expect(afterCompaction).toContain("Compacted summary prompt");
+  expect(afterCompaction).not.toContain("Original prompt before compaction");
+
+  // Updating initialTask at the same index also refreshes the rendered component.
+  initialTask = "Updated initial task text";
+  const afterInitialTask = plain(view.render(120));
+  expect(afterInitialTask).toContain("Updated initial task text");
+  expect(afterInitialTask).not.toContain("Compacted summary prompt");
+});
+
+it("renders workflow_return calls via renderWorkflowReturnCall in collapsed and expanded modes", () => {
+  const args = {
+    value: "# Verdict\n\n- ship it",
+    reason: "all checks green\u001b]52;c;bad\u0007",
+  };
+  const { messages, view } = conversation("workflow_return", args, "workflow accepted");
+  const original = structuredClone(messages);
+
+  const collapsed = plain(view.render(100));
+  expect(collapsed).toContain("workflow_return");
+  expect(collapsed).toContain('"value":');
+  expect(collapsed).toContain("Verdict");
+  expect(collapsed).toContain("ship it");
+  expect(collapsed).toContain('"reason":');
+  expect(collapsed).toContain("all checks green\ufffd]52;c;bad\ufffd");
+  expect(collapsed).not.toContain("# Verdict\\n\\n- ship it");
+  expect(collapsed).not.toContain("\u001b]52");
+  expect(collapsed).toContain("workflow accepted");
+  expect(messages).toEqual(original);
+
+  view.toggleToolsExpanded();
+  const expanded = plain(view.render(120));
+  expect(expanded).toContain('"value": "# Verdict\\n\\n- ship it"');
+  expect(expanded).toContain("workflow accepted");
+  expect(messages).toEqual(original);
+});

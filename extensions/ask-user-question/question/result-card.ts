@@ -32,6 +32,10 @@ export function renderAskResult(result: ToolResult): Text {
           options: Array.isArray(details.options) ? (details.options as string[]) : [],
           selectedOptions: Array.isArray(details.selectedOptions) ? (details.selectedOptions as string[]) : [],
           timedOut: details.timedOut === true,
+          cancelled: details.cancelled === true,
+          ...(typeof details.answerSource === "string"
+            ? { answerSource: details.answerSource as QuestionResult["answerSource"] }
+            : {}),
           ...(typeof details.customInput === "string" ? { customInput: details.customInput } : {}),
         },
         result.isError,
@@ -45,7 +49,11 @@ export function renderAskResult(result: ToolResult): Text {
 }
 
 function renderAnsweredQuestion(
-  result: Pick<QuestionResult, "question" | "options" | "selectedOptions" | "customInput"> & { timedOut?: boolean },
+  result: Pick<QuestionResult, "question" | "options" | "selectedOptions" | "customInput"> & {
+    timedOut?: boolean;
+    cancelled?: boolean;
+    answerSource?: QuestionResult["answerSource"];
+  },
   isError?: boolean,
 ): string[] {
   const chosen = new Set(result.selectedOptions);
@@ -56,8 +64,10 @@ function renderAnsweredQuestion(
   if (result.customInput !== undefined) lines.push(`  ${MARK_CHOSEN} (custom) ${singleLine(result.customInput)}`);
   lines.push(
     result.timedOut
-      ? "  -> timed out; automatic answer, not submitted by the user"
-      : isError
+      ? result.answerSource === "none" || result.cancelled === true
+        ? "  -> timed out; no answer submitted"
+        : "  -> timed out; automatic answer, not submitted by the user"
+      : isError || result.cancelled === true
         ? "  -> cancelled"
         : "  -> answered",
   );
