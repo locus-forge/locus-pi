@@ -285,10 +285,12 @@ function failingGroupStage(journal: readonly WorkflowJournalLine[]): string | un
   for (let index = startIndex + 1; index < endIndex; index += 1) {
     const line = journal[index];
     if (line?.kind !== "error" || line.groupId === undefined || !groupIds.has(line.groupId)) continue;
-    const stage = nonEmptyString(line.phase);
-    if (stage !== undefined) errorPhases.add(stage);
+    errorPhases.add(nonEmptyString(line.phase) ?? "");
   }
-  if (errorPhases.size === 1) return [...errorPhases][0];
+  if (errorPhases.size === 1) {
+    const [only] = errorPhases;
+    if (only) return only;
+  }
   if (errorPhases.size === 0) {
     for (let index = endIndex - 1; index > startIndex; index -= 1) {
       const line = journal[index];

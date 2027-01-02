@@ -484,6 +484,16 @@ describe("workflow failure diagnostic", () => {
 
   it("does not leak closed branch-local phase when root declared no phase, while preserving in-branch failure stage", async () => {
     const g = { groupId: "parallel-1", groupKind: "parallel" as const };
+    const end = (runId: string, status: "completed" | "failed", f = 0): WorkflowJournalLine => ({
+      ts: "t",
+      runId,
+      kind: "group_end",
+      status,
+      ...g,
+      groupTotal: f + 1,
+      groupCompleted: 1,
+      groupFailed: f,
+    });
     const unitDiagnostic = buildWorkflowFailureDiagnostic({
       ...runPaths("run-no-root-phase"),
       origin: "script",
@@ -491,17 +501,8 @@ describe("workflow failure diagnostic", () => {
       journal: [
         { ts: "t1", runId: "run-no-root-phase", kind: "group_start", ...g, groupTotal: 1 },
         { ts: "t2", runId: "run-no-root-phase", kind: "phase", phase: "branch-audit", ...g },
-        {
-          ts: "t3",
-          runId: "run-no-root-phase",
-          kind: "group_end",
-          status: "completed",
-          ...g,
-          groupTotal: 1,
-          groupCompleted: 1,
-          groupFailed: 0,
-        },
-        { ts: "t4", runId: "run-no-root-phase", kind: "agent_end", status: "completed", callId: "call-root" },
+        end("run-no-root-phase", "completed"),
+        agentEnd("run-no-root-phase", "call-root", "completed"),
       ],
       artifacts: [{ kind: "answer", callId: "call-root", relativePath: "answers/call-root.md" }],
     });
@@ -509,15 +510,24 @@ describe("workflow failure diagnostic", () => {
     expect(unitDiagnostic.evidencePath).toBe(
       ".pi/locus-pi/runs/run-no-root-phase/runtime/artifacts/answers/call-root.md",
     );
+    const phaseless = buildWorkflowFailureDiagnostic({
+      ...runPaths("run-phaseless-err"),
+      origin: "script",
+      error: "parallel failed",
+      unhandledGroupFailure: true,
+      journal: [
+        { ts: "t1", runId: "run-phaseless-err", kind: "group_start", ...g, groupTotal: 2 },
+        { ts: "t2", runId: "run-phaseless-err", kind: "phase", phase: "passing-sibling", ...g },
+        { ts: "t3", runId: "run-phaseless-err", kind: "error", message: "boom", ...g },
+        end("run-phaseless-err", "failed", 1),
+      ],
+    });
+    expect(phaseless.stage).toBeUndefined();
 
-    const source =
-      "export default async function run({ agent, parallel, phase }) {\n" +
-      "  phase('outer');\n" +
-      "  await parallel([async () => { phase('branch-audit'); await agent('audit', { label: 'audit' }); throw new Error('branch audit rejected'); }]);\n}\n";
     await runTempScript(
       "wf-branch-phase-inner-fail-",
       "branch-fail.workflow.mjs",
-      source,
+      "export default async ({ agent, parallel, phase }) => { phase('outer'); await parallel([async () => { phase('branch-audit'); await agent('audit', { label: 'audit' }); throw new Error('branch audit rejected'); }]); };\n",
       okAnswerExecutor(() => "ok"),
       (_root, result) => {
         expect(result.ok).toBe(false);

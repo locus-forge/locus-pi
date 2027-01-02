@@ -355,12 +355,12 @@ const statusRank = (s: string) => (CHILD_STATUS_ORDER.includes(s) ? CHILD_STATUS
 const normRef = (v: string) => v.replaceAll("\\", "/").replace(/^\.\//u, "");
 const childStem = (v: string) => path.posix.basename(normRef(v)).replace(/\.workflow\.mjs$/iu, "");
 function matchChildCandidate(candidates: GraphNode[], ref?: string): GraphNode | undefined {
-  if (!ref) return undefined;
-  for (const fn of [normRef, childStem]) {
-    const hits = candidates.filter((n) => (n.child && fn(n.child) === fn(ref)) || fn(n.title) === fn(ref));
-    if (hits.length === 1) return hits[0];
-  }
-  return undefined;
+  if (!ref || candidates.some((n) => !n.child)) return undefined;
+  const exact = candidates.filter((n) => normRef(n.child!) === normRef(ref));
+  if (exact.length === 1) return exact[0];
+  const stemHits = candidates.filter((n) => childStem(n.child!) === childStem(ref));
+  const hit = stemHits.length === 1 ? stemHits[0] : undefined;
+  return hit && !hit.options?.name && !hit.options?.packageName && !hit.options?.scriptPath ? hit : undefined;
 }
 
 /** Only a runtime-authored parent association can admit a child. The request never
@@ -404,21 +404,22 @@ export function readViewerEvidence(input: ViewerRun, scope: "run" | "call" = "ru
   // A child selected by the journal is run evidence, not a declaration
   // in the parent snapshot. Retain the unexpanded invocation for Workflow.
   const sourceNodes = links.length ? structuredClone(graph.nodes) : undefined;
-  const markUnavailable = (list: GraphNode[]) =>
-    list.forEach((n) => ((n.status = "unavailable"), (n.badge = "unavailable")));
   const childStatuses = new Map<GraphNode, string[]>();
   const recordChildStatus = (node: GraphNode, next: string, singleBadge: string) => {
     const list = [...(childStatuses.get(node) ?? []), next];
     childStatuses.set(node, list);
     const worst = list.reduce((a, b) => (statusRank(b) < statusRank(a) ? b : a));
     node.status = worst;
-    node.badge =
-      list.length === 1
+    node.badge = list.every((s) => s === "unavailable")
+      ? "unavailable"
+      : list.length === 1
         ? singleBadge
         : worst === "completed" || worst === "skipped"
           ? `${list.length} children · ${worst}`
           : `${list.length} children · ${list.filter((s) => s === worst).length} ${worst}`;
   };
+  const markUnavailable = (list: GraphNode[]) =>
+    list.forEach((n) => recordChildStatus(n, "unavailable", "unavailable"));
   for (const link of links) {
     const keyed = invocations.filter((n) => n.key === link.key);
     const candidates = keyed.length ? keyed : invocations.filter((n) => !n.key);
@@ -472,7 +473,7 @@ export function readViewerEvidence(input: ViewerRun, scope: "run" | "call" = "ru
         watchSessions(childDir, childAttempts);
       }
     } catch {
-      for (const node of invocation ? [invocation] : candidates) recordChildStatus(node, "unavailable", "unavailable");
+      markUnavailable(invocation ? [invocation] : candidates);
     }
   }
   // The settled snapshot above validates the root binding and envelope.

@@ -1,4 +1,11 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createWorkflowScriptSnapshot } from "../../../../../extensions/workflows/runtime/scripts/script-identity.js";
+import {
+  ensureWorkflowRunDir,
+  workflowRunRuntimeDir,
+} from "../../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import { extractWorkflowGraph, flattenGraph } from "../../../../../extensions/workflows/visualizer/graph.js";
 import { readViewerEvidence } from "../../../../../extensions/workflows/visualizer/run/evidence.js";
 import {
@@ -169,6 +176,186 @@ describe("visualizer child invocations and branch-local phases", () => {
     const ambInvocations = flattenGraph(ambEvidence.graph.nodes).filter((n) => n.kind === "invokeWorkflow");
     expect(ambInvocations.every((n) => n.status === "unavailable")).toBe(true);
     expect(ambEvidence.authorizedRunIds.has(ambChild.input.runId)).toBe(false);
+  });
+
+  it("fails closed on dynamic unkeyed invokeWorkflow siblings instead of misattributing by stem or identifier title", () => {
+    const settleTargetChild = (
+      projectRoot: string,
+      storageRootRunId: string,
+      childId: string,
+      relFile: string,
+      target: { kind: "name" | "scriptPath"; ref: string; source: "project" },
+    ) => {
+      const childDir = ensureWorkflowRunDir(projectRoot, childId, { storageRootRunId, kind: "child" });
+      const sourcePath = path.join(projectRoot, relFile);
+      mkdirSync(path.dirname(sourcePath), { recursive: true });
+      writeFileSync(sourcePath, simple);
+      const identity = createWorkflowScriptSnapshot(sourcePath, workflowRunRuntimeDir(childDir));
+      roots.writeResult(
+        childDir,
+        identity.snapshotPath,
+        identity.scriptSha256,
+        { ...target, path: sourcePath },
+        { ok: true, disposition: { status: "completed" }, scriptIdentity: identity, storageRootRunId },
+      );
+      return { childId, sha: identity.scriptSha256 };
+    };
+
+    // Repro A: static scriptPath ./a/worker.workflow.mjs + dynamic scriptPath target running ./b/worker.workflow.mjs
+    const dynamicSiblingSource = `export default async function run(dsl, target) {
+      const keys = ["item-1"];
+      const key = keys[0];
+      if (target === "use-a") return dsl.invokeWorkflow({ scriptPath: "./a/worker.workflow.mjs", key, keys });
+      return dsl.invokeWorkflow({ scriptPath: target, key, keys });
+    }`;
+    const rootA = runFixture(dynamicSiblingSource, "parent-dyn-stem");
+    const childA = settleTargetChild(
+      rootA.input.projectRoot,
+      rootA.input.runId,
+      "child-b-worker",
+      path.join("b", "worker.workflow.mjs"),
+      { kind: "scriptPath", ref: "./b/worker.workflow.mjs", source: "project" },
+    );
+    rootA.log("log", {
+      source: "runtime",
+      message: `[workflow:child-start] key="item-1" runId=${childA.childId} childScriptSha256=${childA.sha}`,
+    });
+    rootA.settle("completed");
+
+    const evA = readViewerEvidence(rootA.input);
+    const invA = flattenGraph(evA.graph.nodes).filter((n) => n.kind === "invokeWorkflow");
+    expect(invA).toHaveLength(2);
+    expect(invA.every((n) => n.status === "unavailable" && n.lanes.length === 0)).toBe(true);
+    expect(evA.authorizedRunIds.has(childA.childId)).toBe(false);
+
+    // Repro B: dead branch with JS variable identifier `worker` must not match runtime workflow named "worker"
+    const deadIdentSource = `export default async function run(dsl, worker, fallback) {
+      const keys = ["item-1"];
+      const key = keys[0];
+      if (false) return dsl.invokeWorkflow({ name: worker, key, keys });
+      return dsl.invokeWorkflow({ name: fallback, key, keys });
+    }`;
+    const rootB = runFixture(deadIdentSource, "parent-dead-ident");
+    const childB = settleTargetChild(
+      rootB.input.projectRoot,
+      rootB.input.runId,
+      "child-named-worker",
+      path.join(".locus-pi", "workflows", "worker.workflow.mjs"),
+      { kind: "name", ref: "worker", source: "project" },
+    );
+    rootB.log("log", {
+      source: "runtime",
+      message: `[workflow:child-start] key="item-1" runId=${childB.childId} childScriptSha256=${childB.sha}`,
+    });
+    rootB.settle("completed");
+
+    const evB = readViewerEvidence(rootB.input);
+    const invB = flattenGraph(evB.graph.nodes).filter((n) => n.kind === "invokeWorkflow");
+    expect(invB).toHaveLength(2);
+    expect(invB.every((n) => n.status === "unavailable" && n.lanes.length === 0)).toBe(true);
+    expect(evB.authorizedRunIds.has(childB.childId)).toBe(false);
+
+    // Static non-child selector (`scriptPath`) must not match a different directory merely by basename stem.
+    const staticScriptSource = `export default async function run(dsl, flag) {
+      const keys = ["item-1"];
+      const key = keys[0];
+      if (flag) return dsl.invokeWorkflow({ scriptPath: "./a/worker.workflow.mjs", key, keys });
+      return dsl.invokeWorkflow({ scriptPath: "./c/other.workflow.mjs", key, keys });
+    }`;
+    const rootC = runFixture(staticScriptSource, "parent-script-stem");
+    const childC = settleTargetChild(
+      rootC.input.projectRoot,
+      rootC.input.runId,
+      "child-b-static",
+      path.join("b", "worker.workflow.mjs"),
+      { kind: "scriptPath", ref: "./b/worker.workflow.mjs", source: "project" },
+    );
+    rootC.log("log", {
+      source: "runtime",
+      message: `[workflow:child-start] key="item-1" runId=${childC.childId} childScriptSha256=${childC.sha}`,
+    });
+    rootC.settle("completed");
+    const evC = readViewerEvidence(rootC.input);
+    const invC = flattenGraph(evC.graph.nodes).filter((n) => n.kind === "invokeWorkflow");
+    expect(invC.every((n) => n.status === "unavailable" && n.lanes.length === 0)).toBe(true);
+    expect(evC.authorizedRunIds.has(childC.childId)).toBe(false);
+  });
+
+  it("keeps markUnavailable monotonic with childStatuses in both directions", () => {
+    const singleDynamicSource = `export default async function run(dsl) {
+      const keys = ["k1", "k2"];
+      for (const key of keys) await dsl.invokeWorkflow({ child: "worker", key, keys });
+    }`;
+
+    // Repro A: self-link (unavailable) followed by completed must stay unavailable (not masked as completed).
+    const rootA = runFixture(singleDynamicSource, "parent-unavail-then-ok");
+    const locA = { storageRootRunId: rootA.input.runId, kind: "child" } as const;
+    const okChild = runFixture(simple, "child-ok", rootA.input.projectRoot, locA);
+    okChild.settle("completed");
+    rootA.log("log", {
+      source: "runtime",
+      message: `[workflow:child-start] key="k1" runId=${rootA.input.runId} childScriptSha256=${rootA.scriptIdentity.scriptSha256}`,
+    });
+    rootA.log("log", {
+      source: "runtime",
+      message: `[workflow:child-start] key="k2" runId=${okChild.input.runId} childScriptSha256=${okChild.scriptIdentity.scriptSha256}`,
+    });
+    rootA.settle("completed");
+    const invA = flattenGraph(readViewerEvidence(rootA.input).graph.nodes).find((n) => n.kind === "invokeWorkflow")!;
+    expect(invA.status).toBe("unavailable");
+    expect(invA.badge).toBe("2 children · 1 unavailable");
+
+    // Repro B: failed followed by self-link (unavailable) must stay failed (not downgraded to unavailable).
+    const rootB = runFixture(singleDynamicSource, "parent-fail-then-unavail");
+    const locB = { storageRootRunId: rootB.input.runId, kind: "child" } as const;
+    const failChild = runFixture(simple, "child-fail", rootB.input.projectRoot, locB);
+    failChild.settle("failed");
+    rootB.log("log", {
+      source: "runtime",
+      message: `[workflow:child-start] key="k1" runId=${failChild.input.runId} childScriptSha256=${failChild.scriptIdentity.scriptSha256}`,
+    });
+    rootB.log("log", {
+      source: "runtime",
+      message: `[workflow:child-start] key="k2" runId=${rootB.input.runId} childScriptSha256=${rootB.scriptIdentity.scriptSha256}`,
+    });
+    rootB.settle("failed");
+    const invB = flattenGraph(readViewerEvidence(rootB.input).graph.nodes).find((n) => n.kind === "invokeWorkflow")!;
+    expect(invB.status).toBe("failed");
+    expect(invB.badge).toBe("2 children · 1 failed");
+
+    // Repro C: two unkeyed branches where link 1 matches fast (failed) and link 2 is unmatched must not downgrade fast.
+    const twoBranchSource = `export default async function run(dsl, mode) {
+      const keys = ["k1", "k2"];
+      for (const key of keys) {
+        if (mode === "fast") await dsl.invokeWorkflow({ child: "fast", key, keys });
+        else await dsl.invokeWorkflow({ child: "deep", key, keys });
+      }
+    }`;
+    const rootC = runFixture(twoBranchSource, "parent-fail-then-unmatched");
+    const locC = { storageRootRunId: rootC.input.runId, kind: "child" } as const;
+    const fastFail = runFixture(simple, "fast", rootC.input.projectRoot, locC);
+    fastFail.settle("failed");
+    const unmatched = runFixture(simple, "other", rootC.input.projectRoot, locC);
+    unmatched.settle("completed");
+    rootC.log("log", {
+      source: "runtime",
+      message: `[workflow:child-start] key="k1" runId=${fastFail.input.runId} childScriptSha256=${fastFail.scriptIdentity.scriptSha256}`,
+    });
+    rootC.log("log", {
+      source: "runtime",
+      message: `[workflow:child-start] key="k2" runId=${unmatched.input.runId} childScriptSha256=${unmatched.scriptIdentity.scriptSha256}`,
+    });
+    rootC.settle("failed");
+    const evC = readViewerEvidence(rootC.input);
+    const invC = flattenGraph(evC.graph.nodes).filter((n) => n.kind === "invokeWorkflow");
+    const fastNode = invC.find((n) => n.child === "fast")!;
+    const deepNode = invC.find((n) => n.child === "deep")!;
+    expect(fastNode.status).toBe("failed");
+    expect(fastNode.badge).toBe("2 children · 1 failed");
+    expect(deepNode.status).toBe("unavailable");
+    expect(deepNode.badge).toBe("unavailable");
+    expect(evC.authorizedRunIds.has(fastFail.input.runId)).toBe(true);
+    expect(evC.authorizedRunIds.has(unmatched.input.runId)).toBe(false);
   });
 
   it("does not leak branch-local phase() into activePhase of a subsequent root group", () => {
