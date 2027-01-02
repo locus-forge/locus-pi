@@ -12,11 +12,16 @@ import path from "node:path";
 import { workflowRootDir } from "../runtime/workflow-run-layout.js";
 import type { ExtensionContext, ModelLike } from "../../_shared/host/pi-api.js";
 import { getProjectRoot } from "../../_shared/host/pi-api.js";
+import { parseModelSelector } from "../../_shared/model/workflow-model-resolve.js";
 import {
   WORKFLOW_FUSION_MIN_MEMBERS,
   type WorkflowFusionMember,
   type WorkflowFusionMode,
 } from "../runtime/dsl/fusion.js";
+
+const FUSION_THINKING_LEVELS = "off|minimal|low|medium|high|xhigh";
+const FUSION_SET_USAGE =
+  "Usage: /fusion set --mode tool-free|agent --members provider/id,provider/id --judge provider/id";
 
 export const FUSION_TOOL_NAME = "fusion";
 export const FUSION_CONFIG_VERSION = 2;
@@ -117,15 +122,33 @@ export function validateFusionConfig(
       `Fusion requires at least ${WORKFLOW_FUSION_MIN_MEMBERS} member models; configured ${config.members.length}.`,
     );
   }
-  const memberSet = new Set(config.members);
-  if (memberSet.size !== config.members.length) throw new Error("Fusion member models must be unique.");
-  const judge = config.judge?.trim();
-  if (judge === undefined || judge === "") throw new Error("Fusion judge model is not configured.");
-  if (memberSet.has(judge)) throw new Error("Fusion judge must be different from every member model.");
+  const judgeRaw = config.judge?.trim();
+  if (judgeRaw === undefined || judgeRaw === "") throw new Error("Fusion judge model is not configured.");
+
+  const parsedMembers = config.members.map(parseFusionSelector);
+  const parsedJudge = parseFusionSelector(judgeRaw);
+  // Uniqueness is enforced over normalized provider/id[:thinking] selectors (matching dsl.fusion),
+  // while host availability is checked against each selector's base provider/id.
+  const memberSet = new Set(parsedMembers.map((entry) => entry.normalized));
+  if (memberSet.size !== parsedMembers.length) throw new Error("Fusion member models must be unique.");
+  if (memberSet.has(parsedJudge.normalized)) throw new Error("Fusion judge must be different from every member model.");
 
   const availableSet = new Set(available.map((model) => model.selector));
   if (availableSet.size === 0) throw new Error("Pi exposes no configured models to Fusion.");
-  const unavailable = [...config.members, judge].filter((selector) => !availableSet.has(selector));
+  const unavailable: string[] = [];
+  for (const entry of [...parsedMembers, parsedJudge]) {
+    if (availableSet.has(entry.base)) continue;
+    if (entry.thinking === undefined) {
+      const slash = entry.base.indexOf("/");
+      const colon = entry.base.lastIndexOf(":");
+      if (colon > slash && availableSet.has(entry.base.slice(0, colon))) {
+        throw new Error(
+          `Invalid Fusion thinking level "${entry.base.slice(colon + 1)}" in "${entry.normalized}": expected ${FUSION_THINKING_LEVELS}.`,
+        );
+      }
+    }
+    unavailable.push(entry.normalized);
+  }
   if (unavailable.length > 0) {
     throw new Error(`Fusion model(s) are not currently available: ${unavailable.join(", ")}.`);
   }
@@ -133,11 +156,11 @@ export function validateFusionConfig(
   return {
     enabled: config.enabled,
     mode: config.mode,
-    members: config.members.map((model, index) => ({
+    members: parsedMembers.map((entry, index) => ({
       label: `member-${String(index + 1).padStart(2, "0")}`,
-      model,
+      model: entry.normalized,
     })),
-    judge: { model: judge, label: "judge" },
+    judge: { model: parsedJudge.normalized, label: "judge" },
   };
 }
 
@@ -149,17 +172,17 @@ export function parseFusionSetArgs(input: string): Pick<FusionConfig, "mode" | "
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index]!;
     if (token === "--members") {
-      membersText = tokens[index + 1];
+      membersText = requireFusionFlagValue(token, tokens[index + 1]);
       index += 1;
       continue;
     }
     if (token === "--judge") {
-      judge = tokens[index + 1];
+      judge = requireFusionFlagValue(token, tokens[index + 1]);
       index += 1;
       continue;
     }
     if (token === "--mode") {
-      const value = tokens[index + 1];
+      const value = requireFusionFlagValue(token, tokens[index + 1]);
       if (value !== "tool-free" && value !== "agent") {
         throw new Error('Fusion mode must be "tool-free" or "agent".');
       }
@@ -170,13 +193,35 @@ export function parseFusionSetArgs(input: string): Pick<FusionConfig, "mode" | "
     throw new Error(`Unknown /fusion set argument: ${token}`);
   }
   if (mode === undefined || membersText === undefined || judge === undefined) {
-    throw new Error("Usage: /fusion set --mode tool-free|agent --members provider/id,provider/id --judge provider/id");
+    throw new Error(FUSION_SET_USAGE);
   }
   const members = membersText
     .split(",")
     .map((value) => value.trim())
     .filter(Boolean);
   return { mode, members, judge: judge.trim() };
+}
+
+function parseFusionSelector(raw: string): { base: string; normalized: string; thinking?: string } {
+  const parsed = parseModelSelector(raw);
+  if (parsed === undefined) {
+    throw new Error(
+      `Invalid Fusion model selector "${raw.trim()}": expected provider/id (optional :${FUSION_THINKING_LEVELS} suffix).`,
+    );
+  }
+  const base = `${parsed.provider}/${parsed.id}`;
+  return {
+    base,
+    normalized: parsed.thinking === undefined ? base : `${base}:${parsed.thinking}`,
+    ...(parsed.thinking === undefined ? {} : { thinking: parsed.thinking }),
+  };
+}
+
+function requireFusionFlagValue(flag: string, value: string | undefined): string {
+  if (value === undefined || value.startsWith("--")) {
+    throw new Error(`Missing value for ${flag}. ${FUSION_SET_USAGE}`);
+  }
+  return value;
 }
 
 function parseFusionConfig(value: unknown): FusionConfig | undefined {

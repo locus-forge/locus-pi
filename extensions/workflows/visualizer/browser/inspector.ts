@@ -364,6 +364,38 @@ function renderAttemptBottom(bottom, a) {
   fact("Call", a.evidenceRunId + " / " + a.callId);
 }
 
+function defaultLogicalCall(calls) {
+  const last = calls.at(-1);
+  if (calls.length <= 1) return last;
+  const anchor = calls.find((c) => !c.attempts.at(-1)?.terminal) || last;
+  const anchorAttempt = anchor?.attempts.at(-1);
+  if (anchorAttempt?.groupKind !== "parallel") return last;
+  const batch = anchorAttempt.groupId
+    ? calls.filter((c) => c.attempts.at(-1)?.groupId === anchorAttempt.groupId)
+    : calls.filter((c) => c.attempts.at(-1)?.groupKind === "parallel");
+  const rank = (c) => {
+    const st = c.attempts.at(-1)?.status;
+    if (st === "running") return 6;
+    if (st === "queued") return 5;
+    if (st === "awaiting_operator") return 4;
+    if (st === "failed") return 3;
+    if (st === "blocked") return 2;
+    if (st === "unavailable") return 1;
+    if (st === "cancelled") return 0;
+    return -1;
+  };
+  let best;
+  let bestRank = -1;
+  for (const call of batch) {
+    const score = rank(call);
+    if (score > bestRank) {
+      best = call;
+      bestRank = score;
+    }
+  }
+  return best || batch.at(-1) || last;
+}
+
 function inspect() {
   byId("call-navigation").hidden = true;
   if (selected === resultId) return inspectResult();
@@ -415,7 +447,7 @@ function inspect() {
     return;
   }
 
-  logical = calls.find((c) => c.id === logical?.id) || calls.at(-1);
+  logical = calls.find((c) => c.id === logical?.id) || defaultLogicalCall(calls);
   physical = logical.attempts.find((a) => a.callId === physical?.callId) || logical.attempts.at(-1);
   const a = physical,
     t = a.telemetry;
