@@ -332,6 +332,56 @@ describe("preflight --no-operator, size boundaries, syntax errors, and CLI contr
     expect(diamond.diagnostics.some((d) => d.code === "PF_MODEL_SELECTOR_INVALID")).toBe(true);
     expect(diamond.diagnostics.some((d) => d.code === "PF_PROMPT_PATH_INVALID")).toBe(true);
 
+    // Spread diamonds ({ ...s26, model: "invalid" } and direct agent("boom", s18)) must stay bounded and not blind sibling/trailing checks.
+    const spreadLayers = ["const s0 = { v: 1 };"];
+    for (let i = 1; i <= 26; i += 1) spreadLayers.push(`const s${i} = { ...s${i - 1}, ...s${i - 1} };`);
+    writeFile(
+      path.join(fx.projectRoot, "spread-diamond.workflow.mjs"),
+      [
+        ...spreadLayers,
+        "export default async function (dsl) {",
+        '  await dsl.agent("boom", { ...s26, model: "invalid" });',
+        '  dsl.promptFile("../../etc/passwd.prompt.md");',
+        "}",
+      ].join("\n"),
+    );
+    const tSpread1 = Date.now();
+    const spread1 = runPreflight({
+      target: "spread-diamond.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(Date.now() - tSpread1).toBeLessThan(1000);
+    expect(spread1.ok).toBe(false);
+    expect(spread1.diagnostics.some((d) => d.code === "PF_MODEL_SELECTOR_INVALID")).toBe(true);
+    expect(spread1.diagnostics.some((d) => d.code === "PF_PROMPT_PATH_INVALID")).toBe(true);
+
+    writeFile(
+      path.join(fx.projectRoot, "spread-direct.workflow.mjs"),
+      [
+        ...spreadLayers.slice(0, 19),
+        "export default async function (dsl) {",
+        '  await dsl.agent("boom", s18);',
+        '  await dsl.agent("after", { model: "invalid" });',
+        '  dsl.promptFile("../../etc/passwd.prompt.md");',
+        "}",
+      ].join("\n"),
+    );
+    const tSpread2 = Date.now();
+    const spread2 = runPreflight({
+      target: "spread-direct.workflow.mjs",
+      projectRoot: fx.projectRoot,
+      userHome: fx.userHome,
+      modelRolesHome: fx.modelRolesHome,
+      env: {},
+    });
+    expect(Date.now() - tSpread2).toBeLessThan(1000);
+    expect(spread2.ok).toBe(false);
+    expect(spread2.diagnostics.some((d) => d.code === "PF_MODEL_SELECTOR_INVALID")).toBe(true);
+    expect(spread2.diagnostics.some((d) => d.code === "PF_PROMPT_PATH_INVALID")).toBe(true);
+
     // Large valid workflow reusing a 35-field schema across meta + 12 agent calls must not starve or blind trailing invalid call.
     const props = Array.from({ length: 35 }, (_, i) => `    f${i}: { type: "string" },`).join("\n");
     const calls = Array.from(

@@ -135,7 +135,7 @@ function inspectObject(input, lex, mode, seen, budget, top = false) {
       fields.set(k, { val: toField(val), node: ch });
     } else if (mode !== "strict" && ch.kind() === "spread_element") {
       const arg = ch.children().find((c) => c.kind() !== "..." && c.kind() !== "comment");
-      const sp = inspectObject(arg, lex, mode, vis, b, top);
+      const sp = inspectObject(arg, lex, mode, vis, b, false);
       if (sp.ok) {
         for (const [sk, sv] of sp.fields) fields.set(sk, sv);
         if (sp.expr) spreadExpr = sp.expr;
