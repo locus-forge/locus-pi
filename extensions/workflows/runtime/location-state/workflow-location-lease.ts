@@ -1,11 +1,17 @@
 /** Exclusive native workspace leases and serialized same-host reclaim. */
 
 import { createHash, randomUUID } from "node:crypto";
-import { renameSync, unlinkSync } from "node:fs";
+import { lstatSync, renameSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { workflowRootDir } from "../workflow-run-layout.js";
 import { ensureDirectoryWithoutSymlinks, isNodeError, type WorkflowWorkspaceDirectory } from "./workspace.js";
-import { inspectLeaseOwner, leaseMayBeReclaimed, workflowLeaseOwnershipError } from "./workflow-lease-evidence.js";
+import {
+  inspectLeaseOwner,
+  inspectProcessOwnerLiveness,
+  leaseMayBeReclaimed,
+  localProcessOwnerIdentity,
+  workflowLeaseOwnershipError,
+} from "./workflow-lease-evidence.js";
 import {
   assertWorkflowStatePath,
   fsyncDirectory,
@@ -35,6 +41,9 @@ export interface WorkflowLeaseRecord {
   pid: number;
   fencingToken: string;
   acquiredAt: string;
+  hostname?: string;
+  processStartedAtMs?: number;
+  bootId?: string;
 }
 
 /** Opaque host-only context. Workflow source never receives this object. */
@@ -98,6 +107,7 @@ function acquireWorkflowLocationLease(input: {
     pid: process.pid,
     fencingToken: randomUUID(),
     acquiredAt: new Date().toISOString(),
+    ...localProcessOwnerIdentity(),
   };
 
   for (let attempt = 0; attempt < LEASE_ACQUISITION_ATTEMPTS; attempt += 1) {
@@ -140,18 +150,11 @@ function tryCreateLeaseFile(
 function tryAcquireReclaimGuard(
   input: WorkflowLocationLeaseInput & { guardFile: string },
 ): WorkflowLocationLease | "retry" {
-  const guardRecord: WorkflowLeaseRecord = {
-    ...input.record,
-    fencingToken: randomUUID(),
-    acquiredAt: new Date().toISOString(),
-  };
-  assertWorkflowStatePath(input.projectRoot, input.stateDir, input.guardFile, "file", false);
-  try {
-    writeNewDurableJson(input.guardFile, guardRecord, { syncParentDirectory: true });
-  } catch (error) {
-    if (!isNodeError(error, "EEXIST")) throw error;
+  const guardRecord = { ...input.record, fencingToken: randomUUID(), acquiredAt: new Date().toISOString() };
+  if (!tryCreateLeaseFile(input.projectRoot, input.stateDir, input.guardFile, guardRecord)) {
     const persisted = waitForReclaimGuard(input.projectRoot, input.stateDir, input.guardFile);
     if (persisted === undefined) return "retry";
+    if (inspectProcessOwnerLiveness(persisted) === "dead") return reclaimDeadGuardFile(input, persisted);
     throw workflowReclaimGuardError(input.projectRoot, input.guardFile, persisted);
   }
 
@@ -253,6 +256,70 @@ function reclaimWorkflowLocationWhileGuarded(input: WorkflowLocationLeaseInput):
   return outcome;
 }
 
+function reclaimDeadGuardFile(
+  input: WorkflowLocationLeaseInput & { guardFile: string },
+  persisted: WorkflowLeaseRecord,
+): "retry" {
+  const { projectRoot, stateDir, guardFile } = input;
+  const recoveryFile = `${guardFile}.reclaim`;
+  const recoveryRecord = { ...input.record, fencingToken: randomUUID(), acquiredAt: new Date().toISOString() };
+  if (!tryCreateLeaseFile(projectRoot, stateDir, recoveryFile, recoveryRecord)) {
+    const existing = waitForReclaimGuard(projectRoot, stateDir, recoveryFile);
+    if (existing === undefined) return "retry";
+    if (inspectProcessOwnerLiveness(existing) !== "dead")
+      throw workflowReclaimGuardError(projectRoot, recoveryFile, existing);
+    const stat = lstatSync(recoveryFile, { throwIfNoEntry: false });
+    if (stat?.isFile() && !stat.isSymbolicLink() && stat.nlink === 1) {
+      try {
+        removeOwnedStateFile(projectRoot, stateDir, recoveryFile, existing, "reclaim guard", false);
+      } catch (err) {
+        if (!isNodeError(err, "ENOENT") && !(err instanceof Error && err.message.includes("fencing token is stale")))
+          throw err;
+      }
+    }
+    return "retry";
+  }
+
+  try {
+    evictVerifiedDeadGuard(projectRoot, stateDir, guardFile, persisted.fencingToken);
+  } catch (actionError) {
+    try {
+      removeOwnedStateFile(projectRoot, stateDir, recoveryFile, recoveryRecord, "reclaim guard", false);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [actionError, cleanupError],
+        `workflow ${input.kind} stale guard reclaim and cleanup failed`,
+      );
+    }
+    throw actionError;
+  }
+  removeOwnedStateFile(projectRoot, stateDir, recoveryFile, recoveryRecord, "reclaim guard", false);
+  return "retry";
+}
+
+function evictVerifiedDeadGuard(projectRoot: string, stateDir: string, guardFile: string, expectedToken: string): void {
+  if (!assertWorkflowStatePath(projectRoot, stateDir, guardFile, "file", false)) return;
+  const current = readLeaseRecordDuringAcquisition(projectRoot, stateDir, guardFile, "reclaim guard");
+  if (current === undefined) return;
+  if (inspectProcessOwnerLiveness(current) !== "dead") throw workflowReclaimGuardError(projectRoot, guardFile, current);
+  if (current.fencingToken !== expectedToken) return;
+  const stat = lstatSync(guardFile, { throwIfNoEntry: false });
+  if (stat === undefined || stat.nlink === 0) return;
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink > 1) {
+    throw new Error(`workflow reclaim guard is unsafe at ${projectRelativeStatePath(projectRoot, guardFile)}`);
+  }
+  const staleGuardFile = `${guardFile}.stale-${randomUUID()}`;
+  assertWorkflowStatePath(projectRoot, stateDir, staleGuardFile, "file", false);
+  try {
+    renameSync(guardFile, staleGuardFile);
+  } catch (error) {
+    if (isNodeError(error, "ENOENT")) return;
+    throw error;
+  }
+  removeLeaseFile(projectRoot, stateDir, staleGuardFile);
+  fsyncDirectory(stateDir);
+}
+
 function waitForReclaimGuard(
   projectRoot: string,
   stateDir: string,
@@ -265,6 +332,7 @@ function waitForReclaimGuard(
     try {
       current = readLeaseRecord(projectRoot, stateDir, guardFile, "reclaim guard");
       lastError = undefined;
+      if (inspectProcessOwnerLiveness(current) === "dead") return current;
     } catch (error) {
       current = undefined;
       lastError = error;
@@ -279,6 +347,8 @@ function waitForReclaimGuard(
 
 function workflowReclaimGuardError(projectRoot: string, guardFile: string, current: WorkflowLeaseRecord): Error {
   const guardPath = projectRelativeStatePath(projectRoot, guardFile);
+  const localHost = localProcessOwnerIdentity().hostname;
+  const hostNote = current.hostname !== undefined && current.hostname !== localHost ? `, host ${current.hostname}` : "";
   const inspect =
     process.platform === "win32"
       ? `tasklist /FI \"PID eq ${current.pid}\"`
@@ -286,7 +356,7 @@ function workflowReclaimGuardError(projectRoot: string, guardFile: string, curre
   const remove = stateFileRemovalCommand(guardPath);
   return new Error(
     `workflow ${current.kind} reclaim is already in progress for run ${current.rootRunId} ` +
-      `(pid ${current.pid}, acquired ${current.acquiredAt}).\n` +
+      `(pid ${current.pid}${hostNote}, acquired ${current.acquiredAt}).\n` +
       `Guard: ${guardPath}\n` +
       `Recovery: inspect with ${inspect}. If that PID no longer owns this Pi run, from the project root remove only ` +
       `the guard with ${remove}, then retry.`,
@@ -409,6 +479,10 @@ function isLeaseRecord(value: unknown): value is WorkflowLeaseRecord {
     typeof record.identity === "string" &&
     Number.isSafeInteger(record.pid) &&
     typeof record.fencingToken === "string" &&
-    typeof record.acquiredAt === "string"
+    typeof record.acquiredAt === "string" &&
+    (record.hostname === undefined || (typeof record.hostname === "string" && record.hostname.trim() !== "")) &&
+    (record.processStartedAtMs === undefined ||
+      (typeof record.processStartedAtMs === "number" && Number.isFinite(record.processStartedAtMs))) &&
+    (record.bootId === undefined || (typeof record.bootId === "string" && record.bootId.trim() !== ""))
   );
 }

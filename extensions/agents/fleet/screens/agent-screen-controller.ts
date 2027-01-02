@@ -112,7 +112,10 @@ export class AgentScreenController {
       this.#lease = undefined;
     }
     // Restore the host editor while stopped, then resume host before resolving open().
-    done?.(result);
-    lease?.close(!this.#shutdown);
+    try {
+      done?.(result);
+    } finally {
+      lease?.close(!this.#shutdown);
+    }
   }
 }

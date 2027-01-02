@@ -72,7 +72,7 @@ const MAX_REPAIR_REQUEST_CHARS = 1000;
 export function buildWorkflowFailureDiagnostic(input: BuildWorkflowFailureDiagnosticInput): WorkflowFailureDiagnostic {
   const origin = input.origin ?? "runtime";
   const message = compactMessage(input.error) ?? "Workflow execution failed without a reported error.";
-  const stage = lastReachedStage(input.journal);
+  const stage = lastReachedStage(input.journal, input.failedChild, input.unhandledGroupFailure);
   const workflow = compactMessage(input.target?.ref);
   const scriptPath = relativizePath(input.projectRoot, input.scriptIdentity?.sourcePath);
   const evidencePath = failingEvidencePath(
@@ -183,14 +183,123 @@ function buildRepairRequest(parts: {
   return truncateText(sentences.join(" "), MAX_REPAIR_REQUEST_CHARS);
 }
 
-function lastReachedStage(journal: readonly WorkflowJournalLine[]): string | undefined {
+function lastReachedStage(
+  journal: readonly WorkflowJournalLine[],
+  failedChild?: BuildWorkflowFailureDiagnosticInput["failedChild"],
+  unhandledGroupFailure?: true,
+): string | undefined {
+  if (failedChild !== undefined) {
+    const callId = failedChildCallId(journal, failedChild);
+    if (callId !== undefined) {
+      for (let index = journal.length - 1; index >= 0; index -= 1) {
+        const line = journal[index];
+        if (line?.callId !== callId) continue;
+        const stage = nonEmptyString(line.phase);
+        if (stage !== undefined) return stage;
+        if (line.groupId !== undefined) {
+          const branchStage = lastPhaseForGroup(journal, index, line.groupId);
+          if (branchStage !== undefined) return branchStage;
+        }
+        break;
+      }
+    }
+  }
+  if (unhandledGroupFailure) {
+    const groupStage = failingGroupStage(journal);
+    if (groupStage !== undefined) return groupStage;
+  }
+  const openGroupId = activeOpenGroupId(journal);
+  if (openGroupId !== undefined) {
+    const openStage = lastPhaseForGroup(journal, journal.length - 1, openGroupId);
+    if (openStage !== undefined) return openStage;
+  }
   for (let index = journal.length - 1; index >= 0; index -= 1) {
     const line = journal[index];
-    if (line?.kind !== "phase") continue;
+    if (line?.kind !== "phase" || line.groupId !== undefined) continue;
     const stage = nonEmptyString(line.phase);
     if (stage !== undefined) return stage;
   }
   return undefined;
+}
+
+function lastPhaseForGroup(
+  journal: readonly WorkflowJournalLine[],
+  upToIndex: number,
+  groupId: string,
+): string | undefined {
+  for (let index = upToIndex; index >= 0; index -= 1) {
+    const line = journal[index];
+    if (line?.kind !== "phase" || line.groupId !== groupId) continue;
+    const stage = nonEmptyString(line.phase);
+    if (stage !== undefined) return stage;
+  }
+  return undefined;
+}
+
+function activeOpenGroupId(journal: readonly WorkflowJournalLine[]): string | undefined {
+  const open: string[] = [];
+  for (const line of journal) {
+    if (line.kind === "group_start" && line.groupId !== undefined) {
+      open.push(line.groupId);
+    } else if (line.kind === "group_end" && line.groupId !== undefined) {
+      const idx = open.lastIndexOf(line.groupId);
+      if (idx >= 0) open.splice(idx, 1);
+    }
+  }
+  return open.at(-1);
+}
+
+function failingGroupStage(journal: readonly WorkflowJournalLine[]): string | undefined {
+  let endIndex = -1;
+  for (let index = journal.length - 1; index >= 0; index -= 1) {
+    const line = journal[index];
+    if (line?.kind === "group_end" && line.status === "failed" && line.groupId !== undefined) {
+      endIndex = index;
+      break;
+    }
+  }
+  if (endIndex < 0) return undefined;
+  const endLine = journal[endIndex]!;
+  const rootGroupId = endLine.groupId!;
+  let startIndex = 0;
+  for (let index = endIndex - 1; index >= 0; index -= 1) {
+    const line = journal[index];
+    if (line?.kind === "group_start" && line.groupId === rootGroupId) {
+      startIndex = index;
+      break;
+    }
+  }
+  const groupIds = new Set<string>([rootGroupId]);
+  for (let index = startIndex + 1; index < endIndex; index += 1) {
+    const line = journal[index];
+    if (
+      line?.kind === "group_start" &&
+      line.groupId !== undefined &&
+      line.parentGroupId !== undefined &&
+      groupIds.has(line.parentGroupId)
+    ) {
+      groupIds.add(line.groupId);
+    }
+  }
+  const errorPhases = new Set<string>();
+  for (let index = startIndex + 1; index < endIndex; index += 1) {
+    const line = journal[index];
+    if (line?.kind !== "error" || line.groupId === undefined || !groupIds.has(line.groupId)) continue;
+    errorPhases.add(nonEmptyString(line.phase) ?? "");
+  }
+  if (errorPhases.size === 1) {
+    const [only] = errorPhases;
+    if (only) return only;
+  }
+  if (errorPhases.size === 0) {
+    for (let index = endIndex - 1; index > startIndex; index -= 1) {
+      const line = journal[index];
+      if (line?.kind !== "phase" || line.groupId === undefined || !groupIds.has(line.groupId)) continue;
+      const stage = nonEmptyString(line.phase);
+      if (stage !== undefined) return stage;
+    }
+  }
+  return nonEmptyString(endLine.phase);
 }
 
 /** Select current failure evidence without borrowing unrelated answers. */

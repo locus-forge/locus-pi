@@ -171,6 +171,72 @@ export function workflowInputNativeKind(root: SgNode, fn: SgNode): "array" | "st
       : undefined;
 }
 
+/**
+ * A method called map can store its callback. Only arrays and data supplied by
+ * the host or JSON parser exclude user-defined callable properties. Track data
+ * separately because an array literal can itself contain a custom object.
+ */
+export function workflowArrayMethodProof(
+  root: SgNode,
+  entry: SgNode | undefined,
+  bindings = standardLexicalBindings(root, true),
+) {
+  const parameters = entry && standardFunctionParameters(entry);
+  const input = standardFunctionParameterNodes(parameters)[1];
+  const constants = new Map<number, SgNode>();
+  for (const declaration of root.findAll({ rule: { kind: "variable_declarator" } })) {
+    const value = declaration.field("value");
+    if (
+      value &&
+      declaration.field("name")?.kind() === "identifier" &&
+      declaration
+        .parent()
+        ?.children()
+        .some((child) => child.kind() === "const")
+    )
+      constants.set(declaration.id(), value);
+  }
+
+  function origin(expression: SgNode | undefined, seen: Set<number>): "data" | "array" | undefined {
+    const node = unwrapParentheses(expression);
+    if (!node || seen.has(node.id())) return;
+    seen.add(node.id());
+    if (node.kind() === "array") return "array";
+    if (node.kind() === "identifier") {
+      const binding = standardBindingOf(node, bindings);
+      if (!binding || binding.activationIndex > node.range().start.index) return;
+      if (binding.bindingId === parameters?.id() && input?.kind() === "identifier" && input.text() === node.text())
+        return "data";
+      return origin(constants.get(binding.bindingId), seen);
+    }
+    if (node.kind() === "member_expression" || node.kind() === "subscript_expression")
+      return origin(node.field("object") ?? undefined, seen) === "data" ? "data" : undefined;
+    if (node.kind() !== "call_expression") return;
+    const callee = unwrapParentheses(callCallee(node));
+    if ((callee?.field("property") ?? callee)?.text() === "items" && ownedStandardDslCall(root, node) === "items")
+      return "array";
+    if (callee?.kind() !== "member_expression") return;
+    const receiver = unwrapParentheses(callee.field("object") ?? undefined);
+    const method = callee.field("property")?.text();
+    if (!receiver || !method) return;
+    if (receiver.kind() === "identifier" && !standardBindingOf(receiver, bindings)) {
+      const owner = receiver.text();
+      if (owner === "JSON" && method === "parse" && standardCallArguments(node).length === 1) return "data";
+      if (owner === "Array" && method === "from") return "array";
+      if (owner === "Object" && ["keys", "values", "entries"].includes(method)) return "array";
+    }
+    return provenMethod(callee, seen) ? "array" : undefined;
+  }
+
+  function provenMethod(member: SgNode, seen = new Set<number>()): boolean {
+    return (
+      ["filter", "slice", "concat", "flat", "map"].includes(member.field("property")?.text() ?? "") &&
+      origin(member.field("object") ?? undefined, seen) !== undefined
+    );
+  }
+  return provenMethod;
+}
+
 /** Input binding facts serve grammar, provenance and replay without another classification engine. */
 export function workflowInputBindings(
   root: SgNode,

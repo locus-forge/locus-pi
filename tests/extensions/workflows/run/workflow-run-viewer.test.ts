@@ -10,13 +10,14 @@ import {
 } from "../../../../extensions/_shared/operator/viewer-geometry.js";
 import { createWorkflowArtifactStore } from "../../../../extensions/workflows/runtime/records/artifacts.js";
 import { readWorkflowRunJournalState } from "../../../../extensions/workflows/runtime/records/journal.js";
-import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import {
+  ensureWorkflowRunDir,
   workflowJournalFile,
   workflowRunArtifactsDir,
 } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import workflows from "../../../../extensions/workflows/index.js";
+import { buildRunsListBlock } from "../../../../extensions/workflows/run/run-evidence.js";
 import { WorkflowRunViewer } from "../../../../extensions/workflows/run/run-viewer.js";
 import { createHarness } from "../../../test-harness.js";
 
@@ -34,13 +35,7 @@ describe("workflow persisted evidence viewer", () => {
     for (let index = 0; index < 25; index += 1) {
       writeJournal(root, `20260722-0101${String(index).padStart(2, "0")}-ab12`, []);
     }
-    const viewer = new WorkflowRunViewer(
-      { requestRender: vi.fn(), terminal: { rows: 24, columns: 80 } },
-      {},
-      {},
-      root,
-      vi.fn(),
-    );
+    const viewer = openViewer(root, { rows: 24, columns: 80 });
 
     expect(viewer.render(80)).toHaveLength(24 - 3);
     setViewerExternalRows("test-workflow-run", 2);
@@ -50,13 +45,7 @@ describe("workflow persisted evidence viewer", () => {
   it("stops the run list at its own content instead of padding the terminal", () => {
     const root = makeRoot();
     writeJournal(root, "20260722-010101-ab12", []);
-    const viewer = new WorkflowRunViewer(
-      { requestRender: vi.fn(), terminal: { rows: 24, columns: 80 } },
-      {},
-      {},
-      root,
-      vi.fn(),
-    );
+    const viewer = openViewer(root, { rows: 24, columns: 80 });
 
     const lines = viewer.render(80);
     expect(lines).toHaveLength(4);
@@ -70,9 +59,7 @@ describe("workflow persisted evidence viewer", () => {
       { callId: "call-0002", name: "second.md", answer: "## Second answer\n\nDone." },
       { callId: "call-0001", name: "first.md", answer: "## First answer\n\nPlanned." },
     ]);
-    const done = vi.fn();
-    const tui = { requestRender: vi.fn(), terminal: { rows: 24, columns: 80 } };
-    const viewer = new WorkflowRunViewer(tui, {}, {}, root, done);
+    const viewer = openViewer(root, { rows: 24, columns: 80 });
 
     expect(viewer.render(80).join("\n")).toContain(runId);
     viewer.handleInput("enter");
@@ -102,26 +89,13 @@ describe("workflow persisted evidence viewer", () => {
     const root = makeRoot();
     const runId = "20260722-010102-ab12";
     createEvidenceRun(root, runId, [{ callId: "call-0001", name: "answer.md", answer: "trusted answer" }]);
-    const index = JSON.parse(
-      readFileSync(
-        path.join(workflowRunArtifactsDir(path.join(root, ".locus-pi", "runs", runId)), "index.json"),
-        "utf8",
-      ),
-    ) as { artifacts: Array<{ kind: string; relativePath: string }> };
+    const artifactsDir = workflowRunArtifactsDir(path.join(root, ".locus-pi", "runs", runId));
+    const index = JSON.parse(readFileSync(path.join(artifactsDir, "index.json"), "utf8")) as {
+      artifacts: Array<{ kind: string; relativePath: string }>;
+    };
     const answer = index.artifacts.find((record) => record.kind === "answer")!;
-    writeFileSync(
-      path.join(workflowRunArtifactsDir(path.join(root, ".locus-pi", "runs", runId)), answer.relativePath),
-      "changed after indexing",
-      "utf8",
-    );
-    const viewer = new WorkflowRunViewer(
-      { requestRender: vi.fn(), terminal: { rows: 20, columns: 80 } },
-      {},
-      {},
-      root,
-      vi.fn(),
-      runId,
-    );
+    writeFileSync(path.join(artifactsDir, answer.relativePath), "changed after indexing", "utf8");
+    const viewer = openViewer(root, { runId });
 
     viewer.handleInput("enter");
     viewer.handleInput("enter");
@@ -139,24 +113,9 @@ describe("workflow persisted evidence viewer", () => {
       tool: "workflow_ask",
       toolCallId: "tool-call-7",
       declined: false,
-      entries: [
-        {
-          id: "storage",
-          question: "Which storage?",
-          status: "answered",
-          answer: "sqlite",
-          kind: "option",
-        },
-      ],
+      entries: [{ id: "storage", question: "Which storage?", status: "answered", answer: "sqlite", kind: "option" }],
     });
-    const viewer = new WorkflowRunViewer(
-      { requestRender: vi.fn(), terminal: { rows: 20, columns: 100 } },
-      {},
-      {},
-      root,
-      vi.fn(),
-      runId,
-    );
+    const viewer = openViewer(root, { columns: 100, runId });
 
     expect(viewer.render(100).join("\n")).toContain("run · 1 evidence item(s)");
     viewer.handleInput("enter");
@@ -184,14 +143,7 @@ describe("workflow persisted evidence viewer", () => {
     Object.assign(result, metadata);
     writeFileSync(resultPath, `${JSON.stringify(result)}\n`, "utf8");
 
-    const viewer = new WorkflowRunViewer(
-      { requestRender: vi.fn(), terminal: { rows: 20, columns: 100 } },
-      {},
-      {},
-      root,
-      vi.fn(),
-      runId,
-    );
+    const viewer = openViewer(root, { columns: 100, runId });
     expect(viewer.render(100).join("\n")).toContain(`${runId} · unknown · stages`);
     viewer.handleInput("enter");
     const rendered = viewer.render(100).join("\n");
@@ -203,14 +155,7 @@ describe("workflow persisted evidence viewer", () => {
     const root = makeRoot();
     const runId = "20260722-010107-ab12";
     createEvidenceRun(root, runId, [{ callId: "call-0001", name: "answer.md", answer: "stable bytes" }]);
-    const viewer = new WorkflowRunViewer(
-      { requestRender: vi.fn(), terminal: { rows: 20, columns: 80 } },
-      {},
-      {},
-      root,
-      vi.fn(),
-      runId,
-    );
+    const viewer = openViewer(root, { runId });
     viewer.handleInput("enter");
 
     const indexPath = path.join(workflowRunArtifactsDir(path.join(root, ".locus-pi", "runs", runId)), "index.json");
@@ -253,14 +198,7 @@ describe("workflow persisted evidence viewer", () => {
       { kind: "structure", lineNumber: 6, message: "Field agent is not allowed for log events." },
     ]);
 
-    const viewer = new WorkflowRunViewer(
-      { requestRender: vi.fn(), terminal: { rows: 20, columns: 100 } },
-      {},
-      {},
-      root,
-      vi.fn(),
-      runId,
-    );
+    const viewer = openViewer(root, { columns: 100, runId });
     expect(() => viewer.render(100)).not.toThrow();
     expect(viewer.render(100).join("\n")).toContain("journal corruption (5)");
     for (let index = 0; index < 2; index += 1) viewer.handleInput("enter");
@@ -279,12 +217,7 @@ describe("workflow persisted evidence viewer", () => {
   it("renders the verified source-to-current continuation binding as readable log evidence", () => {
     const root = makeRoot();
     const runId = "20260722-010110-ab12";
-    const sourceRef = {
-      runId: "source-run",
-      artifactId: "published-0001",
-      name: "intent.md",
-      sha256: "a".repeat(64),
-    };
+    const sourceRef = { runId: "source-run", artifactId: "published-0001", name: "intent.md", sha256: "a".repeat(64) };
     const consumedRef = { ...sourceRef, runId, artifactId: "input-0001" };
     writeJournal(root, runId, [
       {
@@ -293,20 +226,10 @@ describe("workflow persisted evidence viewer", () => {
         kind: "log",
         source: "runtime",
         message: "[workflow:continuation]",
-        continuation: {
-          originRunId: "source-run",
-          artifacts: [{ sourceRef, consumedRef }],
-        },
+        continuation: { originRunId: "source-run", artifacts: [{ sourceRef, consumedRef }] },
       },
     ]);
-    const viewer = new WorkflowRunViewer(
-      { requestRender: vi.fn(), terminal: { rows: 20, columns: 120 } },
-      {},
-      {},
-      root,
-      vi.fn(),
-      runId,
-    );
+    const viewer = openViewer(root, { columns: 120, runId });
 
     viewer.handleInput("enter");
     viewer.handleInput("enter");
@@ -326,14 +249,7 @@ describe("workflow persisted evidence viewer", () => {
         mkdirSync(artifactsDir, { recursive: true });
         writeFileSync(path.join(artifactsDir, "index.json"), "{not-json", "utf8");
       }
-      const viewer = new WorkflowRunViewer(
-        { requestRender: vi.fn(), terminal: { rows: 20, columns: 80 } },
-        {},
-        {},
-        root,
-        vi.fn(),
-        runId,
-      );
+      const viewer = openViewer(root, { runId });
       viewer.handleInput("enter");
       viewer.handleInput("down");
       viewer.handleInput("enter");
@@ -347,13 +263,7 @@ describe("workflow persisted evidence viewer", () => {
     const runId = "20260722-010105-ab12";
     createEvidenceRun(root, runId, [{ callId: "call-0001", name: "wide.md", answer: "x".repeat(400) }]);
     const done = vi.fn();
-    const viewer = new WorkflowRunViewer(
-      { requestRender: vi.fn(), terminal: { rows: 8, columns: 24 } },
-      {},
-      {},
-      root,
-      done,
-    );
+    const viewer = openViewer(root, { rows: 8, columns: 24, done });
 
     for (const input of ["enter", "enter", "enter"]) {
       viewer.handleInput(input);
@@ -428,14 +338,7 @@ describe("workflow persisted evidence viewer", () => {
 
   it("refuses malformed direct initial run ids through the shared run-id contract", () => {
     for (const runId of ["../outside", "bad/id", "запуск", "a".repeat(129)]) {
-      const viewer = new WorkflowRunViewer(
-        { requestRender: vi.fn(), terminal: { rows: 20, columns: 160 } },
-        {},
-        {},
-        makeRoot(),
-        vi.fn(),
-        runId,
-      );
+      const viewer = openViewer(makeRoot(), { columns: 160, runId });
 
       expect(viewer.screenKind, runId).toBe("stages");
       expect(() => viewer.render(160), runId).not.toThrow();
@@ -448,21 +351,116 @@ describe("workflow persisted evidence viewer", () => {
     const root = makeRoot();
     const runId = "run..valid";
     writeJournal(root, runId, [journal(runId, "phase", { phase: "inspect" })]);
-    const viewer = new WorkflowRunViewer(
-      { requestRender: vi.fn(), terminal: { rows: 20, columns: 100 } },
-      {},
-      {},
-      root,
-      vi.fn(),
-      runId,
-    );
+    const viewer = openViewer(root, { columns: 100, runId });
 
     viewer.handleInput("enter");
     const rendered = viewer.render(100).join("\n");
     expect(rendered).not.toContain("Invalid workflow run id");
     expect(rendered).toContain("artifact index is missing");
   });
+
+  it("renders workflow target ref and source badge in run lists while handling missing result.json", () => {
+    const root = makeRoot();
+    const scriptFile = path.join(root, "scripts", "local.workflow.mjs");
+    mkdirSync(path.dirname(scriptFile), { recursive: true });
+    writeFileSync(scriptFile, "export default async () => 'ok';\n");
+    const cases: Array<[string, string, string, Record<string, string>]> = [
+      ["20260722-010205-proj", "[P]", "deploy-check", { kind: "name", ref: "deploy-check", source: "project" }],
+      ["20260722-010204-user", "[U]", "personal-audit", { kind: "name", ref: "personal-audit", source: "personal" }],
+      [
+        "20260722-010203-pkg1",
+        "[PKG]",
+        "post-code-review",
+        { kind: "name", ref: "post-code-review", source: "package" },
+      ],
+      [
+        "20260722-010202-path",
+        "[P]",
+        "scripts/local.workflow.mjs",
+        { kind: "scriptPath", ref: scriptFile, source: "project" },
+      ],
+    ];
+    for (const [runId, , , target] of cases) {
+      writeJournal(root, runId, [journal(runId, "phase", { phase: "plan" })], { runId, ok: true, target });
+    }
+    writeJournal(root, "20260722-010201-live", [journal("20260722-010201-live", "phase", { phase: "inspect" })], null);
+
+    const rendered = openViewer(root, { rows: 24, columns: 120 }).render(120).join("\n");
+    const wide = buildRunsListBlock(root, 10, false).body?.join("\n") ?? "";
+    const compact = buildRunsListBlock(root, 10, true).body?.join("\n") ?? "";
+    for (const [runId, badge, label] of cases) {
+      expect(rendered).toContain(`${runId} · ${badge} ${label} · completed`);
+      expect(wide).toContain(`${runId}  ${label}  phase=plan`);
+    }
+    expect(rendered).toContain("20260722-010201-live · running · phase=inspect");
+    expect(compact).toContain("20260722-010205-proj deploy-check");
+    expect(compact).toContain("20260722-010203-pkg1 post-code-review");
+    expect(rendered).not.toContain(root);
+    expect(wide).not.toContain(root);
+  });
+
+  it("surfaces failureDiagnostic stage, origin, evidencePath, and repairRequest in the failure view", () => {
+    const root = makeRoot();
+    for (const [runId, origin, error, expectedMessage] of [
+      ["20260722-010301-fail", "script", "inventory check rejected", "inventory check rejected"],
+      ["20260722-010302-fail", "runtime", "", "runtime contract failed"],
+    ] as const) {
+      const evidencePath = `.locus-pi/runs/${runId}/artifacts/answers/call-0001.md`;
+      const repairRequest = `Fix the "review" workflow (${origin}) at stage "verify-inventory".`;
+      writeJournal(root, runId, [journal(runId, "phase", { phase: "verify-inventory" })], {
+        runId,
+        ok: false,
+        error,
+        failureDiagnostic: {
+          origin,
+          message: `${origin} contract failed`,
+          stage: "verify-inventory",
+          workflow: "review",
+          scriptPath: ".locus-pi/workflows/review.workflow.mjs",
+          evidencePath,
+          journalPath: `.locus-pi/runs/${runId}/runtime/journal.ndjson`,
+          repairRequest,
+        },
+      });
+      const screen = stripTerminalSequences(openViewer(root, { rows: 30, columns: 120, runId }).render(120).join("\n"));
+      expect(screen).toContain(expectedMessage);
+      expect(screen).toContain(`origin: ${origin}`);
+      expect(screen).toContain("stage: verify-inventory");
+      expect(screen).toContain(`evidence: ${evidencePath}`);
+      expect(screen).toContain(`copy: ${repairRequest}`);
+    }
+  });
+
+  it("hides invalid persisted targets and strips C1 control chars from valid scriptPath targets", () => {
+    const root = makeRoot();
+    const runs: Array<[string, Record<string, string>]> = [
+      ["20260722-010403-bad1", { kind: "scriptPath", ref: "../../../../etc/passwd", source: "project" }],
+      ["20260722-010402-bad2", { kind: "name", ref: "deploy", source: "project", path: "/etc/passwd" }],
+      [
+        "20260722-010401-ctrl",
+        { kind: "scriptPath", ref: "scripts/\u009d0;pwned\u009cline1\u0085line2.workflow.mjs", source: "project" },
+      ],
+    ];
+    for (const [runId, target] of runs) {
+      writeJournal(root, runId, [journal(runId, "phase", { phase: "p" })], { runId, ok: true, target });
+    }
+    const viewer80 = openViewer(root, { rows: 24, columns: 80 }).render(80).join("\n");
+    const wide = buildRunsListBlock(root, 10, false).body?.join("\n") ?? "";
+    const compact = buildRunsListBlock(root, 10, true).body?.join("\n") ?? "";
+    for (const surface of [viewer80, wide, compact]) expect(surface).not.toMatch(/passwd|deploy|[\u0080-\u009f]/u);
+    for (const badId of ["20260722-010403-bad1", "20260722-010402-bad2"]) {
+      expect(viewer80).toContain(`${badId} · unknown · phase=p`);
+      expect(wide).toContain(`[R]  unknown    ${badId}  phase=p`);
+      expect(compact).toContain(`[R] unknown ${badId} phase=p`);
+    }
+    expect(viewer80).toMatch(/20260722-010401-ctrl · \[P\] .*\.\.\. · completed/u);
+  });
 });
+
+function openViewer(root: string, opt: { rows?: number; columns?: number; runId?: string; done?: () => void } = {}) {
+  const tui = { requestRender: vi.fn(), terminal: { rows: opt.rows ?? 20, columns: opt.columns ?? 80 } };
+  return new WorkflowRunViewer(tui, {}, {}, root, opt.done ?? vi.fn(), opt.runId);
+}
 
 function makeRoot(): string {
   const root = mkdtempSync(path.join(tmpdir(), "workflow-run-viewer-"));
@@ -474,57 +472,58 @@ function createEvidenceRun(
   root: string,
   runId: string,
   calls: Array<{ callId: string; name: string; answer: string }>,
-): void {
-  const lines = [journal(runId, "phase", { phase: "plan" })];
-  for (const call of calls) {
-    lines.push(journal(runId, "agent_start", { phase: "plan", callId: call.callId, agent: "planner" }));
-    lines.push(
-      journal(runId, "agent_end", { phase: "plan", callId: call.callId, agent: "planner", status: "completed" }),
-    );
-  }
-  const runDir = writeJournal(root, runId, lines);
+) {
+  const lines = [
+    journal(runId, "phase", { phase: "plan" }),
+    ...calls.flatMap((c) => [
+      journal(runId, "agent_start", { phase: "plan", callId: c.callId, agent: "planner" }),
+      journal(runId, "agent_end", { phase: "plan", callId: c.callId, agent: "planner", status: "completed" }),
+    ]),
+  ];
   const store = createWorkflowArtifactStore({
     projectRoot: root,
     runId,
-    runDir,
+    runDir: writeJournal(root, runId, lines),
     now: () => "2026-07-22T01:01:01.000Z",
   });
-  for (const call of calls) {
-    const destinations = store.childEvidenceDestinations(call.callId);
-    const transcript = path.join(destinations.transcriptDir, "session.jsonl");
-    const result = path.join(destinations.resultArtifactsDir, "result.json");
-    mkdirSync(destinations.transcriptDir, { recursive: true });
-    mkdirSync(destinations.resultArtifactsDir, { recursive: true });
+  for (const { callId, name, answer } of calls) {
+    const { transcriptDir, resultArtifactsDir } = store.childEvidenceDestinations(callId);
+    const [transcript, result] = [
+      path.join(transcriptDir, "session.jsonl"),
+      path.join(resultArtifactsDir, "result.json"),
+    ];
+    mkdirSync(transcriptDir, { recursive: true });
+    mkdirSync(resultArtifactsDir, { recursive: true });
     writeFileSync(
       transcript,
-      `${JSON.stringify({ type: "session", id: `child-${call.callId}` })}\n${JSON.stringify({ type: "message", role: "assistant", text: call.answer })}\n`,
-      "utf8",
+      `${JSON.stringify({ type: "session", id: `child-${callId}` })}\n${JSON.stringify({ type: "message", role: "assistant", text: answer })}\n`,
     );
-    writeFileSync(result, `${JSON.stringify({ ok: true, answer: call.answer })}\n`, "utf8");
+    writeFileSync(result, `${JSON.stringify({ ok: true, answer })}\n`);
     store.recordAgentEvidence({
-      callId: call.callId,
-      name: call.name,
+      callId,
+      name,
       stage: "plan",
-      text: call.answer,
+      text: answer,
       replayed: false,
-      childSessionId: `child-${call.callId}`,
+      childSessionId: `child-${callId}`,
       childTracePath: transcript,
       resultArtifactPath: result,
     });
   }
 }
 
-function writeJournal(root: string, runId: string, lines: Array<Record<string, unknown>>): string {
+function writeJournal(
+  root: string,
+  runId: string,
+  lines: Array<Record<string, unknown>>,
+  result: Record<string, unknown> | null = { runId, ok: true, result: "done" },
+): string {
   const runDir = ensureWorkflowRunDir(root, runId);
   writeFileSync(workflowJournalFile(runDir), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`, "utf8");
-  writeFileSync(workflowResultFile(runDir), `${JSON.stringify({ runId, ok: true, result: "done" })}\n`, "utf8");
+  if (result !== null) writeFileSync(workflowResultFile(runDir), `${JSON.stringify(result)}\n`, "utf8");
   return runDir;
 }
 
-function journal(
-  runId: string,
-  kind: "phase" | "agent_start" | "agent_end",
-  extra: Record<string, unknown>,
-): Record<string, unknown> {
+function journal(runId: string, kind: "phase" | "agent_start" | "agent_end", extra: Record<string, unknown>) {
   return { ts: "2026-07-22T01:01:01.000Z", runId, kind, ...extra };
 }

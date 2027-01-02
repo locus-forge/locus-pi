@@ -19,6 +19,7 @@ export async function withStructuredSourceSdk<T>(
     run(options?: {
       source?: string;
       input?: string;
+      inputValue?: string;
       resumeFromRunId?: string;
     }): Promise<Awaited<ReturnType<typeof runWorkflowScript>> & { records: ReturnType<typeof readWorkflowReplayLog> }>;
   }) => Promise<T>,
@@ -53,6 +54,7 @@ export async function withStructuredSourceSdk<T>(
               },
             };
           },
+          ...(options.inputValue === undefined ? {} : { inputValue: options.inputValue }),
           ...(options.input === undefined ? {} : { input: options.input }),
           ...(options.resumeFromRunId === undefined ? {} : { resumeFromRunId: options.resumeFromRunId }),
         });

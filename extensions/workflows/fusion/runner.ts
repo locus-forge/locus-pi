@@ -2,6 +2,7 @@
 
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "../../_shared/host/pi-api.js";
+import { removeWorkflowRunFile } from "../runtime/workflow-run-layout.js";
 import { getProjectRoot, getWorkingDirectory, isOneShotHostMode } from "../../_shared/host/pi-api.js";
 import type { WorkflowAgentBridgeOptions } from "../runtime/agent/bridge.js";
 import { createWorkflowAgentPreflight, createWorkflowAgentRunner } from "../runtime/agent/bridge.js";
@@ -93,6 +94,7 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
   };
   const runtime = createWorkflowRuntime({
     runId,
+    signal: options.signal,
     projectRoot,
     agentRunner: createWorkflowAgentRunner(bridgeOptions),
     preflightAgentRequests: createWorkflowAgentPreflight(bridgeOptions),
@@ -107,130 +109,174 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
   let answer: string | undefined;
   let error: string | undefined;
   const failureLines: WorkflowJournalLine[] = [];
-  try {
-    answer = await runtime.dsl.fusion(options.question, {
-      mode: options.mode,
-      members: options.members,
-      judge: options.judge,
-      ...(options.context === undefined ? {} : { context: options.context }),
-      ...(options.output === undefined ? {} : { output: options.output }),
-    });
-  } catch (cause) {
-    error = cause instanceof Error ? cause.message : String(cause);
-    const failureLine: WorkflowJournalLine = {
-      ts: new Date().toISOString(),
-      runId,
-      kind: "error",
-      source: "runtime",
-      message: error,
-    };
-    journalSink.write(failureLine);
-    options.onEvent?.(failureLine);
-    failureLines.push(failureLine);
-  } finally {
-    try {
-      releaseWorkflowRootLease(workspaceLease);
-    } catch (cause) {
-      const releaseMessage = `Fusion workflow workspace lease release failed: ${cause instanceof Error ? cause.message : String(cause)}`;
-      error ??= releaseMessage;
-      const line: WorkflowJournalLine = {
-        ts: new Date().toISOString(),
-        runId,
-        kind: "error",
-        source: "runtime",
-        message: releaseMessage,
-      };
-      journalSink.write(line);
-      options.onEvent?.(line);
-      failureLines.push(line);
-    }
-  }
-
-  const prepared = prepareWorkflowResult(answer).value;
-  let finalError = error;
-  let finalOk = error === undefined && !options.signal.aborted;
-  let disposition = workflowDispositionForCompletion({
-    ok: finalOk,
-    aborted: options.signal.aborted,
-    ...(options.signal.aborted ? { abortReason: options.signal.reason } : {}),
-  });
-  const journal = [prelude, ...runtime.getJournal(), ...failureLines];
-  const resultTextPath = finalOk ? writeWorkflowResultText(runDir, prepared) : undefined;
-  if (finalOk && workflowResultText(prepared) !== undefined && resultTextPath === undefined) {
-    finalError = `Fusion terminal output was not persisted under ${path.join(runDir, "outputs")}.`;
-    finalOk = false;
-    disposition = { status: "failed" };
+  let leaseReleased = false;
+  const recordErrorLine = (message: string, isolateObserver = false): WorkflowJournalLine => {
     const line: WorkflowJournalLine = {
       ts: new Date().toISOString(),
       runId,
       kind: "error",
       source: "runtime",
-      message: finalError,
+      message,
     };
-    journalSink.write(line);
-    options.onEvent?.(line);
-    journal.push(line);
-  }
-  const report = writeWorkflowRunReport(
-    {
-      projectRoot,
+    if (!isolateObserver) {
+      journalSink.write(line);
+      options.onEvent?.(line);
+      return line;
+    }
+    try {
+      journalSink.write(line);
+    } catch {
+      // Preserve mandatory persistence if journal append fails.
+    }
+    try {
+      options.onEvent?.(line);
+    } catch {
+      // Observer failures must never interrupt corrective failure persistence.
+    }
+    return line;
+  };
+  const releaseLease = (): string | undefined => {
+    if (leaseReleased) return undefined;
+    leaseReleased = true;
+    try {
+      releaseWorkflowRootLease(workspaceLease);
+      return undefined;
+    } catch (cause) {
+      return `Fusion workflow workspace lease release failed: ${cause instanceof Error ? cause.message : String(cause)}`;
+    }
+  };
+  try {
+    try {
+      answer = await runtime.dsl.fusion(options.question, {
+        mode: options.mode,
+        members: options.members,
+        judge: options.judge,
+        ...(options.context === undefined ? {} : { context: options.context }),
+        ...(options.output === undefined ? {} : { output: options.output }),
+      });
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+      failureLines.push(recordErrorLine(error));
+    }
+
+    const prepared = prepareWorkflowResult(answer).value;
+    let finalError = error;
+    let finalOk = error === undefined && !options.signal.aborted;
+    let disposition = workflowDispositionForCompletion({
+      ok: finalOk,
+      aborted: options.signal.aborted,
+      ...(options.signal.aborted ? { abortReason: options.signal.reason } : {}),
+    });
+    const journal = [prelude, ...runtime.getJournal(), ...failureLines];
+    const resultTextPath = finalOk ? writeWorkflowResultText(runDir, prepared) : undefined;
+    if (finalOk && workflowResultText(prepared) !== undefined && resultTextPath === undefined) {
+      finalError = `Fusion terminal output was not persisted under ${path.join(runDir, "outputs")}.`;
+      finalOk = false;
+      disposition = { status: "failed" };
+      journal.push(recordErrorLine(finalError));
+    }
+    const writeRunReport = (status: WorkflowDisposition["status"], reportError: string | undefined) =>
+      writeWorkflowRunReport(
+        {
+          projectRoot,
+          runId,
+          runDir,
+          workspaceDir: workspace.absolutePath,
+          status,
+          result: prepared,
+          ...(reportError === undefined ? {} : { error: reportError }),
+          journal,
+          budget: { applied: budget, peakConcurrency: runtime.peakAgentConcurrency() },
+        },
+        artifactStore,
+      );
+    let report = writeRunReport(disposition.status, finalError);
+    if (!report.ok) journal.push(recordErrorLine(`Fusion run report was not written: ${report.message}`));
+    const artifactRefs = artifactStore
+      .list()
+      .filter((record) => record.kind === "answer" || record.kind === "published" || record.kind === "primary")
+      .slice(-20)
+      .map((record) => workflowArtifactRef(record));
+    const intendedPersistence: WorkflowResultPersistence = { ok: true, path: workflowResultFile(runDir) };
+    const resultPayload = {
+      runId,
+      ok: finalOk,
+      disposition,
+      result: prepared,
+      workspaceDir: workspace.absolutePath,
+      workspaceDirRelative: workspace.relativePath,
+      ...(finalError === undefined ? {} : { error: finalError }),
+      journal,
+      ...(artifactRefs.length === 0 ? {} : { artifactRefs }),
+      resultPersistence: intendedPersistence,
+      budget: workflowBudgetEnvelope(budget),
+    };
+    const appendFinalError = (message: string): void => {
+      finalError =
+        finalError === undefined ? message : finalError.includes(message) ? finalError : `${finalError}; ${message}`;
+    };
+    let resultPersistence = writeWorkflowResultJson(runDir, resultPayload);
+    const releaseError = releaseLease();
+    if (releaseError !== undefined) {
+      appendFinalError(releaseError);
+      finalOk = false;
+      disposition = { status: "failed" };
+      journal.push(recordErrorLine(releaseError, true));
+      if (!resultPersistence.ok) {
+        appendFinalError(resultPersistence.message);
+        journal.push(recordErrorLine(resultPersistence.message, true));
+      }
+      resultPersistence = writeWorkflowResultJson(runDir, {
+        ...resultPayload,
+        ok: false,
+        disposition,
+        error: finalError,
+        journal,
+      });
+      if (!resultPersistence.ok) {
+        appendFinalError(resultPersistence.message);
+        journal.push(recordErrorLine(resultPersistence.message, true));
+        try {
+          removeWorkflowRunFile(runDir, workflowResultFile(runDir));
+        } catch {
+          // Best-effort confined cleanup so a stale completed receipt cannot survive a failed rewrite.
+        }
+      }
+      report = writeRunReport("failed", finalError);
+      if (!report.ok) journal.push(recordErrorLine(`Fusion run report was not written: ${report.message}`, true));
+    } else if (!resultPersistence.ok) {
+      appendFinalError(resultPersistence.message);
+      finalOk = false;
+      disposition = { status: "failed" };
+      journal.push(recordErrorLine(resultPersistence.message, true));
+      report = writeRunReport("failed", finalError);
+      if (!report.ok) journal.push(recordErrorLine(`Fusion run report was not written: ${report.message}`, true));
+    }
+    const persistenceError = resultPersistence.ok ? undefined : resultPersistence.message;
+    const returnedError = finalError ?? persistenceError;
+
+    return {
       runId,
       runDir,
       workspaceDir: workspace.absolutePath,
-      status: disposition.status,
-      result: prepared,
-      ...(finalError === undefined ? {} : { error: finalError }),
+      ok: finalOk && resultPersistence.ok,
+      disposition: resultPersistence.ok ? disposition : { status: "failed" },
+      ...(answer === undefined ? {} : { result: answer }),
+      ...(returnedError === undefined ? {} : { error: returnedError }),
       journal,
-      budget: { applied: budget, peakConcurrency: runtime.peakAgentConcurrency() },
-    },
-    artifactStore,
-  );
-  if (!report.ok) {
-    const line: WorkflowJournalLine = {
-      ts: new Date().toISOString(),
-      runId,
-      kind: "error",
-      source: "runtime",
-      message: `Fusion run report was not written: ${report.message}`,
+      resultPersistence,
+      ...(resultTextPath === undefined ? {} : { resultTextPath }),
+      ...(report.ok && report.primaryOutputPath !== undefined ? { primaryOutputPath: report.primaryOutputPath } : {}),
+      ...(artifactRefs.length === 0 ? {} : { artifactRefs }),
     };
-    journalSink.write(line);
-    options.onEvent?.(line);
-    journal.push(line);
+  } finally {
+    const releaseError = releaseLease();
+    if (releaseError !== undefined) {
+      try {
+        recordErrorLine(releaseError, true);
+      } catch {
+        // Preserve the original escaping failure from the try block.
+      }
+    }
   }
-  const artifactRefs = artifactStore
-    .list()
-    .filter((record) => record.kind === "answer" || record.kind === "published" || record.kind === "primary")
-    .slice(-20)
-    .map((record) => workflowArtifactRef(record));
-  const intendedPersistence: WorkflowResultPersistence = { ok: true, path: workflowResultFile(runDir) };
-  const resultPersistence = writeWorkflowResultJson(runDir, {
-    runId,
-    ok: finalOk,
-    disposition,
-    result: prepared,
-    workspaceDir: workspace.absolutePath,
-    workspaceDirRelative: workspace.relativePath,
-    ...(finalError === undefined ? {} : { error: finalError }),
-    journal,
-    ...(artifactRefs.length === 0 ? {} : { artifactRefs }),
-    resultPersistence: intendedPersistence,
-    budget: workflowBudgetEnvelope(budget),
-  });
-  const persistenceError = resultPersistence.ok ? undefined : resultPersistence.message;
-  const returnedError = finalError ?? persistenceError;
-
-  return {
-    runId,
-    runDir,
-    workspaceDir: workspace.absolutePath,
-    ok: finalOk && resultPersistence.ok,
-    disposition: resultPersistence.ok ? disposition : { status: "failed" },
-    ...(answer === undefined ? {} : { result: answer }),
-    ...(returnedError === undefined ? {} : { error: returnedError }),
-    journal,
-    resultPersistence,
-    ...(resultTextPath === undefined ? {} : { resultTextPath }),
-    ...(report.ok && report.primaryOutputPath !== undefined ? { primaryOutputPath: report.primaryOutputPath } : {}),
-    ...(artifactRefs.length === 0 ? {} : { artifactRefs }),
-  };
 }

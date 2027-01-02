@@ -1,4 +1,7 @@
+import { realpathSync } from "node:fs";
+import path from "node:path";
 import { readWorkflowLaunchBinding } from "../runtime/scripts/launch-binding.js";
+import { isWorkflowPathWithinRoot } from "../runtime/location-state/workspace.js";
 import type { WorkflowInputFields } from "../runtime/dsl/input.js";
 import type { ExtensionContext } from "../../_shared/host/pi-api.js";
 import { getProjectRoot, getWorkingDirectory } from "../../_shared/host/pi-api.js";
@@ -147,24 +150,26 @@ export function createWorkflowOperatorHandoffService(
     },
     async launch(item, answer, ctx) {
       const handoff = item.value;
+      const projectRoot = getProjectRoot(ctx);
       let target;
+      let scriptRef = handoff.target.ref;
       let workspace: WorkflowHandoffWorkspaceReuseBinding;
       let input: WorkflowInputFields & { operatorAnswer?: string } = { input: answer };
       try {
-        const targetInput =
-          handoff.target.kind === "scriptPath" ? { scriptPath: handoff.target.ref } : { name: handoff.target.ref };
-        target = resolveWorkflowTarget(targetInput, getProjectRoot(ctx), getWorkingDirectory(ctx));
+        if (handoff.target.kind === "scriptPath") {
+          scriptRef = resolveHandoffScriptRef(projectRoot, handoff.target.ref);
+        }
+        const targetInput = handoff.target.kind === "scriptPath" ? { scriptPath: scriptRef } : { name: scriptRef };
+        target = resolveWorkflowTarget(targetInput, projectRoot, getWorkingDirectory(ctx));
         assertWorkflowHandoffContinuationEligibility(
           handoff,
           {
             target,
             scriptIdentity: readCurrentWorkflowScriptIdentity(target.path),
           },
-          getProjectRoot(ctx),
+          projectRoot,
         );
-        const invalidity = workflowPersistedResultInvalidity(
-          readWorkflowRunResult(getProjectRoot(ctx), handoff.originRunId),
-        );
+        const invalidity = workflowPersistedResultInvalidity(readWorkflowRunResult(projectRoot, handoff.originRunId));
         if (invalidity !== undefined) {
           throw new Error(
             `Workflow handoff source run ${handoff.originRunId} has malformed persisted metadata (${invalidity}).`,
@@ -172,14 +177,14 @@ export function createWorkflowOperatorHandoffService(
         }
         workspace = {
           sourceRunId: handoff.originRunId,
-          ...readWorkflowResumeWorkspaceIdentity(getProjectRoot(ctx), handoff.originRunId),
+          ...readWorkflowResumeWorkspaceIdentity(projectRoot, handoff.originRunId),
         };
-        const binding = readWorkflowLaunchBinding(getProjectRoot(ctx), handoff.originRunId);
+        const binding = readWorkflowLaunchBinding(projectRoot, handoff.originRunId);
         if (binding?.typedInput !== undefined) input = { inputValue: binding.typedInput.value, operatorAnswer: answer };
       } catch (error) {
         return { status: "invalid", message: errorMessage(error) };
       }
-      const claimed = claimWorkflowOperatorHandoff(getProjectRoot(ctx), handoff);
+      const claimed = claimWorkflowOperatorHandoff(projectRoot, handoff);
       if (claimed.status !== "claimed") {
         return {
           status: claimed.status === "active" ? "busy" : "invalid",
@@ -191,7 +196,7 @@ export function createWorkflowOperatorHandoffService(
       try {
         launched = launcher.launch({
           ctx,
-          scriptRef: handoff.target.ref,
+          scriptRef,
           target,
           ...input,
           continuation: workflowContinuationForHandoff(handoff),
@@ -269,6 +274,26 @@ function actionableQuestion(
 function contextIdleWaiter(ctx: ExtensionContext): (() => Promise<void>) | undefined {
   const waitForIdle = (ctx as ExtensionContext & { waitForIdle?: () => Promise<void> }).waitForIdle;
   return typeof waitForIdle === "function" ? () => waitForIdle.call(ctx) : undefined;
+}
+
+function resolveHandoffScriptRef(projectRoot: string, rawRef: string): string {
+  const lexicalRoot = path.resolve(projectRoot);
+  const resolvedCandidate = path.resolve(lexicalRoot, rawRef);
+  if (isWorkflowPathWithinRoot(lexicalRoot, resolvedCandidate)) return rawRef;
+  if (!path.isAbsolute(rawRef)) return rawRef;
+  let physicalRoot: string;
+  let physicalCandidate: string;
+  try {
+    physicalRoot = realpathSync(lexicalRoot);
+    if (!isWorkflowPathWithinRoot(physicalRoot, resolvedCandidate)) return rawRef;
+    physicalCandidate = realpathSync(resolvedCandidate);
+  } catch {
+    return rawRef;
+  }
+  if (!isWorkflowPathWithinRoot(physicalRoot, physicalCandidate)) return rawRef;
+  const relative = path.relative(physicalRoot, physicalCandidate);
+  if (relative === "") return rawRef;
+  return relative.split(path.sep).join("/");
 }
 
 function assertNever(value: never): never {

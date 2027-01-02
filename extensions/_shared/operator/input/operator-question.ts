@@ -28,6 +28,9 @@ export interface OperatorQuestionSpec {
   options: readonly OperatorQuestionOption[];
   subject?: string;
   allowCustom?: boolean;
+  allowDecline?: boolean;
+  declineLabel?: string;
+  cancelHint?: string;
   customLabel?: string;
   customPlaceholder?: string;
   progressText?: string;
@@ -47,6 +50,7 @@ export type OperatorQuestionResult =
   | { status: "answered"; kind: "option" | "custom"; answer: string; label?: string }
   | { status: "navigate"; direction: "back" | "forward"; answer?: OperatorQuestionInitialAnswer }
   | { status: "cancelled" }
+  | { status: "declined" }
   | { status: "unavailable"; reason: "no-ui" };
 
 export interface OperatorQuestionRequest extends InlineOperatorInteractionRequest {
@@ -97,10 +101,12 @@ interface NormalizedOperatorQuestionSpec extends Omit<
   subject: string;
   allowCustom: boolean;
   customLabel: string;
+  declineLabel: string;
+  cancelHint: string;
 }
 
 interface RenderedChoice {
-  kind: "option" | "custom";
+  kind: "option" | "custom" | "decline";
   displayLabel: string;
   option?: NormalizedOperatorQuestionSpec["options"][number];
 }
@@ -131,7 +137,7 @@ class OperatorQuestionComponent implements CustomUiComponent {
     this.#signal = signal;
     this.#theme = theme;
     this.#cursorIndex = initialCursorIndex(spec);
-    if (spec.options.length === 0) this.#mode = "custom";
+    if (spec.options.length === 0 && !spec.allowDecline) this.#mode = "custom";
     this.#input.focused = true;
     if (spec.initialAnswer?.kind === "custom") this.#input.setValue(spec.initialAnswer.answer);
     this.#input.onSubmit = (value) => this.#submitCustom(value);
@@ -181,14 +187,11 @@ class OperatorQuestionComponent implements CustomUiComponent {
 
   handleInput(data: string): void {
     if (this.#finished) return;
+    if (isEscape(data) || isCtrlC(data)) return this.#finish({ status: "cancelled" });
     if (this.#mode === "custom") {
       this.#validationMessage = undefined;
       this.#input.handleInput(data);
       this.#requestRender();
-      return;
-    }
-    if (isEscape(data) || isCtrlC(data)) {
-      this.#finish({ status: "cancelled" });
       return;
     }
     if (this.#spec.navigation?.allowBack === true && isLeft(data)) {
@@ -224,6 +227,7 @@ class OperatorQuestionComponent implements CustomUiComponent {
         option,
       })),
       ...(this.#spec.allowCustom ? [{ kind: "custom" as const, displayLabel: this.#spec.customLabel }] : []),
+      ...(this.#spec.allowDecline ? [{ kind: "decline" as const, displayLabel: this.#spec.declineLabel }] : []),
     ];
   }
 
@@ -232,9 +236,9 @@ class OperatorQuestionComponent implements CustomUiComponent {
   }
 
   #controls(): string {
-    if (this.#mode === "custom") return "enter submit | esc cancel";
+    if (this.#mode === "custom") return `enter submit | esc ${this.#spec.cancelHint}`;
     const navigation = this.#spec.navigation === undefined ? "" : " | left/right prev-next";
-    return `up/down move | enter select${navigation} | esc cancel`;
+    return `up/down move | enter select${navigation} | esc ${this.#spec.cancelHint}`;
   }
 
   #moveCursor(delta: number): void {
@@ -245,6 +249,7 @@ class OperatorQuestionComponent implements CustomUiComponent {
   #activateChoice(): void {
     const choice = this.#choices()[this.#cursorIndex];
     if (choice === undefined) return;
+    if (choice.kind === "decline") return this.#finish({ status: "declined" });
     if (choice.kind === "custom") {
       this.#mode = "custom";
       this.#validationMessage = undefined;
@@ -301,7 +306,7 @@ async function requestRpcOperatorQuestion(
   spec: NormalizedOperatorQuestionSpec,
   signal: AbortSignal | undefined,
 ): Promise<OperatorQuestionResult> {
-  if (spec.options.length === 0) {
+  if (spec.options.length === 0 && !spec.allowDecline) {
     const custom = normalizeDialogString(
       await (ctx.ui.input as unknown as RpcInput)(
         `[INPUT] ${spec.subject} — ${singleLine(spec.question)}`,
@@ -319,6 +324,7 @@ async function requestRpcOperatorQuestion(
   }));
   const labels = renderedOptions.map((choice) => choice.displayLabel);
   if (spec.allowCustom) labels.push(spec.customLabel);
+  if (spec.allowDecline) labels.push(spec.declineLabel);
   const selected = normalizeDialogString(
     await (ctx.ui.select as unknown as RpcSelect)(
       selectTitle(spec),
@@ -327,7 +333,8 @@ async function requestRpcOperatorQuestion(
     ),
   );
   if (selected === undefined) return { status: "cancelled" };
-  if (selected === spec.customLabel) {
+  if (spec.allowDecline && selected === spec.declineLabel) return { status: "declined" };
+  if (spec.allowCustom && selected === spec.customLabel) {
     const custom = normalizeDialogString(
       await (ctx.ui.input as unknown as RpcInput)(
         `[INPUT] ${spec.subject} custom response`,
@@ -363,7 +370,8 @@ function normalizeSpec(spec: OperatorQuestionSpec): NormalizedOperatorQuestionSp
   const question = spec.question.trim();
   if (question === "") throw new TypeError("Operator question must not be empty.");
   const allowCustom = spec.allowCustom !== false;
-  const customLabel = spec.customLabel?.trim() || DEFAULT_CUSTOM_LABEL;
+  const customLabel = spec.customLabel?.trim() || (spec.options.length === 0 ? "Type response" : DEFAULT_CUSTOM_LABEL);
+  const declineLabel = spec.declineLabel?.trim() || "Decline / Stop waiting";
   const detailText = spec.detailText?.trim();
   if (spec.options.length === 0 && !allowCustom) {
     throw new TypeError("Operator question must declare an option or allow custom input.");
@@ -391,8 +399,13 @@ function normalizeSpec(spec: OperatorQuestionSpec): NormalizedOperatorQuestionSp
   if (allowCustom && renderedLabels.includes(customLabel)) {
     throw new TypeError("Operator question custom label must not duplicate a declared option label.");
   }
+  if (spec.allowDecline && (renderedLabels.includes(declineLabel) || (allowCustom && customLabel === declineLabel))) {
+    throw new TypeError("Operator question decline label must be unique.");
+  }
   return {
     ...spec,
+    declineLabel,
+    cancelHint: spec.cancelHint?.trim() || "cancel",
     question,
     options,
     subject: spec.subject?.trim() || "Question",

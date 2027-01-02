@@ -3,7 +3,7 @@ export interface RedactionResult {
   text: string;
 }
 
-const PATTERNS: Array<[RegExp, string]> = [
+const PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/-----BEGIN [A-Z ]+ PRIVATE KEY-----[\s\S]+?-----END [A-Z ]+ PRIVATE KEY-----/g, "[REDACTED:private-key]"],
   [/sk-[A-Za-z0-9]{32,}/g, "[REDACTED:openai-key]"],
   [/gh[pousr]_[A-Za-z0-9]{36,}/g, "[REDACTED:github-token]"],

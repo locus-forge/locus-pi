@@ -2,10 +2,10 @@
 title: Workflow budgets and constraints
 type: guide
 status: active
-updated: "2026-10-06T12:27:00Z"
-source_commit: "fee5f591caaf"
+updated: "2027-01-02T03:01:03Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "bounded schema authoring on the standard-tool contract"
+context: "changes=XL files=50"
 description: "Execution budgets, package defaults, and bounded workflow controls."
 ---
 
@@ -41,7 +41,7 @@ the project limit.
 | Workflow `concurrency`      | 4                                            | Run-wide simultaneous physical leaf attempts. Excess work queues; it is not refused. Explicit `budget.concurrency` changes the width. A local `parallel()`/`pipeline()` concurrency can narrow a group; without one it uses the run width.                                                               |
 | Workflow `totalAgents`      | **10,000 in headless; unbounded in TUI/RPC** | `budget.totalAgents` bounds fresh physical child attempts across root, saved children, review, transport retries and Fusion. The next attempt beyond the cap never starts. Replay and same-session clarification start no child and are not charged.                                                     |
 | Workflow `runtimeMs`        | Unbounded                                    | `budget.runtimeMs` checks elapsed run time after admission to the concurrency gate, before starting a child. It does not abort an in-flight child or bound trusted JavaScript between calls.                                                                                                             |
-| Workflow `timeoutMs`        | Unbounded                                    | `budget.timeoutMs` or `agent({ timeoutMs })`: one wall-clock deadline per physical child attempt, including operator waits and output clarification. Expiry aborts the child.                                                                                                                            |
+| Workflow `timeoutMs`        | Unbounded                                    | `budget.timeoutMs` or `agent({ timeoutMs })`: one active deadline per attempt, including output clarification. Live questions pause it and can have a separate [operatorWaitTimeoutMs](running.md#live-operator-questions--agent-ask-true). Expiry aborts the child.                                     |
 | Workflow `toolCalls`        | Unbounded                                    | `budget.toolCalls` or `agent({ maxToolCalls })`: tool dispatches per physical child, cumulative across clarification. The first dispatch beyond the cap is refused.                                                                                                                                      |
 | Workflow `turns`            | Unbounded                                    | `budget.turns` or `agent({ maxTurns })`: cumulative SDK model cycles per physical child, including ordinary work and clarification. The next generation beyond the cap is refused.                                                                                                                       |
 | Transport attempts          | 1 attempt                                    | `agent({ attempts })` is a positive safe integer including the first child. Eligible transport retries start fresh children and consume `totalAgents`. A terminal provider error does not start a fresh child.                                                                                           |

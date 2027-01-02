@@ -1,5 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { extractWorkflowGraph, flattenGraph } from "../../../../extensions/workflows/visualizer/graph.js";
@@ -376,4 +386,76 @@ it("scopes switch break to switch continuation, preserves loop break as exit loo
   expect(s4.edges.some((e) => (e.kind === "join" && e.target === ret4.id) || e.id.startsWith(ret4.id + "-"))).toBe(
     false,
   );
+});
+
+it("reuses deterministic source preview paths idempotently and prunes older previews safely", () => {
+  const project = roots.temporaryRoot();
+  const outside = roots.temporaryRoot();
+  const outsideSentinel = path.join(outside, "keep.txt");
+  writeFileSync(outsideSentinel, "do-not-delete");
+
+  const makeSource = (label: string) =>
+    `export const meta = { name: "demo", profile: "standard" }; export default async function run({ agent }) { return agent(${JSON.stringify(label)}, { label: ${JSON.stringify(label)} }); }`;
+  const demoPath = save(project, "demo", "demo", makeSource("v1"));
+  const siblingPath = save(
+    project,
+    "demo-extra",
+    "demo-extra",
+    `export const meta = { name: "demo-extra", profile: "standard" }; export default async function run({ agent }) { return agent("sib", { label: "sib" }); }`,
+  );
+
+  // Identical source reuses the exact same deterministic 12-hex hash path without EEXIST and writes mode 0o600.
+  const first = preview(project, demoPath);
+  const repeat = preview(project, demoPath);
+  expect(repeat.htmlPath).toBe(first.htmlPath);
+  expect(repeat.url).toBe(first.url);
+  expect(path.basename(path.dirname(first.htmlPath))).toMatch(/^demo-[0-9a-f]{12}$/u);
+  expect(statSync(first.htmlPath).mode & 0o777).toBe(0o600);
+
+  const previewsRoot = path.dirname(path.dirname(first.htmlPath));
+  const sibling = preview(project, siblingPath);
+  // Plant a symlink matching demo-<12hex> pointing outside; pruning must never follow or remove its target.
+  const symlinkPreview = path.join(previewsRoot, "demo-deadbeefcafe");
+  symlinkSync(outside, symlinkPreview);
+
+  // Render 4 more distinct revisions with explicit increasing mtimes so pruning keeps strictly the latest 3.
+  const createdDirs: string[] = [path.dirname(first.htmlPath)];
+  utimesSync(createdDirs[0]!, 1_700_000_001, 1_700_000_001);
+  for (let version = 2; version <= 5; version += 1) {
+    writeFileSync(path.join(project, demoPath), makeSource(`v${version}`));
+    const rendered = preview(project, demoPath);
+    const dir = path.dirname(rendered.htmlPath);
+    const stamp = 1_700_000_000 + version;
+    utimesSync(dir, stamp, stamp);
+    createdDirs.push(dir);
+  }
+
+  expect(existsSync(createdDirs[0]!)).toBe(false);
+  expect(existsSync(createdDirs[1]!)).toBe(false);
+  expect(existsSync(createdDirs[2]!)).toBe(true);
+  expect(existsSync(createdDirs[3]!)).toBe(true);
+  expect(existsSync(createdDirs[4]!)).toBe(true);
+  // Prefix-overlapping sibling workflow preview and external symlink target remain untouched.
+  expect(existsSync(sibling.htmlPath)).toBe(true);
+  expect(readFileSync(outsideSentinel, "utf8")).toBe("do-not-delete");
+
+  // Re-previewing an existing retained version reuses it without creating extra directories.
+  writeFileSync(path.join(project, demoPath), makeSource("v3"));
+  const reused = preview(project, demoPath);
+  expect(path.dirname(reused.htmlPath)).toBe(createdDirs[2]);
+  const demoDirs = readdirSync(previewsRoot).filter(
+    (name) => /^demo-[0-9a-f]{12}$/u.test(name) && name !== "demo-deadbeefcafe",
+  );
+  expect(demoDirs).toHaveLength(3);
+
+  // A pre-existing symlink at the target index.html is refused before writing.
+  const hostileTarget = path.join(outside, "hijack.html");
+  writeFileSync(hostileTarget, "original");
+  writeFileSync(path.join(project, demoPath), makeSource("v6"));
+  const v6 = preview(project, demoPath);
+  const v6Index = v6.htmlPath;
+  unlinkSync(v6Index);
+  symlinkSync(hostileTarget, v6Index);
+  expect(() => preview(project, demoPath)).toThrow(/Unsafe preview file/u);
+  expect(readFileSync(hostileTarget, "utf8")).toBe("original");
 });

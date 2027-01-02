@@ -24,7 +24,7 @@ const OPERATOR_STATUS_REGISTRY_SYMBOL = Symbol.for("locus-pi.operator-status.v1"
 const STATUS_SEPARATOR = " · ";
 const ANSI_CONTROL_SEQUENCE = /\u001B(?:\][^\u0007]*(?:\u0007|\u001B\\)|\[[0-?]*[ -/]*[@-~])/gu;
 
-const LANE_RANK: Record<OperatorStatusLane, number> = {
+const LANE_RANK: Readonly<Record<OperatorStatusLane, number>> = {
   blocking: 0,
   activity: 1,
   route: 2,

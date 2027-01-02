@@ -4,16 +4,13 @@ import {
   projectWorkflowActivityHandoff,
   projectWorkflowActivityPhase,
 } from "../../_shared/agent-runtime/activity-store.js";
-import {
-  snapshotWorkflowInput,
-  workflowTypedInputProjection,
-  type WorkflowInputValue,
-  type WorkflowTypedInput,
-} from "./dsl/input.js";
+import { snapshotWorkflowInput, type WorkflowInputValue, type WorkflowTypedInput } from "./dsl/input.js";
+import { workflowTypedInputProjection } from "./scripts/input-identity.js";
 import { canonicalWorkflowJSON, normalizeWorkflowStructuredContract } from "./structured-results/schema.js";
 import { assertDataflowWorkflowSource } from "../source/profiles/workflow-source-dataflow.js";
 import { readWorkflowStructuredCoverage } from "./lifecycle/run-resume.js";
 import { readAgentSdkHostVersion } from "../../_shared/agent-runtime/agent-sdk-host.js";
+import { runGuardedAgainstHostCrash, safeErrorMessage } from "./lifecycle/host-crash-guard.js";
 /**
  * workflow-runner.ts — Constrained script loader + executor (trusted-script loader).
  *
@@ -63,7 +60,6 @@ import {
   WORKFLOW_NO_OPERATOR_PRELUDE,
   type WorkflowAgentResult,
 } from "./workflow-runtime.js";
-import type { AgentExecutor } from "../../_shared/agent-runtime/agent-runner.js";
 import {
   createWorkflowAgentPreflight,
   createWorkflowAgentRunner,
@@ -239,13 +235,7 @@ export interface RunWorkflowScriptOptions {
    * reached; embedders that call the runner directly opt in themselves.
    */
   noOperator?: true;
-  createExecutor?: (o: {
-    model?: unknown;
-    live?: import("../../_shared/agent-runtime/agent-sdk-host.js").AgentSdkSessionExecutorOptions["live"];
-    maxToolCalls?: number;
-    childTimeoutMs?: number;
-    reportsDir?: string;
-  }) => AgentExecutor; // pass-through to the bridge (tests)
+  createExecutor?: WorkflowAgentBridgeOptions["createExecutor"];
   resolveModel?: import("../../_shared/model/workflow-model-resolve.js").WorkflowModelResolver; // pass-through to the bridge (tests)
   /** Called once after the run directory and first journal line exist. Presentation-only. */
   onRunStart?: (run: { runId: string; runDir: string }) => void;
@@ -520,6 +510,15 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   ];
   let failedChildResult: Pick<WorkflowAgentResult, "childTrace" | "resultArtifact"> | undefined;
   let unhandledGroupFailure = false;
+  let retainLeaseReason: string | undefined;
+  // Run-local abort signal linked to opts.signal so out-of-band crashes can abort
+  // active branches while finalization still reads opts.signal for disposition.
+  const runAbort = new AbortController();
+  const forwardHostAbort = (): void => {
+    if (!runAbort.signal.aborted) runAbort.abort(opts.signal.reason);
+  };
+  if (opts.signal.aborted) forwardHostAbort();
+  else opts.signal.addEventListener("abort", forwardHostAbort, { once: true });
   // The terminal sequence has one owner. Every `finishRun(...)` route below hands
   // it the same field shape; the ORDER, the exactly-once lease release and the
   // mandatory/best-effort split live in `lifecycle/run-finalization.ts`.
@@ -535,6 +534,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
     // A saved child inherits its root's lease: it owns none, so it neither
     // fence-checks nor releases one.
     ownedRootLease: () => (inheritedCoordination === undefined ? rootLease : undefined),
+    retainLeaseReason: () => retainLeaseReason,
     ...(opts.operatorHandoffClaim === undefined ? {} : { operatorHandoffClaim: opts.operatorHandoffClaim }),
     handoffClaimBound: () => handoffClaimBound,
     awaitOperator: () => awaitOperatorDeclaration,
@@ -548,6 +548,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   });
 
   const finishRun: typeof finalizeRun = (fields) => {
+    opts.signal.removeEventListener("abort", forwardHostAbort);
     const result = finalizeRun(fields);
     settleWorkflowActivity(runId, result.disposition?.status ?? (result.ok ? "completed" : "failed"));
     if (opts.operatorHandoffClaim !== undefined) {
@@ -628,7 +629,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       });
     }
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     emitPrelude({ ts: new Date().toISOString(), runId, kind: "error", source: "runtime", message: error });
     return finishRun({ ok: false, result: undefined, journal: currentJournal(), error, ...resultMetadata() });
   }
@@ -717,11 +718,15 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
         // here is unbounded in the shared state — no counter, no clock — which is
         // the same thing the run header prints as `unbounded`.
         sharedExecution: createWorkflowSharedExecutionState({
-          signal: opts.signal,
+          signal: runAbort.signal,
           maxConcurrentAgents: budget.concurrency,
           ...(budget.totalAgents === undefined ? {} : { maxTotalAgentInvocations: budget.totalAgents }),
           ...(budget.runtimeMs === undefined ? {} : { runtimeMs: budget.runtimeMs }),
         }),
+        activeChildRuns: new Set<Promise<void>>(),
+        markUndrainedChild: (reason) => {
+          retainLeaseReason ??= reason;
+        },
         lease: rootLease,
         ...admission.coordinationDirectory,
         ancestry: [{ sourcePath: realpathSync(target.path), scriptSha256: scriptIdentity.scriptSha256 }],
@@ -755,7 +760,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
           : ` parentItemKey=${JSON.stringify(coordination.parentItemKey)}`),
     });
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     return failExecution(error);
   }
   const executionCoordination = coordination;
@@ -779,7 +784,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       return failExecution(`saved child workflow source changed before execution: ${JSON.stringify(target.ref)}`);
     }
   } catch (error) {
-    return failExecution(error instanceof Error ? error.message : String(error));
+    return failExecution(safeErrorMessage(error));
   }
   if (opts.signal.aborted) return failExecution("Workflow launch cancelled before execution.");
 
@@ -793,13 +798,14 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
     try {
       assertWorkflowHandoffClaimEligibility(opts.operatorHandoffClaim, { target, scriptIdentity });
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
+      const error = safeErrorMessage(err);
       return failExecution(error);
     }
   }
 
   try {
     replayPlan = planWorkflowReplay({
+      typed: typedInput !== undefined,
       projectRoot,
       scriptIdentity,
       target,
@@ -808,7 +814,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       ...(interruptedRecovery ? { interruptedRecovery: true } : {}),
     });
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     emitPrelude({ ts: new Date().toISOString(), runId, kind: "error", source: "runtime", message: error });
     return failExecution(error);
   }
@@ -822,11 +828,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
     replayController = createWorkflowReplayController({
       runDir,
       ...(interruptedRecovery ? { requireRecordedPrefix: true } : {}),
-      ...(replayPlan.typedReplayRetryOrdinals === undefined
-        ? {}
-        : { typedReplayRetryOrdinals: replayPlan.typedReplayRetryOrdinals }),
-      ...(replayPlan.recorded === undefined ? {} : { recorded: replayPlan.recorded }),
-      ...(replayPlan.sourceScriptChanged === true ? { sourceScriptChanged: true } : {}),
+      ...replayPlan,
     });
   }
   // Silent on the default path. A plain run that records normally is the norm,
@@ -865,7 +867,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   try {
     artifactStore = createWorkflowArtifactStore({ projectRoot, runId, runDir });
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     return failExecution(error);
   }
   if (opts.continuation !== undefined) {
@@ -881,7 +883,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
         continuation: continuationProjection,
       });
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
+      const error = safeErrorMessage(err);
       emitPrelude({ ts: new Date().toISOString(), runId, kind: "error", source: "runtime", message: error });
       return failExecution(error);
     }
@@ -892,7 +894,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       handoffClaimBound = true;
       projectWorkflowActivityHandoff(opts.operatorHandoffClaim.sourceRunId, "running");
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
+      const error = safeErrorMessage(err);
       emitPrelude({ ts: new Date().toISOString(), runId, kind: "error", source: "runtime", message: error });
       return failExecution(error);
     }
@@ -900,7 +902,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   const agentBridgeOptions: WorkflowAgentBridgeOptions = {
     pi: opts.pi,
     ctx: opts.ctx,
-    signal: opts.signal,
+    signal: runAbort.signal,
     workflowRunId: runId,
     workflowRunDir: runDir,
     workspaceManager,
@@ -927,7 +929,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       runWorkflowScript({
         pi: opts.pi,
         ctx: opts.ctx,
-        signal: opts.signal,
+        signal: runAbort.signal,
         ...(request.name === undefined ? {} : { name: request.name }),
         ...(request.scriptPath === undefined ? {} : { scriptPath: request.scriptPath }),
         ...(request.targetBinding === undefined ? {} : { targetBinding: request.targetBinding }),
@@ -943,13 +945,15 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   });
   runtime = createWorkflowRuntime({
     runId,
-    signal: opts.signal,
+    signal: runAbort.signal,
     agentRunner,
     structuredReplayHostVersion: readAgentSdkHostVersion,
     structuredSourceIdentity: {
+      prefixIdentities: replayPlan.prefixIdentities,
+      allowEditedStructuredSuffix: replayPlan.allowEditedStructuredSuffix,
       sha256: scriptIdentity.scriptSha256,
       covered:
-        readWorkflowStructuredCoverage(scriptIdentity) &&
+        (replayPlan.prefixIdentities !== undefined || readWorkflowStructuredCoverage(scriptIdentity)) &&
         replayPlan.record &&
         scriptIdentity.identityCoverage === "self-contained-static" &&
         scriptIdentity.builtinImports.length === 0 &&
@@ -1018,7 +1022,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       runId,
     );
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     return failExecution(error);
   }
 
@@ -1045,6 +1049,15 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
   }
 
   let result: unknown;
+  const drainRootWork = async (reason: unknown): Promise<void> => {
+    savedChildren.closeAdmission();
+    if (!runAbort.signal.aborted) runAbort.abort(reason);
+    await executionCoordination.sharedExecution.close(reason);
+    const active = executionCoordination.activeChildRuns;
+    while (active !== undefined && active.size > 0) {
+      await Promise.allSettled([...active]);
+    }
+  };
   try {
     // runGuarded contains BOTH awaited throws (already covered) AND out-of-band
     // failures: a detached promise rejection or an uncaught exception thrown from
@@ -1060,24 +1073,44 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       (typedInput !== undefined && canonicalWorkflowJSON(loadedSchema) !== canonicalWorkflowJSON(typedInput.schema))
     )
       throw new Error("meta.inputSchema must match the statically admitted typed input schema");
-    result = await runGuardedAgainstHostCrash(() =>
-      Promise.resolve(
-        entry(
-          runtime!.dsl,
-          typedInput === undefined ? opts.input : typedInput.value,
-          typedInput?.operatorContext === undefined
-            ? undefined
-            : Object.freeze({ operatorAnswer: typedInput.operatorContext.operatorAnswer }),
+    result = await runGuardedAgainstHostCrash(
+      () =>
+        Promise.resolve(
+          entry(
+            runtime!.dsl,
+            typedInput === undefined ? opts.input : typedInput.value,
+            typedInput?.operatorContext === undefined
+              ? undefined
+              : Object.freeze({ operatorAnswer: typedInput.operatorContext.operatorAnswer }),
+          ),
         ),
-      ),
+      {
+        onOutOfBandFailure: (error) => {
+          savedChildren.closeAdmission();
+          if (!runAbort.signal.aborted) runAbort.abort(error);
+        },
+        ...(inheritedCoordination === undefined ? { drain: (error) => drainRootWork(error) } : {}),
+        onUndrained: (graceMs, outOfBand) => {
+          const reason = outOfBand
+            ? `Workflow workspace lease retained: active branches did not drain within ${graceMs}ms after an out-of-band failure.`
+            : `Workflow workspace lease retained: active branches did not drain within ${graceMs}ms after workflow exit.`;
+          retainLeaseReason ??= reason;
+          inheritedCoordination?.markUndrainedChild?.(reason);
+        },
+      },
     );
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
-    if (err instanceof WorkflowAgentExecutionError) {
-      failedChildResult = err.result;
+    const error = safeErrorMessage(err);
+    let groupFailure: ReturnType<typeof workflowGroupFailureEnvelope>;
+    try {
+      if (err instanceof WorkflowAgentExecutionError) {
+        failedChildResult = err.result;
+      }
+      groupFailure = workflowGroupFailureEnvelope(err);
+    } catch {
+      // Hostile error proxies (e.g. throwing getPrototypeOf) cannot bypass finalization.
     }
     const journalLines = currentJournal(runtime);
-    const groupFailure = workflowGroupFailureEnvelope(err);
     unhandledGroupFailure = groupFailure !== undefined;
     return finishRun({
       ok: false,
@@ -1091,6 +1124,8 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
       scriptIdentity,
       ...resultMetadata(),
     });
+  } finally {
+    savedChildren.closeAdmission();
   }
 
   const journalLines = currentJournal(runtime);
@@ -1110,7 +1145,7 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
     verifyWorkflowScriptSnapshot(scriptIdentity);
     replayController?.assertComplete();
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = safeErrorMessage(err);
     return failExecution(error);
   }
   return finishRun({
@@ -1128,74 +1163,4 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
     scriptIdentity,
     ...resultMetadata(),
   });
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Run-scoped net for host-fatal async failures — REFCOUNTED across active runs.
- *
- * THE CRASH-FIX (Iskhod-1): the awaited try/catch at the call site already contains
- * synchronous throws and awaited rejections. What it CANNOT see is an error that
- * escapes on a detached path — an `unhandledRejection` from a promise we never
- * receive, or an `uncaughtException` thrown from SDK/host event machinery. Those
- * reach Node's default handler and terminate the whole `pi` process. Catching them
- * here and routing them to the active run's `ok:false` is the actual fix.
- *
- * THE REFCOUNT (robustness/simplification, NOT the crash-fix): one SHARED listener
- * pair is installed when the first run becomes active and removed when the last
- * active run finishes (via `activeRuns`). This replaces a per-run install/remove.
- * Note the per-run scheme was already crash-safe under overlap — it used a fresh
- * CLOSURE pair per run, so one run's `removeListener` only removed its own distinct
- * handler and never stripped another run's still-armed guard. The refcount's win is
- * one shared pair instead of N: simpler, no listener accumulation while runs overlap.
- *
- * DOCUMENTED LIMIT (accepted trade-off for the serial surface):
- *   While ANY run's window is open, an out-of-band failure that is genuinely
- *   unrelated to the workflow (some other host machinery's stray rejection) is
- *   still attributed to the active run(s) and surfaced as that run's `ok:false`.
- *   We cannot honestly attribute a detached failure to a specific run, so under
- *   overlap we fan it out to every active run. This can mask an unrelated bug as
- *   a workflow failure — chosen deliberately: keeping `pi` alive (fail-safe)
- *   outweighs not-masking on a surface that runs workflows serially.
- */
-const activeRuns = new Set<(error: unknown) => void>();
-
-const onHostUnhandledRejection = (reason: unknown): void => routeOutOfBandFailure(reason);
-const onHostUncaughtException = (error: unknown): void => routeOutOfBandFailure(error);
-
-function routeOutOfBandFailure(error: unknown): void {
-  // No active run to attribute this to; let Node's default handler take it.
-  // Serial case: exactly one sink → exact attribution. Overlap: fan out to all
-  // (see DOCUMENTED LIMIT above). Snapshot first; sinks deregister on settle.
-  for (const reject of [...activeRuns]) reject(error);
-}
-
-async function runGuardedAgainstHostCrash<T>(run: () => Promise<T>): Promise<T> {
-  let sink!: (error: unknown) => void;
-  const fatal = new Promise<never>((_resolve, reject) => {
-    sink = (error: unknown) =>
-      reject(error instanceof Error ? error : new Error(`workflow run failed out-of-band: ${String(error)}`));
-  });
-
-  activeRuns.add(sink);
-  if (activeRuns.size === 1) {
-    // First active run installs the one shared listener pair.
-    process.on("unhandledRejection", onHostUnhandledRejection);
-    process.on("uncaughtException", onHostUncaughtException);
-  }
-  try {
-    // Whichever settles first wins: the real result, or an out-of-band failure
-    // routed through `fatal`. Either way the host process survives.
-    return await Promise.race([run(), fatal]);
-  } finally {
-    activeRuns.delete(sink);
-    if (activeRuns.size === 0) {
-      // Last active run removes the shared pair — no listener leak.
-      process.removeListener("unhandledRejection", onHostUnhandledRejection);
-      process.removeListener("uncaughtException", onHostUncaughtException);
-    }
-  }
 }

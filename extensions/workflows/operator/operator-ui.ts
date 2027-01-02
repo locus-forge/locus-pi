@@ -42,7 +42,7 @@ export function workflowHelpBlock(): OperatorBlock {
       "View: /workflows view source <name|path> | /workflows view [live|snapshot] [runId|last]",
       "Result: /workflows result [runId|last]",
       `Run: ${workflowRunUsage()}`,
-      "Continue: /workflows continue <runId> [--answer <text>]",
+      "Continue: /workflows continue <runId> [--answer <text> | --decline]",
       "Stop: /workflows stop [runId|last]",
     ],
     metadata: [
@@ -64,7 +64,7 @@ export function workflowUnknownCommandBlock(text: string, available: string[]): 
     primary: `Unknown workflow command: ${text}`,
     body: available.length === 0 ? [] : [`Available curated Package workflows: ${available.join(", ")}`],
     controls: [
-      `Usage: /workflows | list [query] | dashboard | info [name] | status [runId] | result [runId|last] | ${workflowRunUsage("<name|path>", "run")} | continue <runId> [--answer <text>] | stop [runId|last] | doctor [check|install|remove] [--host codex|claude|all] [--scope user|project] | doctor recovery`,
+      `Usage: /workflows | list [query] | dashboard | info [name] | status [runId] | result [runId|last] | ${workflowRunUsage("<name|path>", "run")} | continue <runId> [--answer <text> | --decline] | stop [runId|last] | doctor [check|install|remove] [--host codex|claude|all] [--scope user|project] | doctor recovery`,
     ],
   };
 }

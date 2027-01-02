@@ -2,10 +2,10 @@
 title: Replay recorded workflow calls
 type: guide
 status: active
-updated: "2026-12-30T21:45:49Z"
-source_commit: "a3368629e591"
+updated: "2027-01-02T03:01:04Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "changes=XL files=31"
+context: "changes=XL files=50"
 description: "Replay eligible workflow calls and verify source, request and result compatibility."
 ---
 
@@ -41,7 +41,7 @@ in `seq`, even when parallel children finish in reverse order. Reading uses the
 stored ordinal, never the line's position in the file.
 It includes the prompt, catalog `agent`, `maxToolCalls`, `timeoutMs`, `maxTurns`,
 declared model and role selectors, `label`, `phase`, workspace and execution
-identity, mapped item identity, and the `ask` declaration. A call that may block
+identity, mapped item identity, the `ask` declaration and any explicit `operatorWaitTimeoutMs`. A call that may block
 on a live human answer never shares a record with one that may not. Display titles
 are not execution identity; see [model routing](models.md#model-selection-execution-versus-metadata)
 for the distinction between declared selectors and the model that actually ran.
@@ -55,14 +55,14 @@ and restores a reason only when the accepted answer included one.
 Same-session clarification and transport retries share the logical ordinal.
 See [the two retry loops](outcomes.md#the-two-retries-and-which-failure-each-one-owns).
 
-Structured calls also revalidate their committed receipt, full source and caller
-input; native v5 evidence cannot be reused. Replay-log v4 is separate from tool
+Structured calls revalidate their committed receipt, source identity and caller
+input. Native v5 evidence cannot be reused. Replay-log v4 is separate from tool
 return-contract v4 and historical native return-contract v5. Native v5 evidence remains readable but cannot supply current tool acceptance or start a fresh retry. Structured intake detaches the
 recorded evidence; its declared return-contract version must match the call.
 Missing or unproven structured evidence refuses before child work, including
 historical log-v3 identity misses. Retired-native evidence in log v3 refuses execution before any call, because its settlement order does not prove admission order; passive historical readback stays available.
 If revalidation fails and the workflow catches it, subsequent prefix reuse still
-stops: ordinary suffix calls run fresh and structured suffix calls refuse. Calls
+stops. Outside the repair path below, structured suffix calls refuse. Calls
 already admitted concurrently retain their own settlement; this does not roll
 back their effects. Groups drain their started branches before ending the run.
 
@@ -82,13 +82,21 @@ real changes the world the later recorded answers came from.
 
 ### Continuing a repaired workflow
 
-Checked `dataflow-v1` source has a stricter fence: any complete source-byte change
-refuses resume before import or workflow effects, including comments, helpers and
-profile removal/downgrade. Both current and independently verified recorded
-snapshots are checked. Valid fresh source with unproven callable coverage also
-refuses resume; it never substitutes fresh child work. Unchanged source still
-requires current input/route and valid committed receipts. See the
-[dataflow source contract](source-shape.md#checked-dataflow-v1).
+For `dataflow-v1` and typed input, `--resume` can reuse calls before the first
+changed dependency. Give each call a unique literal `label`. The runtime verifies
+both snapshots and compares each call's request, input schema, preceding statements
+and the helpers and schemas they reference. Comments and formatting alone preserve
+the prefix. A compound statement is compared as a unit, including its callbacks.
+
+For example, editing a helper first used by the second call replays the first
+call and runs the second and all later calls fresh, including structured v4
+calls. Changing `meta.inputSchema` starts fresh at the first call if the original
+value still validates. Older receipts without prefix evidence remain usable with
+unchanged source. Receipt validation still applies to every reused result.
+
+Changing the dataflow profile, ambiguous labels, cyclic dependencies or unproven
+callable coverage block edited replay. Interrupted recovery still requires exact
+source. See the [dataflow source contract](source-shape.md#checked-dataflow-v1).
 
 For legacy source, changed source bytes do not end a resume. Repairing the stopped workflow in the
 same file and continuing under the original run id is the supported path: the

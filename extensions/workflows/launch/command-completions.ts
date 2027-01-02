@@ -280,16 +280,11 @@ function workflowContinueArgumentCompletions(
   }
   if (!runIds.includes(runIdPrefix)) return [];
   const tail = prefix.slice(firstSpace);
-  if (" --answer ".startsWith(tail)) {
-    return [
-      {
-        value: `${runIdPrefix} --answer `,
-        label: "--answer",
-        description: "Supply one explicit noninteractive answer",
-      },
-    ];
-  }
-  return null;
+  const options = [
+    { value: `${runIdPrefix} --answer `, label: "--answer", description: "Supply one explicit noninteractive answer" },
+    { value: `${runIdPrefix} --decline`, label: "--decline", description: "Decline all questions and continue" },
+  ].filter(({ value }) => value.startsWith(runIdPrefix + tail));
+  return options.length ? options : null;
 }
 
 function matchingCompletions(completions: CommandArgumentCompletion[], prefix: string): CommandArgumentCompletion[] {

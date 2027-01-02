@@ -164,7 +164,7 @@ describe("workflow location lease recovery", () => {
     }
   });
 
-  it("never removes persistent or unreadable reclaim guards automatically", () => {
+  it("reclaims dead reclaim guards while never removing live, unverifiable, or unreadable guards automatically", () => {
     const root = project();
     const output = resolveWorkflowWorkspaceDirectory(root, "outputs/guarded-reclaim", "unused", root);
     const stateDir = workflowWorkspaceStateDir(root, output.identity);
@@ -182,14 +182,23 @@ describe("workflow location lease recovery", () => {
       acquiredAt: "2026-01-01T00:00:00.000Z",
     };
     writeFileSync(lockFile, `${JSON.stringify(record)}\n`, "utf8");
-    for (const [label, pid] of [
-      ["dead", 2_147_483_647],
-      ["live", process.pid],
-      ["unverifiable", 0],
+    writeFileSync(
+      guardFile,
+      `${JSON.stringify({ ...record, rootRunId: "dead-guard", fencingToken: "dead-guard-token" })}\n`,
+      "utf8",
+    );
+    const reclaimed = acquireWorkflowRootLease({ projectRoot: root, workspace: output, rootRunId: "dead-reclaimed" });
+    expect(existsSync(guardFile)).toBe(false);
+    releaseWorkflowRootLease(reclaimed);
+
+    writeFileSync(lockFile, `${JSON.stringify(record)}\n`, "utf8");
+    for (const [label, pid, acquiredAt] of [
+      ["live", process.pid, new Date().toISOString()],
+      ["unverifiable", 0, "2026-01-01T00:00:00.000Z"],
     ] as const) {
       writeFileSync(
         guardFile,
-        `${JSON.stringify({ ...record, rootRunId: `${label}-guard`, pid, fencingToken: `${label}-token` })}\n`,
+        `${JSON.stringify({ ...record, rootRunId: `${label}-guard`, pid, acquiredAt, fencingToken: `${label}-token` })}\n`,
         "utf8",
       );
       expect(() =>
@@ -209,13 +218,14 @@ describe("workflow location lease recovery", () => {
     releaseWorkflowRootLease(recovered);
   });
 
-  it("does not mistake a reused current PID for a run registered in this process", () => {
+  it("reclaims a same-host reused current PID and never suggests /workflows stop for a foreign-host PID collision", () => {
     const root = project();
     const output = resolveWorkflowWorkspaceDirectory(root, "outputs/reused-pid", "unused", root);
     const stateDir = workflowWorkspaceStateDir(root, output.identity);
     mkdirSync(stateDir, { recursive: true });
+    const lockFile = path.join(stateDir, WORKFLOW_WORKSPACE_LEASE_FILE);
     writeFileSync(
-      path.join(stateDir, WORKFLOW_WORKSPACE_LEASE_FILE),
+      lockFile,
       `${JSON.stringify({
         schema: "locus-pi.workflow-location-lease.v2",
         kind: "workspace",
@@ -228,14 +238,33 @@ describe("workflow location lease recovery", () => {
       })}\n`,
       "utf8",
     );
+    const reclaimed = acquireWorkflowRootLease({ projectRoot: root, workspace: output, rootRunId: "new-process-run" });
+    releaseWorkflowRootLease(reclaimed);
+
+    writeFileSync(
+      lockFile,
+      `${JSON.stringify({
+        schema: "locus-pi.workflow-location-lease.v2",
+        kind: "workspace",
+        rootRunId: "remote-process-run",
+        relativePath: output.relativePath,
+        identity: output.identity,
+        pid: process.pid,
+        fencingToken: "remote-process-token",
+        acquiredAt: new Date().toISOString(),
+        hostname: "remote-host.invalid",
+      })}\n`,
+      "utf8",
+    );
     let message = "";
     try {
-      acquireWorkflowRootLease({ projectRoot: root, workspace: output, rootRunId: "new-process-run" });
+      acquireWorkflowRootLease({ projectRoot: root, workspace: output, rootRunId: "blocked-by-remote" });
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     }
+    expect(message).toContain("unverifiable owner pid");
     expect(message).toContain("from the project root remove only the named lease");
-    expect(message).not.toContain("/workflows stop prior-process-run");
+    expect(message).not.toContain("/workflows stop remote-process-run");
   });
 
   it.skipIf(process.platform === "win32")("resumes a stopped owner so SIGTERM can release its lease", async () => {

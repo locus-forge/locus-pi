@@ -71,3 +71,72 @@ export function scheduleLongTimeout(delayMs: number, onFire: () => void, field =
     }
   };
 }
+
+/** One active-time budget across any number of operator waits. */
+export function createPauseableDeadline(
+  durationMs: number,
+  onExpire: () => void,
+  label = "timeout",
+  now: () => number = Date.now,
+) {
+  assertRepresentableDelayMs(durationMs, label);
+  let remaining = durationMs;
+  let started = now();
+  let paused = false;
+  let closed = false;
+  const remainingMs = () => (paused || closed ? remaining : Math.max(0, remaining - Math.max(0, now() - started)));
+  function expire() {
+    if (closed) return;
+    remaining = 0;
+    closed = true;
+    onExpire();
+  }
+  let disarm = scheduleLongTimeout(remaining, expire, label);
+  return {
+    remainingMs,
+    isPaused: () => paused,
+    pause() {
+      if (closed || paused) return;
+      remaining = remainingMs();
+      disarm();
+      if (!remaining) return expire();
+      paused = true;
+    },
+    resume() {
+      if (closed || !paused) return;
+      started = now();
+      paused = false;
+      disarm = scheduleLongTimeout(remaining, expire, label);
+    },
+    cancel() {
+      if (closed) return;
+      remaining = remainingMs();
+      closed = true;
+      paused = false;
+      disarm();
+    },
+  };
+}
+
+export interface DeadlinePause {
+  subscribe(listener: (paused: boolean) => void): () => void;
+}
+
+/** Concurrent questions on one child share the interval until the last one settles. */
+export function createDeadlinePauseChannel() {
+  const listeners = new Set<(paused: boolean) => void>();
+  let waits = 0;
+  return {
+    subscribe(listener: (paused: boolean) => void) {
+      listeners.add(listener);
+      if (waits) listener(true);
+      return () => listeners.delete(listener);
+    },
+    start() {
+      if (++waits === 1) for (const listener of listeners) listener(true);
+    },
+    end() {
+      if (waits && --waits === 0) for (const listener of listeners) listener(false);
+    },
+  };
+}

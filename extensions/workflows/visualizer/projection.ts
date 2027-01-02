@@ -154,20 +154,18 @@ function collectDescendantStatuses(list: GraphNode[]): string[] {
   return out;
 }
 
+const PAR_RANK: readonly string[] =
+  "running queued awaiting_operator failed blocked unavailable cancelled completed replayed".split(" ");
+const statusRank = (s: string) => (PAR_RANK.includes(s) ? PAR_RANK.indexOf(s) : 99);
 function reconcileGroupStatuses(nodes: GraphNode[]): void {
   for (const node of nodes) {
     for (const lane of node.lanes) reconcileGroupStatuses(lane);
     if (node.kind !== "parallel" && node.kind !== "pipeline") continue;
     const all = node.lanes.flatMap((lane) => collectDescendantStatuses(lane));
-    if (all.some((s) => s === "running" || s === "queued")) {
-      node.status = "running";
-    } else if (all.some((s) => s === "awaiting_operator")) {
-      node.status = "awaiting_operator";
-    } else if (node.status === undefined && all.length > 0) {
-      if (all.some((s) => s === "failed")) node.status = "failed";
-      else if (all.some((s) => s === "unavailable")) node.status = "unavailable";
-      else if (all.some((s) => s === "cancelled")) node.status = "cancelled";
-    }
+    const worst = ["failed", "unavailable", "cancelled"].find((s) => all.includes(s));
+    if (all.some((s) => s === "running" || s === "queued")) node.status = "running";
+    else if (all.some((s) => s === "awaiting_operator")) node.status = "awaiting_operator";
+    else if (node.status === undefined && worst) node.status = worst;
   }
 }
 
@@ -201,7 +199,7 @@ function project(input: ViewerOptions, dialogues?: Excerpt[]) {
       let node = matchStaticAgent(candidates, record);
       if (!node) {
         // Dynamic or ambiguous labels cannot safely be assigned to a static source line.
-        const extra: GraphNode = {
+        node = {
           id: "observed-" + logical.size,
           kind: "agent",
           title: record.title ?? record.label ?? callId,
@@ -211,8 +209,7 @@ function project(input: ViewerOptions, dialogues?: Excerpt[]) {
           lanes: [],
           evidenceRunId,
         };
-        graph.nodes.push(extra);
-        node = extra;
+        graph.nodes.push(node);
       }
       call = { id, nodeId: node.id, evidenceRunId, slotKey, iteration, attempts: [] };
       logical.set(id, call);
@@ -236,7 +233,10 @@ function project(input: ViewerOptions, dialogues?: Excerpt[]) {
     ) {
       for (const [i, call] of visits.entries()) call.loop = { round: i + 1, limit };
     }
-    node.status = latest.status;
+    if (related.length > 1 && latest.groupKind === "parallel") {
+      const batch = related.filter((a) => (latest.groupId ? a.groupId === latest.groupId : a.groupKind === "parallel"));
+      node.status = batch.reduce((b, a) => (statusRank(a.status) < statusRank(b) ? a.status : b), latest.status);
+    } else node.status = latest.status;
     const decision = latest.choiceDecision;
     if (!decision) continue;
     for (const route of node.lanes.flat()) {

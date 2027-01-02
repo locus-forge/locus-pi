@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { describeError } from "../../../_shared/host/error-text.js";
 import { pathToFileURL } from "node:url";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -31,7 +32,7 @@ import { liveWorkflowDisplayLookup, type WorkflowViewerController } from "../run
 import { writeWorkflowRunSnapshotHtml } from "../projection.js";
 
 const VIEW_USAGE =
-  "Usage: /workflows view source <name|path> | /workflows view snapshot [runId|last] | /workflows view [live] [runId|last]";
+  "Usage: /workflows view source <name|path> [--open] | /workflows view snapshot [runId|last] [--open] | /workflows view [live] [runId|last] [--open]";
 
 const WorkflowViewParams = Type.Object(
   {
@@ -55,8 +56,70 @@ interface ViewerWidgetEntry {
   link?: boolean;
 }
 
-function isSafeViewerUrl(url: string): boolean {
-  return !/[\u0000-\u001f\u007f]/u.test(url) && (url.startsWith("http://127.0.0.1:") || url.startsWith("file://"));
+export type BrowserOpenResult =
+  | { status: "opened" }
+  | { status: "skipped"; reason: "unsafe_url" | "headless" | "unsupported_platform" | "spawn_failed"; notice: string };
+
+export interface BrowserOpenEnv {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  spawnProcess?: (
+    cmd: string,
+    args: readonly string[],
+    opts: { detached: true; stdio: "ignore"; windowsHide?: true },
+  ) => { on(event: "error", listener: (error: Error) => void): unknown; unref(): void };
+}
+
+export interface WorkflowViewCommandOptions {
+  openBrowser?: (url: string) => BrowserOpenResult;
+}
+
+export function isSafeViewerUrl(url: string): boolean {
+  if (/[\u0000-\u001f\u007f\s"]/u.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    if (url.startsWith("file:///"))
+      return parsed.protocol === "file:" && parsed.hostname === "" && !parsed.pathname.startsWith("//");
+    if (url.startsWith("http://127.0.0.1:")) {
+      const { protocol, hostname, username, password, port } = parsed;
+      return protocol === "http:" && hostname === "127.0.0.1" && !username && !password && /^\d+$/u.test(port);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function openViewerInBrowser(url: string, runtime: BrowserOpenEnv = {}): BrowserOpenResult {
+  const skip = (
+    reason: Extract<BrowserOpenResult, { status: "skipped" }>["reason"],
+    notice: string,
+  ): BrowserOpenResult => ({ status: "skipped", reason, notice });
+  if (!isSafeViewerUrl(url)) return skip("unsafe_url", "Skipped browser launch: unsupported viewer URL.");
+  const platform = runtime.platform ?? process.platform;
+  const env = runtime.env ?? process.env;
+  const ci = Boolean(env.CI) && !/^(?:0|false)$/iu.test(env.CI ?? "");
+  if (ci || env.SSH_CONNECTION || env.SSH_TTY || (platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY))
+    return skip("headless", "Skipped browser launch in headless/SSH session; open the link manually.");
+  const cmd =
+    platform === "darwin"
+      ? (["open", url] as const)
+      : platform === "linux"
+        ? (["xdg-open", url] as const)
+        : platform === "win32"
+          ? (["rundll32.exe", "url.dll,FileProtocolHandler", url] as const)
+          : undefined;
+  if (!cmd)
+    return skip("unsupported_platform", `Browser launch is unavailable on ${platform}; open the link manually.`);
+  try {
+    const win = platform === "win32" ? { windowsHide: true as const } : {};
+    const child = (runtime.spawnProcess ?? spawn)(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore", ...win });
+    child.on("error", () => {});
+    child.unref();
+    return { status: "opened" };
+  } catch {
+    return skip("spawn_failed", "Could not launch browser; open the link manually.");
+  }
 }
 
 function sliceToVisibleWidth(value: string, maxWidth: number): { head: string; rest: string } {
@@ -139,32 +202,29 @@ type RunSelectionResult =
   { ok: true; runId: string; runDir: string } | { ok: false; message: string; recovery: string };
 
 function resolveViewRun(projectRoot: string, selector: string): RunSelectionResult {
+  const err = (message: string, recovery = "List runs: /workflows status"): RunSelectionResult => ({
+    ok: false,
+    message,
+    recovery,
+  });
   const resolved = resolveWorkflowRunId(projectRoot, selector);
   if (resolved.status === "ambiguous") {
     const block = ambiguousWorkflowRunBlock(selector, resolved);
-    return { ok: false, message: block.primary, recovery: block.controls?.[0] ?? "Inspect runs: /workflows status" };
+    return err(block.primary, block.controls?.[0] ?? "Inspect runs: /workflows status");
   }
-  if (resolved.status === "legacy") {
-    return {
-      ok: false,
-      message: resolved.message,
-      recovery: `New run groups are stored under ${WORKFLOW_RUN_GROUP_STORAGE_PATTERN}`,
-    };
-  }
+  if (resolved.status === "legacy")
+    return err(resolved.message, `New run groups are stored under ${WORKFLOW_RUN_GROUP_STORAGE_PATTERN}`);
   if (resolved.status === "not-found") {
-    return {
-      ok: false,
-      message:
-        selector === "last" || selector === ""
-          ? "No workflow run with persisted evidence was found."
-          : `Workflow run not found: ${selector}`,
-      recovery: "List runs: /workflows status",
-    };
+    return err(
+      selector === "last" || selector === ""
+        ? "No workflow run with persisted evidence was found."
+        : `Workflow run not found: ${selector}`,
+    );
   }
   try {
     return { ok: true, runId: resolved.runId, runDir: resolveWorkflowRunDir(projectRoot, resolved.runId) };
   } catch (error) {
-    return { ok: false, message: describeError(error), recovery: "List runs: /workflows status" };
+    return err(describeError(error));
   }
 }
 
@@ -177,134 +237,132 @@ function buildSnapshot(projectRoot: string, runId: string, isLive: boolean): { h
   return { htmlPath, url: pathToFileURL(htmlPath).href };
 }
 
+type ParsedViewCommand =
+  | { ok: true; mode: "source"; target: string; open: boolean }
+  | { ok: true; mode: "snapshot" | "live"; selector: string; open: boolean }
+  | { ok: false; message: string };
+
+function scanViewTokens(tail: string, allowPartial: boolean) {
+  const endsWithSpace = /\s$/u.test(tail);
+  const completed: string[] = [];
+  const positional: string[] = [];
+  let partial = "";
+  let open = false;
+  for (let remaining = tail.trimStart(); remaining !== "";) {
+    const quoted = remaining.startsWith('"');
+    const parsed = parseWorkflowCommandToken(remaining);
+    if (parsed === undefined) {
+      if (allowPartial && quoted) {
+        partial = remaining.slice(1);
+        break;
+      }
+      return { ok: false as const, message: "Invalid arguments for /workflows view." };
+    }
+    if (allowPartial && parsed.rest === "" && !endsWithSpace) {
+      partial = parsed.value;
+      break;
+    }
+    if (parsed.value === "") return { ok: false as const, message: "Invalid arguments for /workflows view." };
+    completed.push(quoted ? JSON.stringify(parsed.value) : formatWorkflowCommandToken(parsed.value));
+    if (!quoted && parsed.value === "--open") {
+      if (open) return { ok: false as const, message: "Duplicate --open flag for /workflows view." };
+      open = true;
+    } else if (!quoted && parsed.value.startsWith("-")) {
+      return { ok: false as const, message: `Unknown option for /workflows view: ${parsed.value}` };
+    } else {
+      positional.push(parsed.value);
+    }
+    remaining = parsed.rest;
+  }
+  return { ok: true as const, completed, positional, partial, open };
+}
+
+function parseViewCommand(tail: string): ParsedViewCommand {
+  const scanned = scanViewTokens(tail, false);
+  if (!scanned.ok) return scanned;
+  const { positional, open } = scanned;
+  const [first, second] = positional;
+  if (first === "source") {
+    if (positional.length === 2 && second) return { ok: true, mode: "source", target: second, open };
+    return {
+      ok: false,
+      message: "Workflow source preview requires one workflow name or project-relative .workflow.mjs path.",
+    };
+  }
+  if (first === "snapshot" || first === "live") {
+    if (positional.length <= 2) return { ok: true, mode: first, selector: second ?? "last", open };
+    const label = first === "snapshot" ? "Workflow snapshot" : "Workflow live view";
+    return { ok: false, message: `${label} accepts at most one run id or \`last\`.` };
+  }
+  if (positional.length > 1) return { ok: false, message: "Too many arguments for /workflows view." };
+  return { ok: true, mode: "live", selector: first ?? "last", open };
+}
+
 export async function handleWorkflowViewCommand(
   text: string,
   ctx: ExtensionCommandContext,
   projectRoot: string,
   viewer?: WorkflowViewerController,
+  options?: WorkflowViewCommandOptions,
 ): Promise<void> {
-  const tail = text.slice("view".length).trim();
-  const warn = (message: string, recovery = VIEW_USAGE): void => {
+  const warn = (message: string, recovery = VIEW_USAGE): void =>
     setOperatorWidget(ctx, "workflows", workflowWarningBlock(message, recovery));
-  };
-
-  if (tail === "source" || /^source\s/u.test(tail)) {
-    const rawTarget = tail.slice("source".length).trim();
-    const parsed = rawTarget === "" ? undefined : parseWorkflowCommandToken(rawTarget);
-    if (parsed === undefined || parsed.value === "" || parsed.rest !== "") {
-      warn("Workflow source preview requires one workflow name or project-relative .workflow.mjs path.");
-      return;
+  const parsed = parseViewCommand(text.slice("view".length));
+  if (!parsed.ok) return warn(parsed.message);
+  const present = (url: string, a: ViewerWidgetEntry, b: ViewerWidgetEntry, plainLines: string[]): void => {
+    const entries = [a, b];
+    if (parsed.open) {
+      const outcome = (options?.openBrowser ?? openViewerInBrowser)(url);
+      const notice = outcome.status === "opened" ? "Opened in default browser." : outcome.notice;
+      entries.push({ label: "Browser", value: notice });
+      plainLines.push(`Browser: ${notice}`);
     }
+    presentViewerLines(ctx, entries, plainLines);
+  };
+  const showFile = (label: string, htmlPath: string, url: string) =>
+    present(url, { label, value: htmlPath }, { label: "Open", value: url, link: true }, [`${label}: ${htmlPath}`, url]);
+  const showLive = (label: string, url: string, htmlPath: string) =>
+    present(url, { label, value: url, link: true }, { label: "Snapshot", value: htmlPath }, [
+      `${label}: ${url}`,
+      `Snapshot: ${htmlPath}`,
+    ]);
+
+  if (parsed.mode === "source") {
     try {
-      const preview = renderWorkflowSourcePreview({
-        projectRoot,
-        target: parsed.value,
-        workingDirectory: getWorkingDirectory(ctx),
-      });
-      presentViewerLines(
-        ctx,
-        [
-          { label: "Preview ready", value: preview.htmlPath },
-          { label: "Open", value: preview.url, link: true },
-        ],
-        [`Preview ready: ${preview.htmlPath}`, preview.url],
-      );
+      const workingDirectory = getWorkingDirectory(ctx);
+      const p = renderWorkflowSourcePreview({ projectRoot, target: parsed.target, workingDirectory });
+      showFile("Preview ready", p.htmlPath, p.url);
     } catch (error) {
       warn(`Workflow source preview failed: ${describeError(error)}`);
     }
     return;
   }
-
-  if (tail === "snapshot" || /^snapshot\s/u.test(tail)) {
-    const rawSelector = tail.slice("snapshot".length).trim();
-    const parsed = rawSelector === "" ? { value: "last", rest: "" } : parseWorkflowCommandToken(rawSelector);
-    if (parsed === undefined || parsed.value === "" || parsed.rest !== "") {
-      warn("Workflow snapshot accepts at most one run id or `last`.");
-      return;
-    }
-    const selected = resolveViewRun(projectRoot, parsed.value);
-    if (!selected.ok) {
-      warn(selected.message, selected.recovery);
-      return;
-    }
+  if (parsed.mode === "snapshot") {
+    const selected = resolveViewRun(projectRoot, parsed.selector);
+    if (!selected.ok) return warn(selected.message, selected.recovery);
     try {
-      const isLive = viewer?.liveRun(selected.runId) !== undefined;
-      const snapshot = buildSnapshot(projectRoot, selected.runId, isLive);
-      presentViewerLines(
-        ctx,
-        [
-          { label: "Snapshot ready", value: snapshot.htmlPath },
-          { label: "Open", value: snapshot.url, link: true },
-        ],
-        [`Snapshot ready: ${snapshot.htmlPath}`, snapshot.url],
-      );
+      const s = buildSnapshot(projectRoot, selected.runId, viewer?.liveRun(selected.runId) !== undefined);
+      showFile("Snapshot ready", s.htmlPath, s.url);
     } catch (error) {
       warn(`Workflow snapshot failed: ${describeError(error)}`, "Inspect runs: /workflows status");
     }
     return;
   }
-
-  let selector = "last";
-  if (tail !== "") {
-    const first = parseWorkflowCommandToken(tail);
-    if (first === undefined || first.value === "") {
-      warn("Invalid arguments for /workflows view.");
-      return;
-    }
-    if (first.value === "live") {
-      if (first.rest !== "") {
-        const second = parseWorkflowCommandToken(first.rest);
-        if (second === undefined || second.value === "" || second.rest !== "") {
-          warn("Workflow live view accepts at most one run id or `last`.");
-          return;
-        }
-        selector = second.value;
-      }
-    } else if (first.rest !== "") {
-      warn("Too many arguments for /workflows view.");
-      return;
-    } else {
-      selector = first.value;
-    }
-  }
-
-  if (viewer === undefined) {
-    warn("Workflow live viewer is unavailable in this session.", "Build a static snapshot: /workflows view snapshot");
-    return;
-  }
-
-  if (selector === "last") {
+  if (viewer === undefined)
+    return warn(
+      "Workflow live viewer is unavailable in this session.",
+      "Build a static snapshot: /workflows view snapshot",
+    );
+  if (parsed.selector === "last") {
     const active = viewer.liveRun();
-    if (active !== undefined) {
-      const htmlPath = active.htmlPath ?? workflowRunViewerHtmlPath(active.runDir);
-      presentViewerLines(
-        ctx,
-        [
-          { label: "Live view", value: active.url, link: true },
-          { label: "Snapshot", value: htmlPath },
-        ],
-        [`Live view: ${active.url}`, `Snapshot: ${htmlPath}`],
-      );
-      return;
-    }
+    if (active !== undefined)
+      return showLive("Live view", active.url, active.htmlPath ?? workflowRunViewerHtmlPath(active.runDir));
   }
-
-  const selected = resolveViewRun(projectRoot, selector);
-  if (!selected.ok) {
-    warn(selected.message, selected.recovery);
-    return;
-  }
+  const selected = resolveViewRun(projectRoot, parsed.selector);
+  if (!selected.ok) return warn(selected.message, selected.recovery);
   try {
     const opened = await viewer.openHistorical({ projectRoot, runId: selected.runId, runDir: selected.runDir });
-    const label = opened.live ? "Live view" : "Viewer";
-    presentViewerLines(
-      ctx,
-      [
-        { label, value: opened.url, link: true },
-        { label: "Snapshot", value: opened.htmlPath },
-      ],
-      [`${label}: ${opened.url}`, `Snapshot: ${opened.htmlPath}`],
-    );
+    showLive(opened.live ? "Live view" : "Viewer", opened.url, opened.htmlPath);
   } catch (error) {
     warn(`Workflow viewer failed: ${describeError(error)}`, "Try static snapshot: /workflows view snapshot");
   }
@@ -315,38 +373,51 @@ export function workflowViewCompletions(
   projectRoot: string,
   workingDirectory = projectRoot,
 ): CommandArgumentCompletion[] | null {
-  const tail = prefix.slice("view ".length);
-  const runIds = (): string[] => listWorkflowRunIds(projectRoot).slice(0, 20);
-  const workflowNames = (): string[] => {
-    try {
-      return listWorkflowCatalogTargets(projectRoot, workingDirectory).map((target) => target.ref);
-    } catch {
-      return listExampleNames();
+  const scanned = scanViewTokens(prefix.slice("view ".length), true);
+  if (!scanned.ok) return null;
+  const { completed, positional, partial, open } = scanned;
+  const stem = `view ${completed.length === 0 ? "" : `${completed.join(" ")} `}`;
+  const lowered = partial.toLowerCase();
+  const openOpt: CommandArgumentCompletion[] = open
+    ? []
+    : [{ value: `${stem}--open`, label: "--open", description: "Open viewer in default browser" }];
+  const filter = (items: CommandArgumentCompletion[]) => items.filter((i) => i.label.toLowerCase().startsWith(lowered));
+  const runItems = () =>
+    listWorkflowRunIds(projectRoot)
+      .slice(0, 20)
+      .map((id) => ({ value: `${stem}${id}`, label: id }));
+  if (positional.length === 0) {
+    const srcDesc = "Build pre-run offline HTML preview from workflow source";
+    return filter([
+      { value: `${stem}source `, label: "source", description: srcDesc },
+      { value: `${stem}live `, label: "live", description: "Open live or historical loopback viewer" },
+      { value: `${stem}snapshot `, label: "snapshot", description: "Build static HTML snapshot for a run" },
+      { value: `${stem}last`, label: "last", description: "Open viewer for the latest run" },
+      ...openOpt,
+      ...runItems(),
+    ]);
+  }
+  const [first] = positional;
+  if (positional.length === 1) {
+    if (first === "source") {
+      let names: string[];
+      try {
+        names = listWorkflowCatalogTargets(projectRoot, workingDirectory).map((target) => target.ref);
+      } catch {
+        names = listExampleNames();
+      }
+      const fmt = (n: string) => (n.startsWith("-") ? JSON.stringify(n) : formatWorkflowCommandToken(n));
+      return filter([...names.map((n) => ({ value: `${stem}${fmt(n)}`, label: n })), ...openOpt]);
     }
-  };
-  if (tail.startsWith("source ")) {
-    const namePrefix = tail.slice("source ".length).toLowerCase();
-    return workflowNames()
-      .filter((name) => name.toLowerCase().startsWith(namePrefix))
-      .map((name) => ({ value: `view source ${formatWorkflowCommandToken(name)}`, label: name }));
+    if (first === "snapshot" || first === "live") {
+      const lastItem = { value: `${stem}last`, label: "last", description: "Most recently started run" };
+      return filter([lastItem, ...openOpt, ...runItems()]);
+    }
+    return open ? null : filter(openOpt);
   }
-  if (tail.startsWith("snapshot ") || tail.startsWith("live ")) {
-    const mode = tail.startsWith("snapshot ") ? "snapshot" : "live";
-    const idPrefix = tail.slice(mode.length + 1).toLowerCase();
-    return [
-      { value: `view ${mode} last`, label: "last", description: "Most recently started run" },
-      ...runIds().map((runId) => ({ value: `view ${mode} ${runId}`, label: runId })),
-    ].filter((item) => item.label.toLowerCase().startsWith(idPrefix));
-  }
-  if (tail.includes(" ")) return null;
-  const lowered = tail.toLowerCase();
-  return [
-    { value: "view source ", label: "source", description: "Build pre-run offline HTML preview from workflow source" },
-    { value: "view live ", label: "live", description: "Open live or historical loopback viewer" },
-    { value: "view snapshot ", label: "snapshot", description: "Build static HTML snapshot for a run" },
-    { value: "view last", label: "last", description: "Open viewer for the latest run" },
-    ...runIds().map((runId) => ({ value: `view ${runId}`, label: runId })),
-  ].filter((item) => item.label.toLowerCase().startsWith(lowered));
+  return positional.length === 2 && (first === "source" || first === "snapshot" || first === "live") && !open
+    ? filter(openOpt)
+    : null;
 }
 
 export function registerWorkflowViewTool(pi: ExtensionAPI, viewer: WorkflowViewerController): void {
@@ -366,91 +437,47 @@ export function registerWorkflowViewTool(pi: ExtensionAPI, viewer: WorkflowViewe
       const { mode, target, runId: requestedRunId } = valid.value;
       const projectRoot = getProjectRoot(ctx);
       const workingDirectory = getWorkingDirectory(ctx);
+      const fail = (message: string, extra?: Record<string, unknown>) =>
+        errorResult(`workflow_view: ${message}`, { owner: "workflows", mode, ...extra });
+      const ok = (text: string, extra: Record<string, unknown>) =>
+        textResult(text, { owner: "workflows", mode, ...extra });
 
       if (mode === "source") {
-        if (target === undefined) {
-          return errorResult('workflow_view: mode "source" requires target', { owner: "workflows", mode });
-        }
-        if (requestedRunId !== undefined) {
-          return errorResult('workflow_view: mode "source" does not accept runId', { owner: "workflows", mode });
-        }
+        if (target === undefined) return fail('mode "source" requires target');
+        if (requestedRunId !== undefined) return fail('mode "source" does not accept runId');
         try {
-          const preview = renderWorkflowSourcePreview({ projectRoot, target, workingDirectory });
-          return textResult(`Preview ready: ${preview.htmlPath}\n${preview.url}`, {
-            owner: "workflows",
-            mode,
-            target,
-            workflowName: preview.graph.meta.name,
-            htmlPath: preview.htmlPath,
-            url: preview.url,
-          });
+          const { htmlPath, url, graph } = renderWorkflowSourcePreview({ projectRoot, target, workingDirectory });
+          return ok(`Preview ready: ${htmlPath}\n${url}`, { target, workflowName: graph.meta.name, htmlPath, url });
         } catch (error) {
-          return errorResult(`workflow_view: ${describeError(error)}`, { owner: "workflows", mode, target });
+          return fail(describeError(error), { target });
         }
       }
-
-      if (target !== undefined) {
-        return errorResult(`workflow_view: mode "${mode}" does not accept target`, { owner: "workflows", mode });
-      }
+      if (target !== undefined) return fail(`mode "${mode}" does not accept target`);
       const selector = requestedRunId ?? "last";
-
       if (mode === "live" && selector === "last") {
         const active = viewer.liveRun();
         if (active !== undefined) {
+          const { runId, url } = active;
           const htmlPath = active.htmlPath ?? workflowRunViewerHtmlPath(active.runDir);
-          return textResult(`Live view: ${active.url}\nSnapshot: ${htmlPath}`, {
-            owner: "workflows",
-            mode,
-            runId: active.runId,
-            live: true,
-            url: active.url,
-            htmlPath,
-          });
+          return ok(`Live view: ${url}\nSnapshot: ${htmlPath}`, { runId, live: true, url, htmlPath });
         }
       }
-
       const selected = resolveViewRun(projectRoot, selector);
-      if (!selected.ok) {
-        return errorResult(`workflow_view: ${selected.message}`, { owner: "workflows", mode, runId: selector });
-      }
-
+      if (!selected.ok) return fail(selected.message, { runId: selector });
+      const { runId, runDir } = selected;
       if (mode === "snapshot") {
         try {
-          const isLive = viewer.liveRun(selected.runId) !== undefined;
-          const snapshot = buildSnapshot(projectRoot, selected.runId, isLive);
-          return textResult(`Snapshot ready: ${snapshot.htmlPath}\n${snapshot.url}`, {
-            owner: "workflows",
-            mode,
-            runId: selected.runId,
-            htmlPath: snapshot.htmlPath,
-            url: snapshot.url,
-          });
+          const { htmlPath, url } = buildSnapshot(projectRoot, runId, viewer.liveRun(runId) !== undefined);
+          return ok(`Snapshot ready: ${htmlPath}\n${url}`, { runId, htmlPath, url });
         } catch (error) {
-          return errorResult(`workflow_view: ${describeError(error)}`, {
-            owner: "workflows",
-            mode,
-            runId: selected.runId,
-          });
+          return fail(describeError(error), { runId });
         }
       }
-
       try {
-        const opened = await viewer.openHistorical({ projectRoot, runId: selected.runId, runDir: selected.runDir });
-        const label = opened.live ? "Live view" : "Viewer";
-        return textResult(`${label}: ${opened.url}\nSnapshot: ${opened.htmlPath}`, {
-          owner: "workflows",
-          mode,
-          runId: selected.runId,
-          live: opened.live,
-          url: opened.url,
-          htmlPath: opened.htmlPath,
-        });
+        const { live, url, htmlPath } = await viewer.openHistorical({ projectRoot, runId, runDir });
+        return ok(`${live ? "Live view" : "Viewer"}: ${url}\nSnapshot: ${htmlPath}`, { runId, live, url, htmlPath });
       } catch (error) {
-        return errorResult(`workflow_view: ${describeError(error)}`, {
-          owner: "workflows",
-          mode,
-          runId: selected.runId,
-        });
+        return fail(describeError(error), { runId });
       }
     },
   });

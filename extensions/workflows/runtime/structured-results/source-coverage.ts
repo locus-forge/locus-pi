@@ -6,6 +6,7 @@ import { validateStructuredMapResults } from "../../source/workflow-source-struc
 import {
   standardStructuredDeclarations,
   workflowInputBindings,
+  workflowArrayMethodProof,
   workflowTypedInputIssues,
   structuredArrayItem,
   structuredRequiredField,
@@ -37,19 +38,24 @@ import {
 /** V4-only callable subset over the existing AST; unknown dependencies refuse replay, not fresh execution. */
 export function assessStructuredReplayClosure(root: SgNode): boolean {
   if (escapedWorkflowIdentifiers(root).length > 0) return false;
-  // Mutation/spread can replace a proven declaration with an unowned callable.
-  if (
-    [
-      "assignment_expression",
-      "augmented_assignment_expression",
-      "update_expression",
-      "spread_element",
-      "method_definition",
-    ].some((kind) => root.findAll({ rule: { kind } }).length > 0)
-  )
-    return false;
+  // Dynamic writes, classes and generators can replace or defer a proven call.
+  const unsupported = [
+    "assignment_expression",
+    "augmented_assignment_expression",
+    "update_expression",
+    "spread_element",
+    "method_definition",
+    "class",
+    "class_declaration",
+    "field_definition",
+    "generator_function",
+    "generator_function_declaration",
+    "this",
+    "meta_property",
+  ];
+  if (root.find({ rule: { any: unsupported.map((kind) => ({ kind })) } })) return false;
   const dataflow = workflowSourceDeclaresDataflow(root.text());
-  const bindings = standardLexicalBindings(root, dataflow);
+  const bindings = standardLexicalBindings(root, true);
   const intrinsics = new Map([
     ["Array", ["from", "isArray"]],
     ["Boolean", []],
@@ -82,6 +88,7 @@ export function assessStructuredReplayClosure(root: SgNode): boolean {
         ),
     );
   if (entries.some((entry) => workflowTypedInputIssues(root, entry).length > 0)) return false;
+  const provenArrayMethod = workflowArrayMethodProof(root, entries[0], bindings);
   const entryVocabulary = new Map(
     entries.map((fn) => [standardFunctionParameters(fn)?.id(), standardEntryDslBindings(fn)]),
   );
@@ -361,6 +368,7 @@ export function assessStructuredReplayClosure(root: SgNode): boolean {
     }
     const structured = structuredShape(receiver);
     if (structured !== undefined) return structured.type === "array" && name === "map";
+    if (provenArrayMethod(expression)) return true;
     const value = localValue(receiver, new Set(seen));
     // A literal shadow is not the array it hid; primitives have no built-in map.
     if (
@@ -457,21 +465,19 @@ export function assessStructuredReplayClosure(root: SgNode): boolean {
   for (const node of root.findAll({ rule: { kind: "shorthand_property_identifier" } }))
     if (optionObjects.has(node.parent()?.id() ?? -1) && ["validate", "repair", "outputTransport"].includes(node.text()))
       return false;
-  for (const kind of ["this", "meta_property", "subscript_expression"])
-    for (const node of root.findAll({ rule: { kind } })) {
-      if (kind !== "subscript_expression") return false;
-      const key = node.field("index");
-      if (
-        key?.kind() !== "number" &&
-        (key?.kind() !== "string" || ["constructor", "prototype", "__proto__"].includes(staticStringValue(key) ?? ""))
-      )
-        return false;
-    }
+  for (const node of root.findAll({ rule: { kind: "subscript_expression" } })) {
+    const key = node.field("index");
+    if (
+      key?.kind() !== "number" &&
+      (key?.kind() !== "string" || ["constructor", "prototype", "__proto__"].includes(staticStringValue(key) ?? ""))
+    )
+      return false;
+  }
   if (root.findAll({ rule: { kind: "property_identifier", regex: "^(constructor|prototype|__proto__)$" } }).length > 0)
     return false;
   for (const kind of ["identifier", "shorthand_property_identifier"])
     for (const node of root.findAll({ rule: { kind } })) {
-      if (isStandardBindingOccurrence(node, dataflow)) continue;
+      if (isStandardBindingOccurrence(node, true)) continue;
       const name = node.text();
       const scopes = new Set(node.ancestors().map((ancestor) => ancestor.id()));
       if (bindings.some((binding) => binding.name === name && scopes.has(binding.scopeId))) continue;

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { artifactStoreDir } from "../host/files.js";
 
@@ -109,8 +110,18 @@ export class FileRuntimeArtifactStore extends MemoryRuntimeArtifactStore {
   }
 
   protected override persistArtifact(artifact: RuntimeArtifact): void {
-    mkdirSync(path.dirname(artifact.path), { recursive: true });
-    writeFileSync(artifact.path, `${JSON.stringify(artifact, null, 2)}\n`);
+    const dir = path.dirname(artifact.path);
+    mkdirSync(dir, { recursive: true });
+    const tempPath = path.join(dir, `.${path.basename(artifact.path)}.${process.pid}.${randomUUID()}.tmp`);
+    try {
+      writeFileSync(tempPath, `${JSON.stringify(artifact, null, 2)}\n`, { flag: "wx" });
+      renameSync(tempPath, artifact.path);
+    } catch (error) {
+      try {
+        rmSync(tempPath, { force: true });
+      } catch {}
+      throw error;
+    }
   }
 
   private pathForArtifactId(id: string): string {

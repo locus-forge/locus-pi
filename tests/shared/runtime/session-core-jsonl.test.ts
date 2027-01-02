@@ -38,7 +38,17 @@ describe("JsonlSessionStore", () => {
 
     const reloaded = new JsonlSessionStore({ filePath, idFactory: createDeterministicSessionIdFactory("unused"), now });
 
-    expect(readFileSync(filePath, "utf8").trim().split(/\r?\n/)).toHaveLength(3);
+    const rawLines = readFileSync(filePath, "utf8").trim().split(/\r?\n/);
+    expect(rawLines).toHaveLength(3);
+    expect(rawLines.map((line) => (JSON.parse(line) as { kind: string }).kind)).toEqual(["session", "entry", "entry"]);
+    expect(JSON.parse(rawLines[0]!) as { kind: string; session: { id: string } }).toMatchObject({
+      kind: "session",
+      session: { id: session.id, projectRoot: root },
+    });
+    expect(JSON.parse(rawLines[1]!) as { kind: string; entry: { type: string } }).toMatchObject({
+      kind: "entry",
+      entry: { sessionId: session.id, type: "session_init" },
+    });
     expect(reloaded.getSession(session.id)).toMatchObject({ id: session.id, projectRoot: root });
     expect(reloaded.listEntries({ sessionId: session.id }).map((entry) => entry.type)).toEqual([
       "session_init",

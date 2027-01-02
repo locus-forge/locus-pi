@@ -2,7 +2,8 @@ import path from "node:path";
 import { Lang, parse } from "@ast-grep/napi";
 import { ownedStandardDslCall } from "../../source/workflow-source-bindings.js";
 import type { WorkflowScriptIdentity } from "../scripts/script-identity.js";
-import { workflowTypedInputProjection, type WorkflowTypedInput } from "../dsl/input.js";
+import { type WorkflowTypedInput } from "../dsl/input.js";
+import { workflowTypedInputProjection } from "../scripts/input-identity.js";
 /** Explicit, conservative recovery admission. This never manufactures or writes a terminal result. */
 import { createHash } from "node:crypto";
 import {
@@ -175,7 +176,7 @@ export function confirmedRecoveryAgentCount(entries: readonly WorkflowReplayEntr
 export function readTypedReplayRetryOrdinals(
   projectRoot: string,
   runId: string,
-  scriptIdentity: WorkflowScriptIdentity,
+  scriptIdentity: Pick<WorkflowScriptIdentity, "snapshotPath">,
   recorded: readonly WorkflowReplayEntry[],
 ): readonly number[] {
   const runDir = resolveWorkflowRunDir(projectRoot, runId);

@@ -15,6 +15,7 @@ import {
   normalizeMaxToolCalls,
   normalizeMaxTurns,
   normalizeTimeoutMs,
+  validateOperatorWaitTimeout,
   workflowAgentDisplayName,
   workflowAgentFailureCause,
   workflowExecutionIdentity,
@@ -44,6 +45,7 @@ import type { WorkflowReplayController } from "../lifecycle/replay.js";
 export interface WorkflowAgentCallDeps {
   readonly runId: string;
   readonly replaySourceRunId?: string;
+  readonly identity?: import("./contract.js").WorkflowStructuredSourceIdentity | undefined;
   readonly now: () => string;
   /** The runtime's one journal fan-out (mirror + sink + progress callback). */
   readonly emit: (line: WorkflowJournalLine) => void;
@@ -159,13 +161,16 @@ function workflowNodeName(
 }
 
 /** Resolved semantic request identity; omit v4-only fields from legacy requests. */
-function canonicalAgentRequest(req: WorkflowAgentRequest, prompt = req.prompt): string {
+function canonicalAgentRequest(req: WorkflowAgentRequest, prompt = req.prompt, prefixIdentity?: string): string {
   // `workflowSlot` is live-row identity only. Including its generated group id here would
   // make an unchanged mapped call miss replay whenever surrounding group numbering moved.
   return JSON.stringify({
     prompt,
     ...(req.returnContract === undefined ? {} : { returnContract: req.returnContract }),
-    ...(req.structuredCall === undefined ? {} : { structuredSourceIdentity: req.structuredCall.sourceIdentity }),
+    prefixIdentity,
+    ...(prefixIdentity || req.structuredCall === undefined
+      ? {}
+      : { structuredSourceIdentity: req.structuredCall.sourceIdentity }),
     ...(req.structuredCall === undefined ? {} : { structuredInputIdentity: req.structuredCall.inputIdentity }),
     // Display title is not identity. Explicit business keys are: a reordered mapping must not reuse a different item's answer.
     ...(req.itemPath === undefined ? {} : { itemPath: req.itemPath }),
@@ -173,22 +178,14 @@ function canonicalAgentRequest(req: WorkflowAgentRequest, prompt = req.prompt): 
     agent: req.agent,
     maxToolCalls: req.maxToolCalls ?? null,
     model: req.model ?? null,
-    // The tier a stage DECLARED. Two stages on two tiers are two different calls and
-    // must not share one record. Known residual, tested in workflow-replay.test.ts:
-    // the key is built here, before the bridge consults the roles table, so it
-    // identifies the declared NAME and not the model that produced the answer —
-    // remapping `smol` in a roles config, or editing an agent's frontmatter, reuses
-    // the record. Recorded runs must be invalidated by hand after such a change.
+    // Replay binds the declared role, not the model it resolves to.
     modelRole: req.modelRole ?? null,
     // Preserve the canonical bytes of every pre-feature ordinary call. The strict
     // flag changes execution only when true, so adding a null field would invalidate
     // all existing ordinary replay records without distinguishing any behavior.
     ...(req.requireModelRole === true ? { requireModelRole: true } : {}),
-    // Same class as `maxToolCalls`: a fuse that shapes execution, so changing it
-    // is a different call and must not reuse the earlier record.
     timeoutMs: req.timeoutMs ?? null,
-    // Same class again: two turn budgets produce different child behaviour, so a
-    // record made under one must not be served to the other.
+    operatorWaitTimeoutMs: req.operatorWaitTimeoutMs,
     maxTurns: req.maxTurns ?? null,
     label: req.label ?? null,
     phase: req.phase ?? null,
@@ -197,10 +194,7 @@ function canonicalAgentRequest(req: WorkflowAgentRequest, prompt = req.prompt): 
     workspaceMode: req.workspaceMode ?? null,
     workspaceHandle: req.workspaceHandle ?? null,
     capabilityMode: req.capabilityMode ?? null,
-    // A call that may block on a live human answer is a different execution from
-    // one that may not: the child's toolset differs (`workflow_ask` injected) and
-    // its answer can depend on operator input. A record made under one shape must
-    // not be served to the other.
+    // Live questions change the available tools and may influence the answer.
     operatorAsk: req.operatorAsk ?? null,
   });
 }
@@ -232,6 +226,7 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
     if (opts?.workspaceHandle !== undefined && !deps.workspaceManagerConfigured()) {
       throw new Error("workflow workspace manager is not configured");
     }
+    if (opts?.operatorWaitTimeoutMs !== undefined) validateOperatorWaitTimeout(opts.operatorWaitTimeoutMs, opts.ask);
     const effectivePhase = opts?.phase ?? currentPhase();
     if (opts?.title !== undefined) assertWorkflowDisplayTitle(opts.title, "agent title");
     const groupScope = branchContext();
@@ -281,6 +276,7 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
       executionMode: agentName === undefined ? "bare" : "named",
       ...(agentName === undefined ? {} : { agent: agentName }),
       tools: ["*"],
+      ...(opts?.operatorWaitTimeoutMs !== undefined && { operatorWaitTimeoutMs: opts.operatorWaitTimeoutMs }),
       ...(opts?.ask === true ? { operatorAsk: true as const } : {}),
       permissionMode,
       workspaceMode,
@@ -290,10 +286,6 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
       ...(opts?.model !== undefined ? { model: opts.model } : {}),
       ...(opts?.modelRole !== undefined ? { modelRole: opts.modelRole } : {}),
       ...(opts?.requireModelRole === true ? { requireModelRole: true as const } : {}),
-      // The declared fuse is the AUTHORITY over this child's wall clock (D4). It is
-      // resolved here — default included — so the request the bridge receives always
-      // carries the number the SDK turn budget is then derived from, and the two
-      // deadlines can never expire at the same instant.
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(maxTurns !== undefined ? { maxTurns } : {}),
       ...(maxToolCalls !== undefined ? { maxToolCalls } : {}),
@@ -321,19 +313,15 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
         const refusal = transportRetryRefusal(req, replayable);
         if (refusal !== undefined) throw new Error(refusal);
       }
-      const canonicalRequest = canonicalAgentRequest(req, choice?.replayPrompt);
-      // Allocated once per logical call, and only where one ordinal is opened: it is the name
-      // the physical attempts below share, and the only field a report can group them by.
+      const prefix = req.label === undefined ? undefined : deps.identity?.prefixIdentities?.get(req.label);
+      const canonicalRequest = canonicalAgentRequest(req, choice?.replayPrompt, prefix);
       totalLogicalAgentCalls += 1;
       const logicalCallId = `logical-${String(totalLogicalAgentCalls).padStart(4, "0")}`;
-      // Claimed on the same synchronous stretch that opens the record's ordinal
-      // below, so the occurrence counter and the position always describe the same
-      // call. One object serves the lookup and all three record sites, so the name
-      // written can never drift from the name compared.
       const node = workflowNodeName(req, agentNodeOccurrences);
       const replayCall = {
         ...(node === undefined ? {} : { node }),
         canonicalRequest,
+        ...(prefix && deps.replaySourceRunId && { legacyRequest: canonicalAgentRequest(req, choice?.replayPrompt) }),
         // Carried so a miss against a record written under an older return contract is named
         // as the contract boundary rather than reported as a changed script.
         ...(req.returnContract === undefined ? {} : { returnContractVersion: req.returnContract.version }),
@@ -374,7 +362,12 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
       let replayedAcceptance:
         import("../../../_shared/agent-runtime/agent-runner.js").AgentOutputAcceptance | undefined;
       try {
-        if (req.structuredCall !== undefined && deps.replaySourceRunId !== undefined && lookup?.replayed !== true)
+        if (
+          req.structuredCall !== undefined &&
+          deps.replaySourceRunId !== undefined &&
+          !deps.identity?.allowEditedStructuredSuffix &&
+          lookup?.replayed !== true
+        )
           throw new Error(
             `replay-contract-failure: no committed structured prefix (${lookup?.reason ?? "unavailable"})`,
           );
@@ -386,7 +379,11 @@ export function createWorkflowAgentCall(deps: WorkflowAgentCallDeps): WorkflowAg
             source: "tool",
             toolName: "workflow_return",
             attempts: lookup.structuredReceipt.spent.outputAttempts,
-            structuredReceipt: lookup.structuredReceipt,
+            structuredReceipt: {
+              ...lookup.structuredReceipt,
+              sourceIdentity: req.structuredCall.sourceIdentity,
+              ...(prefix && { prefixIdentity: prefix }),
+            },
           };
         }
       } catch (error) {

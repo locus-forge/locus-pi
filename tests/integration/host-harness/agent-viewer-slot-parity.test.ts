@@ -121,9 +121,10 @@ describe("agent interactive surfaces under faithful single-slot Pi host", () => 
     await host.sendInput("x");
     const confirmDialog = await host.waitForDialog((dialog) => dialog.kind === "confirm" && dialog.open);
     expect(confirmDialog.title).toBe("Stop agent?");
-    // Current production contract: fleet-menu-controller calls ctx.ui.confirm()
-    // without signal or timeout options (tracked here so leaks stay observable).
-    expect(confirmDialog.signal).toBeUndefined();
+    // PR #150 hardened fleet-menu-controller to pass an AbortSignal into ctx.ui.confirm()
+    // so stop confirmations unwind cleanly if the fleet menu is invalidated or aborted.
+    expect(confirmDialog.signal).toBeInstanceOf(AbortSignal);
+    expect(confirmDialog.signal?.aborted).toBe(false);
     expect(confirmDialog.timeout).toBeUndefined();
     expect(host.openDialogs()).toEqual([confirmDialog]);
 

@@ -10,7 +10,7 @@ import { errorMessage } from "../../../_shared/host/error-text.js";
  * import site.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import type { WorkflowAskEvidenceRecord } from "../agent/ask-tool.js";
@@ -312,7 +312,7 @@ export function createWorkflowArtifactStore(options: CreateWorkflowArtifactStore
   function persistIndex(next: WorkflowArtifactIndex): void {
     verifyIndexUnchanged();
     const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`, "utf8");
-    const temp = path.join(artifactsDir, `.index-${process.pid}-${Date.now()}.tmp`);
+    const temp = path.join(artifactsDir, `.index-${process.pid}-${Date.now()}-${randomUUID()}.tmp`);
     let tempCreated = false;
     try {
       writeWorkflowRunFile(options.runDir, temp, bytes, { exclusive: true });

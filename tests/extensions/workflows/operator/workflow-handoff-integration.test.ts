@@ -225,7 +225,7 @@ describe("workflow actionable handoff integration", () => {
     expect(harness.customComponents).toHaveLength(1);
   });
 
-  it("delivers an escaped question to the workflow as a refusal answer", async () => {
+  it("keeps an escaped question pending until the operator explicitly declines", async () => {
     const sourceRunId = "20260725-121500-source";
     const root = projectWithHandoff(sourceRunId);
     const harness = createHarness(root, { sessionId: `handoff-refusal-${Date.now()}` });
@@ -236,8 +236,25 @@ describe("workflow actionable handoff integration", () => {
     harness.customInputQueue.push("\x1b");
     await emit(harness, "session_start");
     await runAlphaInSession(harness);
+    const key = `workflow.handoff.${sourceRunId}`;
+    await waitFor(() => harness.widgets.has(key));
+    expect(harness.statuses.get("locus")).toContain("◐ awaiting operator");
+    expect(harness.widgets.get(key)).toContain(`/workflows continue ${sourceRunId} --decline`);
+    await emit(harness, "agent_settled");
+    await flushBackground();
+    expect(harness.customComponents).toHaveLength(1);
+    expect(continuations(requests)).toEqual([]);
+    harness.customInputQueue.push("\x1b");
+    await harness.commands.get("workflows")!.handler(`continue ${sourceRunId}`, harness.ctx);
+    expect(harness.customComponents).toHaveLength(2);
+    for (const flags of ["--decline --answer yes", "--answer yes --decline", "--decline extra", "--bad"]) {
+      await harness.commands.get("workflows")!.handler(`continue ${sourceRunId} ${flags}`, harness.ctx);
+      expect(continuations(requests)).toEqual([]);
+    }
+    await harness.commands.get("workflows")!.handler(`continue ${sourceRunId} --decline`, harness.ctx);
     await waitFor(() => continuations(requests).length === 1);
-
+    expect(harness.customComponents).toHaveLength(2);
+    expect(harness.statuses.get("locus") ?? "").not.toContain("awaiting operator");
     expect(continuations(requests)[0]?.input).toBe(
       [
         "The operator declined to answer this workflow's questions.",
@@ -292,6 +309,7 @@ describe("workflow actionable handoff integration", () => {
 
     expect(harness.commands.get("workflows")?.getArgumentCompletions?.(`continue ${sourceRunId} `)).toEqual([
       expect.objectContaining({ value: `continue ${sourceRunId} --answer `, label: "--answer" }),
+      expect.objectContaining({ label: "--decline" }),
     ]);
     await harness.commands.get("workflows")!.handler(`continue ${sourceRunId} --answer Last commit`, harness.ctx);
     await waitFor(() => requests.length === 1);

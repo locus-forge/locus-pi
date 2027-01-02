@@ -9,7 +9,7 @@ async function createSideSession(ctx: ExtensionContext, changed: () => void): Pr
   return sdk.createSideSession(ctx, changed);
 }
 
-export const sideCommands = ["side", "btw", "btv"];
+export const sideCommands: readonly string[] = ["side", "btw", "btv"];
 
 export function registerSideCommands(pi: ExtensionAPI, current: () => SideChat): void {
   for (const command of sideCommands) {

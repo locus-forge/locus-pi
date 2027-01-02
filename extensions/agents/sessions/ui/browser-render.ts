@@ -13,7 +13,7 @@ import {
   sessionLastPromptSnippet,
   type PreviewLine,
 } from "../model.js";
-import type { SessionCatalogEntry, SessionPreview } from "../types.js";
+import type { SessionBrowserScope, SessionCatalogEntry, SessionPreview } from "../types.js";
 
 export interface BrowserRenderState {
   readonly width: number;
@@ -22,6 +22,8 @@ export interface BrowserRenderState {
   readonly nowMs: number;
   readonly cwd: string;
   readonly sessionDir: string;
+  readonly scope: SessionBrowserScope;
+  readonly gitRoot: string | undefined;
   readonly entriesCount: number;
   readonly visible: readonly SessionCatalogEntry[];
   readonly selected: SessionCatalogEntry | undefined;
@@ -98,15 +100,22 @@ export function renderSessionsBrowserFrame(state: BrowserRenderState): BrowserRe
 }
 
 function renderHeader(state: BrowserRenderState, width: number, leftWidth: number, rightWidth: number): string[] {
-  const projectName = directoryBaseName(state.cwd);
-  const scopeFolder = compactDirectoryDisplay(state.cwd, Math.max(16, Math.floor(width / 2)), state.fullPaths);
+  const activeDir = activeScopeDirectory(state);
+  const projectName = directoryBaseName(activeDir);
+  const scopeFolder = compactDirectoryDisplay(activeDir, Math.max(16, Math.floor(width / 2)), state.fullPaths);
   const countLabel = state.loadingCatalog
     ? `Scanning: ${state.catalogLoaded}/${state.catalogTotal || "?"}…`
     : `${state.entriesCount} session${state.entriesCount === 1 ? "" : "s"}`;
+  const scopeLabel =
+    state.gitRoot === undefined
+      ? "Current folder"
+      : state.scope === "git-root"
+        ? "Git root (G folder)"
+        : "Current folder (G Git root)";
   const titleLine = violet(truncateToWidth(`Sessions Command Center · Project: ${projectName}`, width));
   const scopeLine = quiet(
     state.theme,
-    truncateToWidth(`Folder: ${scopeFolder}  ·  Scope: Current folder  ·  ${countLabel}`, width),
+    truncateToWidth(`Folder: ${scopeFolder}  ·  Scope: ${scopeLabel}  ·  ${countLabel}`, width),
   );
 
   const cursor = state.searchFocused ? "▌" : "";
@@ -163,19 +172,28 @@ function renderListPanel(
         quiet(state.theme, `No sessions match "${compactSingleLine(state.searchQuery)}". Press Esc to clear.`),
       );
     } else {
-      lines.push(quiet(state.theme, "No saved Pi sessions in current folder."));
+      const emptyLabel =
+        state.scope === "git-root" ? "No saved Pi sessions in Git root." : "No saved Pi sessions in current folder.";
+      lines.push(quiet(state.theme, emptyLabel));
       lines.push(
         quiet(
           state.theme,
           `Dir: ${compactDirectoryDisplay(state.sessionDir, Math.max(10, leftWidth - 5), state.fullPaths)}`,
         ),
       );
+      if (state.gitRoot !== undefined) {
+        const hint =
+          state.scope === "git-root"
+            ? "Press G to return to current folder."
+            : `Press G to view Git root sessions (${directoryBaseName(state.gitRoot)}).`;
+        lines.push(quiet(state.theme, truncateToWidth(hint, leftWidth)));
+      }
     }
     return lines;
   }
 
   if (showProjectRow) {
-    const projectName = directoryBaseName(state.cwd);
+    const projectName = directoryBaseName(activeScopeDirectory(state));
     const projectRight = state.searchQuery
       ? `${state.visible.length}/${state.entriesCount}`
       : `${state.visible.length} saved`;
@@ -242,7 +260,13 @@ function renderPreviewPanel(state: BrowserRenderState, rightWidth: number): stri
     loading: preview === undefined && selected.unreadableReason === undefined,
     ...(state.loadingPreviewBytes !== undefined ? { loadingBytes: state.loadingPreviewBytes } : {}),
   });
-  return structured.flatMap((line) => paintPreviewLine(state.theme, line, rightWidth));
+  const lines =
+    state.scope === "git-root"
+      ? structured.map((line, index) =>
+          index === 1 ? { ...line, text: line.text.replace(" · Scope: Current folder", " · Scope: Git root") } : line,
+        )
+      : structured;
+  return lines.flatMap((line) => paintPreviewLine(state.theme, line, rightWidth));
 }
 
 function paintPreviewLine(theme: ThemeLike | undefined, line: PreviewLine, width: number): string[] {
@@ -265,21 +289,26 @@ function renderFooter(
   contentHeight: number,
 ): string[] {
   const resumeText = state.selected?.isCurrent ? "R return" : "R resume";
+  const scopeHint = state.gitRoot !== undefined ? " · G scope" : "";
   const controls = state.searchFocused
     ? "Type to filter · ↑↓ select · Ctrl+U clear · Enter/Esc finish search"
     : ([
-        `/ search · Shift+Tab/1-2 tabs · Tab pane · ↑↓ select · Enter read · ${resumeText} · Ctrl+R refresh · P paths · Esc back`,
-        `/ search · 1/2 tabs · Tab pane · Enter read · ${resumeText} · P paths · Esc back`,
-        `/ search · Tab · Enter · ${resumeText} · Esc`,
+        `/ search · Shift+Tab/1-2 tabs · Tab pane · ↑↓ select · Enter read · ${resumeText} · Ctrl+R refresh · P paths${scopeHint} · Esc back`,
+        `/ search · 1/2 tabs · Tab pane · Enter read · ${resumeText} · P paths${scopeHint} · Esc back`,
+        `/ search · Tab · Enter · ${resumeText}${scopeHint} · Esc`,
       ].find((c) => visibleWidth(c) <= width) ?? `Enter · ${resumeText} · Esc`);
   const end = Math.min(totalPreview, previewOffset + contentHeight);
-  const projectName = directoryBaseName(state.cwd);
+  const projectName = directoryBaseName(activeScopeDirectory(state));
   const status = `Focus: ${state.focus} · Project: ${projectName} · Paths: ${state.fullPaths ? "full" : "short"} · Details ${totalPreview ? previewOffset + 1 : 0}–${end}/${totalPreview}`;
   return [
     violet("─".repeat(width)),
     truncateToWidth(state.notice ? warningText(state.theme, state.notice) : quiet(state.theme, controls), width),
     truncateToWidth(quiet(state.theme, status), width),
   ];
+}
+
+function activeScopeDirectory(state: BrowserRenderState): string {
+  return state.scope === "git-root" && state.gitRoot !== undefined ? state.gitRoot : state.cwd;
 }
 
 const quiet = (theme: ThemeLike | undefined, text: string) =>

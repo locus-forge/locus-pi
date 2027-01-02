@@ -8,19 +8,9 @@ import { describeError } from "../../../_shared/host/error-text.js";
  */
 
 import { appendProjectError, projectErrorJournalPath } from "../../../_shared/host/error-journal.js";
+import { withWorkflowClaimLock } from "../location-state/workflow-lease-evidence.js";
 import path from "node:path";
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  realpathSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, realpathSync, statSync } from "node:fs";
 // The event contract this module stores — the line shape and the strict codec that decides
 // whether a persisted line is readable — is owned by `records/journal-format.ts`. This
 // module owns only the storage half: the run claim, the append sink, journal reads, run
@@ -117,35 +107,7 @@ export function claimNewWorkflowRun(
   const runsRoot = workflowRunsRootDir(realpathSync(projectRoot));
   ensureWorkflowDirectoryNoSymlink(realpathSync(projectRoot), runsRoot);
   const lockPath = path.join(runsRoot, ".run-claim.lock");
-  let descriptor: number | undefined;
-  const wait = new Int32Array(new SharedArrayBuffer(4));
-  for (let contention = 0; contention < 200; contention += 1) {
-    try {
-      descriptor = openSync(
-        lockPath,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-        0o600,
-      );
-      break;
-    } catch (error) {
-      if (!isExistingFileError(error)) throw error;
-      Atomics.wait(wait, 0, 0, 5);
-    }
-  }
-  if (descriptor === undefined) {
-    throw new Error(
-      `Workflow run claim is locked: ${lockPath}; verify the owner has stopped before removing an interrupted claim lock.`,
-    );
-  }
-  try {
-    writeFileSync(descriptor, `${JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() })}\n`);
-    return claimRunUnderLock(projectRoot, firstLine, now, location, workflow);
-  } finally {
-    const owned = fstatSync(descriptor);
-    closeSync(descriptor);
-    const current = lstatSync(lockPath, { throwIfNoEntry: false });
-    if (current?.dev === owned.dev && current.ino === owned.ino) unlinkSync(lockPath);
-  }
+  return withWorkflowClaimLock(lockPath, () => claimRunUnderLock(projectRoot, firstLine, now, location, workflow));
 }
 
 function claimRunUnderLock(

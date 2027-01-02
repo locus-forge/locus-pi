@@ -2,11 +2,11 @@
 title: Recovery and operator continuation
 type: guide
 status: active
-updated: "2026-12-15T23:47:09Z"
-source_commit: "7fe82e2cacc2"
+updated: "2027-01-02T02:55:08Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
 context: "changes=L files=24"
-description: "Align the documented workflow host floor with Pi 0.84.3."
+description: "Recover interrupted runs and continue workflows with operator input."
 ---
 
 # Recovery and operator continuation
@@ -127,9 +127,18 @@ its run's evidence until asked for: open the `/workflows` menu and choose
 workflow/run selection for `info`, `result`, `run`, `continue`, and `stop`, not
 one combined picker. Multiple handoffs are oldest-first and show
 `Question 1 of N`; answering launches one integrity-checked continuation before
-the next item opens. Escape is an answer, not a postponement: the continuation
-receives the question list with an operator-declined note, keeping any answers
-given before the refusal. A retryable handoff — one whose continuation consumed
+the next item opens.
+
+- **Esc or Ctrl+C postpones the handoff.** No continuation starts. The pending
+  indicator stays visible and idle events skip this run for the session. Use
+  `/workflows continue <runId>` to answer from the first question. Postponement
+  discards partial replies.
+- **Decline / Stop waiting** starts the continuation with a refusal and any
+  answers already given. To decline all questions without opening the prompt,
+  use `/workflows continue <runId> --decline`. The workflow decides how to
+  handle the refusal. Choose **Type response** to enter a free-text answer.
+
+A retryable handoff — one whose continuation consumed
 an answer and then failed — never reopens unprompted; the idle pump prints a
 one-line notice (once per session) naming the run; `/workflows` then opens the
 menu so `continue` can reopen it.
@@ -147,9 +156,8 @@ Only `/workflows stop` cancels a workflow; flat `/workflow-stop` remains a
 compatibility alias for the same cancellation owner.
 
 `/workflows continue <runId>` collects answers interactively in TUI and RPC.
-`--answer` is the
-explicit non-interactive path and accepts exactly one
-question: closed selections require an exact label, while custom-enabled
+Use either `--decline` or `--answer <text>` for non-interactive continuation.
+Only a single question accepts `--answer`. For that question, closed selections require an exact label, while custom-enabled
 questions accept other non-empty text. Multi-question handoffs fail closed
 instead of guessing how one string should be distributed.
 
@@ -159,10 +167,10 @@ Mode behavior stays explicit:
 | ------------------ | ---------------------------------------------- | ------------------------------------------ |
 | TUI                | Automatic primary-editor select/text component | Arrows, Enter, or inline custom text       |
 | RPC                | Command/static projection                      | Native bidirectional extension UI requests |
-| JSON/print         | Readable one-way lifecycle output              | `/workflows continue … --answer …` only    |
+| JSON/print         | Readable one-way lifecycle output              | `--answer <text>` or `--decline`           |
 | Embedded child SDK | Existing `session.subscribe(...)` observation  | Not applicable                             |
 
-The minimum supported host floor for automatic questions is Pi 0.84.3. The exact tested Pi version is pinned in the development dependencies and may be newer. Locus
+Automatic questions require Pi `>=1.8.0`. The exact tested Pi version is pinned in the development dependencies and may be newer. Locus
 serializes its own inline components and rechecks the current idle session before
 mounting. Pi exposes no global custom-UI lock for unrelated third-party
 extensions, so `/workflows` opens the recovery menu if another extension

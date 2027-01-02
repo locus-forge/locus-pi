@@ -3,6 +3,7 @@ import {
   AssistantMessageComponent,
   UserMessageComponent,
   ToolExecutionComponent,
+  getMarkdownTheme,
   createBashToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
@@ -12,10 +13,12 @@ import {
   createLsToolDefinition,
   createPowerShellToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { renderWorkflowReturnCall } from "../workflow-return-renderer.js";
 
 /** Render the SDK-owned conversation, not the bounded roster preview. Never writes the session. */
 export class NativeAgentConversation implements Component {
   #components = new Map<string, Component>();
+  #userTexts = new Map<string, string>();
   #toolsExpanded = false;
   readonly #tools = new Map<string, NonNullable<ConstructorParameters<typeof ToolExecutionComponent>[4]>>();
   constructor(
@@ -36,6 +39,9 @@ export class NativeAgentConversation implements Component {
       createPowerShellToolDefinition(cwd),
     ])
       this.#tools.set(definition.name, definition);
+    this.#tools.set("workflow_return", {
+      renderCall: (args, theme, context) => renderWorkflowReturnCall(args, theme, context, getMarkdownTheme()),
+    });
   }
   toggleToolsExpanded(): void {
     this.#toolsExpanded = !this.#toolsExpanded;
@@ -71,11 +77,12 @@ export class NativeAgentConversation implements Component {
                     .map((part) => part.text)
                     .join("\n")
                 : "";
-        // User messages are immutable, while assistant snapshots may stream in place.
+        // Compaction or initialTask changes can reuse the same index with new text.
         let component = this.#components.get(key);
-        if (component === undefined) {
+        if (component === undefined || this.#userTexts.get(key) !== text) {
           component = new UserMessageComponent(text);
           this.#components.set(key, component);
+          this.#userTexts.set(key, text);
         }
         live.add(key);
         lines.push(...component.render(width));
@@ -117,7 +124,12 @@ export class NativeAgentConversation implements Component {
         }
       }
     }
-    for (const key of this.#components.keys()) if (!live.has(key)) this.#components.delete(key);
+    for (const key of this.#components.keys()) {
+      if (!live.has(key)) {
+        this.#components.delete(key);
+        this.#userTexts.delete(key);
+      }
+    }
     return lines;
   }
 }

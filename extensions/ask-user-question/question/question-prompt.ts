@@ -24,6 +24,8 @@ export interface OmpQuestion {
   options: Array<{ label: string }>;
   multi?: boolean;
   recommended?: number;
+  defaultSelected?: string[];
+  allowCustom?: boolean;
   timeoutMs?: number;
 }
 
@@ -63,7 +65,7 @@ export async function askSingleQuestion(
           value: label,
           ...(question.recommended === index ? { recommended: true } : {}),
         })),
-        allowCustom: true,
+        allowCustom: question.allowCustom !== false,
         customLabel: OTHER_OPTION,
         customPlaceholder: "Type a custom response",
         ...(options.navigation?.progressText ? { progressText: options.navigation.progressText } : {}),

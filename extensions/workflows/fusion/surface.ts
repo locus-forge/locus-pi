@@ -73,8 +73,22 @@ export interface FusionSurfaceDependencies {
   runFusion?: (options: DirectFusionRunOptions) => Promise<DirectFusionRunResult>;
 }
 
+interface FusionRunLifecycle {
+  readonly activeRuns: Set<AbortController>;
+  isLive(generation: number): boolean;
+  currentGeneration(): number;
+}
+
 export function registerFusionSurface(pi: ExtensionAPI, dependencies: FusionSurfaceDependencies = {}): void {
   const runFusion = dependencies.runFusion ?? runDirectFusion;
+  const activeRuns = new Set<AbortController>();
+  let sessionGeneration = 0;
+  let sessionShutdown = false;
+  const lifecycle: FusionRunLifecycle = {
+    activeRuns,
+    isLive: (generation) => !sessionShutdown && sessionGeneration === generation,
+    currentGeneration: () => sessionGeneration,
+  };
   registerToolWithErrorResults(pi, {
     name: FUSION_TOOL_NAME,
     description:
@@ -113,11 +127,19 @@ export function registerFusionSurface(pi: ExtensionAPI, dependencies: FusionSurf
       description:
         "Usage: /fusion [status|configure|set --mode tool-free|agent --members provider/id,provider/id --judge provider/id|enable|disable|run <question>]",
       getArgumentCompletions: fusionCommandCompletions,
-      handler: (args, ctx) => handleFusionCommand(pi, ctx, getCommandText(args), runFusion),
+      handler: (args, ctx) => handleFusionCommand(pi, ctx, getCommandText(args), runFusion, lifecycle),
     },
   );
 
+  const abortActiveRuns = () => {
+    for (const controller of activeRuns) controller.abort({ kind: "session_shutdown" });
+    activeRuns.clear();
+  };
+
   pi.on("session_start", async (_event, ctx) => {
+    abortActiveRuns();
+    sessionShutdown = false;
+    sessionGeneration += 1;
     try {
       const config = await loadFusionConfig(ctx);
       const available = await availableFusionModels(ctx);
@@ -132,6 +154,12 @@ export function registerFusionSurface(pi: ExtensionAPI, dependencies: FusionSurf
       ctx.ui.notify(`Fusion remains inactive: ${errorMessage(error)}`, "warning");
     }
   });
+
+  pi.on("session_shutdown", () => {
+    sessionShutdown = true;
+    sessionGeneration += 1;
+    abortActiveRuns();
+  });
 }
 
 async function handleFusionCommand(
@@ -139,39 +167,38 @@ async function handleFusionCommand(
   ctx: ExtensionCommandContext,
   raw: string,
   runFusion: (options: DirectFusionRunOptions) => Promise<DirectFusionRunResult>,
+  lifecycle: FusionRunLifecycle,
 ): Promise<void> {
+  const generation = lifecycle.currentGeneration();
   const text = raw.trim();
   const [command = "", ...rest] = text.split(/\s+/u);
 
   try {
     const action = command === "" ? await selectFusionAction(ctx) : command.toLowerCase();
-    if (action === undefined) return;
+    if (action === undefined || !lifecycle.isLive(generation)) return;
     switch (action) {
       case "status":
-        await presentFusionStatus(pi, ctx);
-        return;
+        return await presentFusionStatus(pi, ctx);
       case "configure":
-        await configureFusionInteractively(pi, ctx);
-        return;
+        return await configureFusionInteractively(pi, ctx);
       case "set":
-        await configureFusionFromArgs(pi, ctx, rest.join(" "));
-        return;
+        return await configureFusionFromArgs(pi, ctx, rest.join(" "));
       case "enable":
-        await enableFusion(pi, ctx);
-        return;
+        return await enableFusion(pi, ctx);
       case "disable":
-        await disableFusion(pi, ctx);
-        return;
-      case "run":
-        await runFusionCommand(pi, ctx, await fusionQuestion(ctx, rest.join(" ")), runFusion);
-        return;
+        return await disableFusion(pi, ctx);
+      case "run": {
+        assertFusionCommandIdle(ctx);
+        const question = await fusionQuestion(ctx, rest.join(" "));
+        return await runFusionCommand(pi, ctx, question, runFusion, lifecycle, generation);
+      }
       default:
         throw new Error(
           "Usage: /fusion [status|configure|set --mode tool-free|agent --members provider/id,provider/id --judge provider/id|enable|disable|run <question>]",
         );
     }
   } catch (error) {
-    presentFusionBlock(ctx, `Fusion error\n${errorMessage(error)}`);
+    if (lifecycle.isLive(generation)) presentFusionBlock(ctx, `Fusion error\n${errorMessage(error)}`);
   }
 }
 
@@ -293,20 +320,61 @@ async function runFusionCommand(
   ctx: ExtensionCommandContext,
   question: string,
   runFusion: (options: DirectFusionRunOptions) => Promise<DirectFusionRunResult>,
+  lifecycle: FusionRunLifecycle,
+  generation: number,
 ): Promise<void> {
+  if (!lifecycle.isLive(generation)) return;
+  assertFusionCommandIdle(ctx);
   if (question.trim() === "") throw new Error("Usage: /fusion run <complete standalone question>");
   const config = await enabledFusionConfig(ctx);
+  if (!lifecycle.isLive(generation)) return;
+  assertFusionCommandIdle(ctx);
   const controller = new AbortController();
-  const result = await executeFusion(pi, ctx, controller.signal, () => {}, { question }, config, runFusion);
+  lifecycle.activeRuns.add(controller);
+  let result: DirectFusionRunResult;
+  try {
+    result = await executeFusion(pi, ctx, controller.signal, () => {}, { question }, config, runFusion);
+  } finally {
+    lifecycle.activeRuns.delete(controller);
+  }
+  if (controller.signal.aborted || !lifecycle.isLive(generation)) return;
   if (!result.ok || result.result === undefined)
     throw new Error(result.error ?? "Fusion failed without a final answer.");
+  const idleState = fusionIdleState(ctx);
+  if (idleState !== "idle") {
+    const reason = idleState === "busy" ? "Pi is busy streaming" : "Pi idle state could not be verified";
+    presentFusionBlock(
+      ctx,
+      `Fusion completed (result not posted because ${reason})\nrunId: ${result.runId}\nrunDir: ${result.runDir}`,
+    );
+    return;
+  }
   await pi.sendMessage?.({
     customType: "fusion-result",
     content: result.result,
     display: true,
     details: fusionResultDetails(result, config),
   });
+  if (controller.signal.aborted || !lifecycle.isLive(generation)) return;
   presentFusionBlock(ctx, `Fusion completed\nrunId: ${result.runId}\nrunDir: ${result.runDir}`);
+}
+
+function fusionIdleState(ctx: ExtensionContext): "idle" | "busy" | "unreadable" {
+  try {
+    return typeof ctx.isIdle === "function" ? (ctx.isIdle() ? "idle" : "busy") : "unreadable";
+  } catch {
+    return "unreadable";
+  }
+}
+
+function assertFusionCommandIdle(ctx: ExtensionContext): void {
+  const state = fusionIdleState(ctx);
+  if (state === "unreadable")
+    throw new Error("Fusion not started: this Pi host could not read the session idle state.");
+  if (state === "busy")
+    throw new Error(
+      "Fusion not started: Pi is busy streaming. Wait for the current response to finish, then retry /fusion run.",
+    );
 }
 
 async function fusionQuestion(ctx: ExtensionCommandContext, raw: string): Promise<string> {
@@ -332,6 +400,9 @@ async function executeFusion(
   runFusion: (options: DirectFusionRunOptions) => Promise<DirectFusionRunResult>,
 ): Promise<DirectFusionRunResult> {
   const panel = installWorkflowProgress(ctx, FUSION_PROGRESS_WIDGET_KEY, "fusion", "starting", { scope: "workflow" });
+  const disposeOnAbort = () => panel.dispose();
+  if (signal.aborted) panel.dispose();
+  else signal.addEventListener("abort", disposeOnAbort, { once: true });
   try {
     const result = await runFusion({
       pi,
@@ -344,16 +415,21 @@ async function executeFusion(
       ...(input.context === undefined ? {} : { context: { mode: "provided", text: input.context } }),
       output: input.output ?? FUSION_DEFAULT_OUTPUT,
       onEvent(line) {
+        if (signal.aborted) return;
         applyWorkflowJournalLineToAgentLiveStore(line, getProjectRoot(ctx));
         panel.push(line);
         update({ content: [{ type: "text", text: `Fusion running\nrunId: ${line.runId}` }] });
       },
     });
-    panel.finish(result);
+    if (signal.aborted) panel.dispose();
+    else panel.finish(result);
     return result;
   } catch (error) {
-    panel.finish({ ok: false, error: errorMessage(error), result: undefined, disposition: { status: "failed" } });
+    if (signal.aborted) panel.dispose();
+    else panel.finish({ ok: false, error: errorMessage(error), result: undefined, disposition: { status: "failed" } });
     throw error;
+  } finally {
+    signal.removeEventListener("abort", disposeOnAbort);
   }
 }
 

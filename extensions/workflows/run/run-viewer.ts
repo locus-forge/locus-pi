@@ -9,7 +9,14 @@ import {
   readWorkflowRunSummary,
   type WorkflowRunStatus,
 } from "../runtime/records/journal.js";
-import { loadRunEvidence, type RunEvidenceModel, type StageRow, type EvidenceRow } from "./run-evidence.js";
+import {
+  formatRunTargetLabel,
+  loadRunEvidence,
+  readValidRunTarget,
+  type RunEvidenceModel,
+  type StageRow,
+  type EvidenceRow,
+} from "./run-evidence.js";
 import type { WorkflowJournalLine } from "../runtime/workflow-runtime.js";
 import { errorMessage } from "../../_shared/host/error-text.js";
 import { clamp, clipLines, fitLine, viewerRows as sharedViewerRows } from "../../_shared/operator/viewer-geometry.js";
@@ -25,15 +32,15 @@ interface RunViewerTheme {
   fg?(color: string, text: string): string;
 }
 
+type SelectBinding = "tui.select.up" | "tui.select.down" | "tui.select.confirm" | "tui.select.cancel";
+
 interface RunViewerKeybindings {
-  matches(
-    data: string,
-    keybinding: "tui.select.up" | "tui.select.down" | "tui.select.confirm" | "tui.select.cancel",
-  ): boolean;
+  matches(data: string, keybinding: SelectBinding): boolean;
 }
 
 interface RunRow {
   runId: string;
+  targetLabel?: string;
   status: WorkflowRunStatus;
   phase: string | null;
   agents: string;
@@ -243,15 +250,9 @@ export class WorkflowRunViewer implements CustomUiComponent {
       return;
     }
     if (screen.content.kind !== "ready") return;
-    const page = Math.max(1, contentBodyHeight(this.tui) - 1);
-    if (isUp(this.keybindings, data)) this.#contentScroll -= 1;
-    else if (isDown(this.keybindings, data)) this.#contentScroll += 1;
-    else if (["pageUp", "pageup", "\x1b[5~"].includes(data)) this.#contentScroll -= page;
-    else if (["pageDown", "pagedown", "\x1b[6~"].includes(data)) this.#contentScroll += page;
-    else if (["home", "\x1b[H", "\x1b[1~"].includes(data)) this.#contentScroll = 0;
-    else if (["end", "\x1b[F", "\x1b[4~"].includes(data)) this.#contentScroll = Number.MAX_SAFE_INTEGER;
-    else return;
-    this.#contentScroll = Math.max(0, this.#contentScroll);
+    const nextScroll = nextScrollOffset(this.#contentScroll, this.keybindings, data, this.tui);
+    if (nextScroll === undefined) return;
+    this.#contentScroll = nextScroll;
     this.tui.requestRender();
   }
 
@@ -276,7 +277,7 @@ export class WorkflowRunViewer implements CustomUiComponent {
             width,
             this.#theme,
             (row) =>
-              `${row.runId} · ${this.#statusLabel(row)} · phase=${row.phase ?? "-"} · agents=${row.agents}${row.journalDiagnostics === 0 ? "" : ` · journal=corrupt(${row.journalDiagnostics})`}`,
+              `${row.runId}${row.targetLabel === undefined ? "" : ` · ${row.targetLabel}`} · ${this.#statusLabel(row)} · phase=${row.phase ?? "-"} · agents=${row.agents}${row.journalDiagnostics === 0 ? "" : ` · journal=corrupt(${row.journalDiagnostics})`}`,
           );
     return [header, ...clipLines(body, bodyHeight, width), ...footer.map((line) => fitLine(line, width))];
   }
@@ -345,17 +346,12 @@ export class WorkflowRunViewer implements CustomUiComponent {
     let body: string[];
     let position = "";
     if (screen.content.kind === "error") {
-      body = wrapPlain(screen.content.message, width);
+      body = screen.content.message.split(/\r?\n/u).flatMap((line) => wrapTextWithAnsi(line, width));
     } else {
-      const lines = screen.content.lines.flatMap((line) => wrapTextWithAnsi(line, width));
-      const maxScroll = Math.max(0, lines.length - bodyHeight);
-      this.#contentScroll = clamp(this.#contentScroll, 0, maxScroll);
-      body = lines.slice(this.#contentScroll, this.#contentScroll + bodyHeight);
-      if (lines.length > 0) {
-        const first = Math.min(lines.length, this.#contentScroll + 1);
-        const last = Math.min(lines.length, this.#contentScroll + Math.max(1, body.length));
-        position = `${first}-${last}/${lines.length} · ${screen.content.mediaType}`;
-      }
+      const scrolled = sliceScrollableLines(screen.content.lines, this.#contentScroll, bodyHeight, width);
+      this.#contentScroll = scrolled.scroll;
+      body = scrolled.body;
+      if (scrolled.position !== "") position = `${scrolled.position} · ${screen.content.mediaType}`;
     }
     const renderedFooter = footer.map((line, index) =>
       index === 0 && position !== "" ? `${line} · ${position}` : line,
@@ -404,19 +400,14 @@ export class WorkflowResultViewer implements CustomUiComponent {
     if (height === 1) return [header];
     const footer = listFooter(this.controls, height, this.cancelHint);
     const bodyHeight = Math.max(0, height - 1 - footer.length);
-    const lines = this.#lines.flatMap((line) => wrapTextWithAnsi(line, safeWidth));
-    const maxScroll = Math.max(0, lines.length - bodyHeight);
-    this.#scroll = clamp(this.#scroll, 0, maxScroll);
-    const body = lines.slice(this.#scroll, this.#scroll + bodyHeight);
-    const first = Math.min(lines.length, this.#scroll + 1);
-    const last = Math.min(lines.length, this.#scroll + Math.max(1, body.length));
-    const position = lines.length === 0 ? "" : `${first}-${last}/${lines.length}`;
+    const scrolled = sliceScrollableLines(this.#lines, this.#scroll, bodyHeight, safeWidth);
+    this.#scroll = scrolled.scroll;
     const renderedFooter = footer.map((line, index) =>
-      index === 0 && position !== "" ? `${line} · ${position}` : line,
+      index === 0 && scrolled.position !== "" ? `${line} · ${scrolled.position}` : line,
     );
     return [
       header,
-      ...clipLines(body, bodyHeight, safeWidth),
+      ...clipLines(scrolled.body, bodyHeight, safeWidth),
       ...renderedFooter.map((line) => fitLine(line, safeWidth)),
     ];
   }
@@ -428,15 +419,9 @@ export class WorkflowResultViewer implements CustomUiComponent {
       done?.();
       return;
     }
-    const page = Math.max(1, contentBodyHeight(this.tui) - 1);
-    if (isUp(this.keybindings, data)) this.#scroll -= 1;
-    else if (isDown(this.keybindings, data)) this.#scroll += 1;
-    else if (["pageUp", "pageup", "\x1b[5~"].includes(data)) this.#scroll -= page;
-    else if (["pageDown", "pagedown", "\x1b[6~"].includes(data)) this.#scroll += page;
-    else if (["home", "\x1b[H", "\x1b[1~"].includes(data)) this.#scroll = 0;
-    else if (["end", "\x1b[F", "\x1b[4~"].includes(data)) this.#scroll = Number.MAX_SAFE_INTEGER;
-    else return;
-    this.#scroll = Math.max(0, this.#scroll);
+    const nextScroll = nextScrollOffset(this.#scroll, this.keybindings, data, this.tui);
+    if (nextScroll === undefined) return;
+    this.#scroll = nextScroll;
     this.tui.requestRender();
   }
 
@@ -450,8 +435,10 @@ export class WorkflowResultViewer implements CustomUiComponent {
 function runRow(projectRoot: string, runId: string, runDir: string): RunRow {
   const summary = readWorkflowRunSummary(projectRoot, runId, runDir);
   const journal = readWorkflowRunJournalState(projectRoot, runId, runDir);
+  const targetLabel = formatRunTargetLabel(readValidRunTarget(projectRoot, runId, runDir), projectRoot, 36);
   return {
     runId,
+    ...(targetLabel === undefined ? {} : { targetLabel }),
     status: summary.status,
     phase: summary.phase,
     agents: `${summary.agentsEnded}/${summary.agentsStarted}`,
@@ -503,35 +490,30 @@ function loadEvidenceContent(projectRoot: string, runId: string, evidence: Evide
 }
 
 function sameArtifactRecord(left: WorkflowArtifactRecord, right: WorkflowArtifactRecord): boolean {
-  return (
-    left.runId === right.runId &&
-    left.artifactId === right.artifactId &&
-    left.name === right.name &&
-    left.sha256 === right.sha256 &&
-    left.kind === right.kind &&
-    left.mediaType === right.mediaType &&
-    left.size === right.size &&
-    left.relativePath === right.relativePath &&
-    left.provenance === right.provenance &&
-    left.createdAt === right.createdAt &&
-    left.callId === right.callId &&
-    left.toolCallId === right.toolCallId &&
-    left.sequence === right.sequence &&
-    left.stage === right.stage &&
-    left.childSessionId === right.childSessionId &&
-    sameArtifactRef(left.source, right.source) &&
-    left.replaySourceRunId === right.replaySourceRunId
-  );
+  const fields = [
+    "runId",
+    "artifactId",
+    "name",
+    "sha256",
+    "kind",
+    "mediaType",
+    "size",
+    "relativePath",
+    "provenance",
+    "createdAt",
+    "callId",
+    "toolCallId",
+    "sequence",
+    "stage",
+    "childSessionId",
+    "replaySourceRunId",
+  ] as const;
+  return fields.every((field) => left[field] === right[field]) && sameArtifactRef(left.source, right.source);
 }
 
 function sameArtifactRef(left: WorkflowArtifactRecord["source"], right: WorkflowArtifactRecord["source"]): boolean {
   if (left === undefined || right === undefined) return left === right;
-  return (
-    left.runId === right.runId &&
-    left.artifactId === right.artifactId &&
-    left.name === right.name &&
-    left.sha256 === right.sha256
-  );
+  return (["runId", "artifactId", "name", "sha256"] as const).every((field) => left[field] === right[field]);
 }
 
 function formatJsonEvidence(text: string, ndjson: boolean): string {
@@ -575,7 +557,7 @@ function selectableWindow<T>(
   label: (value: T) => string,
 ): string[] {
   if (height <= 0) return [];
-  const start = windowStart(selected, values.length, height);
+  const start = values.length <= height ? 0 : clamp(selected - Math.floor(height / 2), 0, values.length - height);
   return values.slice(start, start + height).map((value, offset) => {
     const active = start + offset === selected;
     return style(theme, active ? "accent" : "text", fitLine(`${active ? ">" : " "} ${label(value)}`, width));
@@ -598,21 +580,35 @@ function viewerRows(tui: CustomUiTui): number {
   });
 }
 
-function contentBodyHeight(tui: CustomUiTui): number {
-  return Math.max(0, viewerRows(tui) - 1 - VIEWER_FOOTER_ROWS);
+function nextScrollOffset(current: number, keybindings: unknown, data: string, tui: CustomUiTui): number | undefined {
+  const page = Math.max(1, Math.max(0, viewerRows(tui) - 1 - VIEWER_FOOTER_ROWS) - 1);
+  if (isUp(keybindings, data)) return Math.max(0, current - 1);
+  if (isDown(keybindings, data)) return current + 1;
+  if (["pageUp", "pageup", "\x1b[5~"].includes(data)) return Math.max(0, current - page);
+  if (["pageDown", "pagedown", "\x1b[6~"].includes(data)) return current + page;
+  if (["home", "\x1b[H", "\x1b[1~"].includes(data)) return 0;
+  if (["end", "\x1b[F", "\x1b[4~"].includes(data)) return Number.MAX_SAFE_INTEGER;
+  return undefined;
+}
+
+function sliceScrollableLines(
+  rawLines: readonly string[],
+  scroll: number,
+  bodyHeight: number,
+  width: number,
+): { scroll: number; body: string[]; position: string } {
+  const lines = rawLines.flatMap((line) => wrapTextWithAnsi(line, width));
+  const clamped = clamp(scroll, 0, Math.max(0, lines.length - bodyHeight));
+  const body = lines.slice(clamped, clamped + bodyHeight);
+  const position =
+    lines.length === 0
+      ? ""
+      : `${Math.min(lines.length, clamped + 1)}-${Math.min(lines.length, clamped + Math.max(1, body.length))}/${lines.length}`;
+  return { scroll: clamped, body, position };
 }
 
 function normalizeWidth(width: number): number {
   return Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1;
-}
-
-function wrapPlain(value: string, width: number): string[] {
-  return value.split(/\r?\n/u).flatMap((line) => wrapTextWithAnsi(line, width));
-}
-
-function windowStart(selected: number, total: number, limit: number): number {
-  if (limit <= 0 || total <= limit) return 0;
-  return clamp(selected - Math.floor(limit / 2), 0, total - limit);
 }
 
 function cycleIndex(index: number, delta: number, total: number): number {
@@ -638,14 +634,14 @@ function isCancel(keybindings: unknown, data: string): boolean {
 function matchesInput(
   keybindings: unknown,
   data: string,
-  binding: "tui.select.up" | "tui.select.down" | "tui.select.confirm" | "tui.select.cancel",
+  binding: SelectBinding,
   fallbacks: readonly string[],
 ): boolean {
-  return isKeybindings(keybindings) ? keybindings.matches(data, binding) : fallbacks.includes(data);
-}
-
-function isKeybindings(value: unknown): value is RunViewerKeybindings {
-  return typeof value === "object" && value !== null && typeof (value as { matches?: unknown }).matches === "function";
+  return typeof keybindings === "object" &&
+    keybindings !== null &&
+    typeof (keybindings as { matches?: unknown }).matches === "function"
+    ? (keybindings as RunViewerKeybindings).matches(data, binding)
+    : fallbacks.includes(data);
 }
 
 function asTheme(value: unknown): RunViewerTheme {

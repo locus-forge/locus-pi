@@ -325,6 +325,7 @@ export function createWorkflowAgentOutput(deps: WorkflowAgentOutputDeps): Workfl
       contract,
       deps.structuredSourceIdentity,
       deps.structuredReplayHostVersion,
+      opts.label === undefined ? undefined : deps.structuredSourceIdentity?.prefixIdentities?.get(opts.label),
     );
     const outcome = await runAgentAttempt(prompt, {
       ...opts,

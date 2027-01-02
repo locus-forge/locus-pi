@@ -447,7 +447,7 @@ class AgentLiveStore {
       // A completed workflow slot round is replaced, not a hidden second live agent.
       // Persisted journals remain untouched; active previous executions are never cancelled here.
       void this.#sessions.exit(previousExecution).catch((error) => {
-        const current = this.rows.get(id);
+        const current = this.#executionAuthorities.get(id) === previousExecution ? this.rows.get(id) : undefined;
         if (current !== undefined)
           this.patch(id, { errors: [...current.errors, `Previous agent exit failed: ${String(error)}`] });
       });

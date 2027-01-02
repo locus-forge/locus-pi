@@ -2,10 +2,10 @@
 title: Workflow source contract
 type: guide
 status: active
-updated: "2026-12-30T21:45:48Z"
-source_commit: "a3368629e591"
+updated: "2027-01-02T03:01:05Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "changes=XL files=31"
+context: "changes=XL files=50"
 description: "Checked workflow source, decision fields and opaque agent explanations."
 ---
 
@@ -398,8 +398,8 @@ for arbitrary helper aliases. The [DSL examples](dsl.md#agent) are checked in bo
 Source acceptance and replay coverage remain separate. Structured array `.map()`
 closures can be covered when their source, schema and awaited receiver are proven.
 Generalized numeric-loop replay remains conservatively unproven; an accepted bounded
-source loop does not by itself promise structured replay. The existing full source/schema/input
-identity and v3 observer receipt checks still apply; see [structured replay](agent-results.md#structured-results-v4).
+source loop does not by itself promise structured replay. Source or proven prefix identity, schema, input
+and v3 observer receipt checks still apply. See [structured replay](agent-results.md#structured-results-v4).
 
 ### Output acceptance is not semantic continuation
 
@@ -533,9 +533,9 @@ are refused without evaluating their expressions. Opaque metadata construction
 retains trusted legacy import semantics: its import effects can run, but a loaded
 `dataflow-v1` profile without checked static admission is refused before the entry
 or any child work. This boundary applies to both roots and saved children.
-Resume refuses any
-source-byte change, including helper, comment, profile edits or profile removal;
-it checks both recorded and current snapshots against their persisted identities.
+Resume verifies both snapshots. Keep unique literal agent labels and an acyclic
+helper graph to [reuse a proven prefix](replay.md#continuing-a-repaired-workflow)
+after edits. Profile removal or a switch to another profile blocks resume.
 A valid fresh source can still have unproven callable coverage (for example,
 dynamic indexed access); its resume refuses before workflow effects or child work.
 The exact examples below pass both checks. Existing input, route and committed

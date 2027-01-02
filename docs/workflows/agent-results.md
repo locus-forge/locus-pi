@@ -2,10 +2,10 @@
 title: Agent results and output acceptance
 type: guide
 status: active
-updated: "2026-12-30T21:45:48Z"
-source_commit: "a3368629e591"
+updated: "2027-01-02T03:01:03Z"
+source_commit: "44b668a4f4b6"
 update_event: "user_request"
-context: "changes=XL files=31"
+context: "changes=XL files=50"
 description: "Exact text, choices with optional public explanations, and immutable structured results."
 ---
 
@@ -237,8 +237,8 @@ It cannot combine with choice, fallback or report mode. `output`, `returnVia` an
 `handoffs` remain removed aliases. Choice v3 has its own replay policy revision.
 
 **Host boundary.** V4 uses the existing Pi coding-agent SDK `openai-codex` Responses
-route, with Pi **>=1.0.0 and actual raw/admission/tool/cancellation capabilities**.
-Other routes and older hosts fail `output-contract-unavailable` before prompt.
+route, with Pi **>=1.8.0 and actual raw/admission/tool/cancellation capabilities**.
+Other routes and hosts missing those capabilities fail with `output-contract-unavailable` before the prompt.
 Version alone is insufficient: callbacks must be installable and chainable, active-tool
 restriction must round-trip, and raw call identity/final arguments/terminal status must
 remain observable. This route is
@@ -326,7 +326,7 @@ No new global turn/tool/time defaults or durable restart clock is introduced; om
 axes remain unbounded. A new explicit run receives a new ledger and preserves earlier evidence.
 
 **Replay.** Only a committed v4 receipt replays: exact contract/dialect/schema digest,
-observer revision (`codex-responses-v3`), full source and caller-input identities, applied allowances, spent
+observer revision (`codex-responses-v3`), full source or [proven prefix](replay.md#continuing-a-repaired-workflow) and caller-input identities, applied allowances, spent
 counters, completed raw turn/call provenance, and schema validation outcome must
 agree. Changed closure source or caller inputs refuses reuse. Uncovered
 external callbacks/imports or non-replayable source cannot resume v4. The runner uses

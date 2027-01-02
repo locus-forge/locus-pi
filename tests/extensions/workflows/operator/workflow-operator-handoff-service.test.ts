@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,13 +19,18 @@ import {
   type WorkflowOperatorHandoffEnvelope,
 } from "../../../../extensions/workflows/runtime/outcome/handoff.js";
 import { runWorkflowScript } from "../../../../extensions/workflows/runtime/workflow-runner.js";
-import { ensureWorkflowRunDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
-import { workflowRunRuntimeDir } from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
+import {
+  ensureWorkflowRunDir,
+  workflowRunRuntimeDir,
+} from "../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import { workflowResultFile } from "../../../../extensions/workflows/runtime/records/result.js";
 import { workflowLaunchBindingFile } from "../../../../extensions/workflows/runtime/scripts/launch-binding.js";
 import { WorkflowOperatorHandoffController } from "../../../../extensions/workflows/operator/operator-handoff-controller.js";
 import { createWorkflowOperatorHandoffService } from "../../../../extensions/workflows/operator/operator-handoff-service.js";
-import type { WorkflowCommandLaunchResult } from "../../../../extensions/workflows/launch/workflow-command-launcher.js";
+import type {
+  WorkflowCommandLaunchRequest,
+  WorkflowCommandLaunchResult,
+} from "../../../../extensions/workflows/launch/workflow-command-launcher.js";
 import { writeNativeHandoffRun } from "../../../fixtures/workflow-persisted-run.js";
 import { createHarness } from "../../../test-harness.js";
 
@@ -25,6 +39,12 @@ const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+
+function firstActionable(service: ReturnType<typeof createWorkflowOperatorHandoffService>, root: string) {
+  const item = service.scan(root).find((entry) => entry.status === "actionable");
+  if (item?.status !== "actionable") throw new Error("expected actionable handoff");
+  return item;
+}
 
 function projectWithHandoff(
   runId: string,
@@ -64,31 +84,14 @@ describe("workflow operator handoff service", () => {
     mkdirSync(path.join(root, ".locus-pi", "workflows", "test-question"), { recursive: true });
     writeFileSync(
       path.join(root, ".locus-pi", "workflows", "test-question", "answer.workflow.mjs"),
-      `export default (dsl) => {
-  const blocker = dsl.publishArtifact("planning-blocker.md", "# Planning Blocker\\n\\n## Question\\nWhich queue should own retries?\\n");
-  dsl.awaitOperator({
-    reason: "planning blocker",
-    operatorHandoff: {
-      title: "Resolve planning blocker",
-      questions: [{
-        kind: "select",
-        id: "planning-decision",
-        prompt: "Choose how planning should proceed.",
-        detailArtifactRef: blocker,
-        options: [
-          { label: "Use the safest assumption" },
-          { label: "Keep an explicit prerequisite" },
-          { label: "Reduce to evidenced scope" }
-        ],
-        recommended: "Use the safest assumption",
-        allowCustom: true
-      }],
-      continuationArtifactRefs: [blocker]
-    }
-  });
-  return "blocked";
-};
-`,
+      `export default (dsl) => {\n` +
+        `  const blocker = dsl.publishArtifact("planning-blocker.md", "# Planning Blocker\\n\\n## Question\\nWhich queue should own retries?\\n");\n` +
+        `  dsl.awaitOperator({ reason: "planning blocker", operatorHandoff: {\n` +
+        `    title: "Resolve planning blocker", continuationArtifactRefs: [blocker],\n` +
+        `    questions: [{ kind: "select", id: "planning-decision", prompt: "Choose how planning should proceed.", detailArtifactRef: blocker,\n` +
+        `      options: [{ label: "Use the safest assumption" }, { label: "Keep an explicit prerequisite" }, { label: "Reduce to evidenced scope" }],\n` +
+        `      recommended: "Use the safest assumption", allowCustom: true }]\n` +
+        `  }});\n  return "blocked";\n};\n`,
       "utf8",
     );
     const sourceHarness = createHarness(root);
@@ -136,8 +139,7 @@ describe("workflow operator handoff service", () => {
       const runId = `20260725-140101-${label}`;
       const root = projectWithHandoff(runId);
       const service = createWorkflowOperatorHandoffService({ launch: vi.fn() });
-      const initial = service.scan(root).find((entry) => entry.status === "actionable");
-      if (initial?.status !== "actionable") throw new Error("expected actionable handoff");
+      const initial = firstActionable(service, root);
       corruptPhysicalWorkspaceMetadata(root, runId, metadata);
 
       expect(service.scan(root)).toEqual([
@@ -218,8 +220,7 @@ describe("workflow operator handoff service", () => {
     expect(source.ok, source.error).toBe(true);
     const launch = vi.fn();
     const service = createWorkflowOperatorHandoffService({ launch });
-    const initial = service.scan(root).find((entry) => entry.status === "actionable");
-    if (initial?.status !== "actionable") throw new Error("expected actionable owner handoff");
+    const initial = firstActionable(service, root);
     const bindingPath = workflowLaunchBindingFile(source.runDir);
     unlinkSync(bindingPath);
     expect(service.scan(root)).toEqual([
@@ -242,8 +243,7 @@ describe("workflow operator handoff service", () => {
       const root = projectWithHandoff(runId);
       const launch = vi.fn();
       const service = createWorkflowOperatorHandoffService({ launch });
-      const initial = service.scan(root).find((entry) => entry.status === "actionable");
-      if (initial?.status !== "actionable") throw new Error("Expected current-format actionable handoff");
+      const initial = firstActionable(service, root);
       const runDir = path.join(root, ".locus-pi", "runs", runId);
       const bindingPath = workflowLaunchBindingFile(runDir);
       const resultPath = workflowResultFile(runDir);
@@ -307,11 +307,8 @@ describe("workflow operator handoff service", () => {
     const root = projectWithHandoff(runId);
     const launch = vi.fn(() => launchResult);
     const service = createWorkflowOperatorHandoffService({ launch });
-    const item = service.scan(root).find((entry) => entry.status === "actionable");
-    if (item?.status !== "actionable") throw new Error("expected actionable handoff");
-    const harness = createHarness(root);
-
-    await expect(service.launch(item.handoff, "Current changes", harness.ctx)).resolves.toMatchObject({
+    const item = firstActionable(service, root);
+    await expect(service.launch(item.handoff, "Current changes", createHarness(root).ctx)).resolves.toMatchObject({
       status: expectedStatus,
     });
     expect(readWorkflowHandoffClaim(root, item.handoff.value)).toEqual({ status: "absent" });
@@ -324,11 +321,8 @@ describe("workflow operator handoff service", () => {
       throw new Error("launcher exploded");
     });
     const service = createWorkflowOperatorHandoffService({ launch });
-    const item = service.scan(root).find((entry) => entry.status === "actionable");
-    if (item?.status !== "actionable") throw new Error("expected actionable handoff");
-    const harness = createHarness(root);
-
-    await expect(service.launch(item.handoff, "Current changes", harness.ctx)).resolves.toEqual({
+    const item = firstActionable(service, root);
+    await expect(service.launch(item.handoff, "Current changes", createHarness(root).ctx)).resolves.toEqual({
       status: "failed",
       message: "Workflow continuation launch failed before start: launcher exploded",
     });
@@ -348,11 +342,8 @@ describe("workflow operator handoff service", () => {
       throw new Error("launcher exploded");
     });
     const service = createWorkflowOperatorHandoffService({ launch });
-    const item = service.scan(root).find((entry) => entry.status === "actionable");
-    if (item?.status !== "actionable") throw new Error("expected actionable handoff");
-    const harness = createHarness(root);
-
-    await expect(service.launch(item.handoff, "Current changes", harness.ctx)).resolves.toEqual({
+    const item = firstActionable(service, root);
+    await expect(service.launch(item.handoff, "Current changes", createHarness(root).ctx)).resolves.toEqual({
       status: "failed",
       message:
         "Workflow continuation launch failed before start: launcher exploded Its unbound claim could not be released: Workflow handoff claim transition is active.",
@@ -398,16 +389,13 @@ describe("workflow operator handoff service", () => {
     const root = projectWithHandoff(runId);
     const launch = vi.fn(() => ({ status: "started" as const }));
     const service = createWorkflowOperatorHandoffService({ launch });
-    const item = service.scan(root).find((entry) => entry.status === "actionable");
-    if (item?.status !== "actionable") throw new Error("expected actionable handoff");
+    const item = firstActionable(service, root);
     writeFileSync(
       path.join(root, ".locus-pi", "workflows", "alpha.workflow.mjs"),
       'export const meta={name:"alpha",description:"Changed"}; export default async()=>({ok:false});\n',
       "utf8",
     );
-    const harness = createHarness(root);
-
-    await expect(service.launch(item.handoff, "Current changes", harness.ctx)).resolves.toMatchObject({
+    await expect(service.launch(item.handoff, "Current changes", createHarness(root).ctx)).resolves.toMatchObject({
       status: "invalid",
       message: expect.stringContaining("script identity has changed"),
     });
@@ -460,5 +448,46 @@ describe("workflow operator handoff service", () => {
         }),
       }),
     );
+  });
+
+  it("resolves a scriptPath handoff inside a symlinked project root with a relative scriptRef and rejects escapes", async () => {
+    const parent = realpathSync(mkdtempSync(path.join(tmpdir(), "workflow-handoff-symlink-root-")));
+    roots.push(parent);
+    const realProj = path.join(parent, "real-project");
+    const linkProj = path.join(parent, "linked-project");
+    mkdirSync(realProj, { recursive: true });
+    symlinkSync(realProj, linkProj);
+    writeNativeHandoffRun(linkProj, "20260725-144200-symlink-script-path", "scriptPath");
+
+    const launch = vi.fn((_request: WorkflowCommandLaunchRequest) => ({ status: "started" as const }));
+    const service = createWorkflowOperatorHandoffService({ launch });
+    const item = firstActionable(service, linkProj);
+    const harness = createHarness(linkProj);
+
+    await expect(service.launch(item.handoff, "Current changes", harness.ctx)).resolves.toEqual({ status: "started" });
+    const launchArgs = launch.mock.calls[0]?.[0];
+    expect(launchArgs).toMatchObject({
+      scriptRef: "entry.workflow.mjs",
+      target: { kind: "scriptPath", ref: "entry.workflow.mjs" },
+      operatorHandoffWorkspaceReuse: { relativePath: "handoff-workspace" },
+    });
+    expect(path.isAbsolute(launchArgs!.scriptRef)).toBe(false);
+
+    const externalScript = path.join(parent, "outside.workflow.mjs");
+    writeFileSync(externalScript, "export default async () => ({ ok: true });\n", "utf8");
+    const escaped = {
+      ...item.handoff,
+      value: { ...item.handoff.value, target: { ...item.handoff.value.target, ref: externalScript } },
+    };
+    launch.mockClear();
+    await expect(service.launch(escaped, "Current changes", harness.ctx)).resolves.toMatchObject({
+      status: "invalid",
+      message: expect.stringContaining("escapes project root"),
+    });
+    unlinkSync(path.join(realProj, "entry.workflow.mjs"));
+    await expect(service.launch(item.handoff, "Current changes", harness.ctx)).resolves.toMatchObject({
+      status: "invalid",
+    });
+    expect(launch).not.toHaveBeenCalled();
   });
 });

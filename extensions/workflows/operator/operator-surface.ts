@@ -109,11 +109,36 @@ export function setWorkflowEventStatus(ctx: ExtensionContext, line: WorkflowJour
   });
 }
 
+export function clearWorkflowHandoffNotice(ctx: ExtensionContext, runId: string): void {
+  const key = `workflow.handoff.${runId}`;
+  const clear = prepareOperatorStatusClear(ctx, key);
+  if (!clear) return;
+  clear();
+  setCommandWidget(ctx, key, undefined);
+}
+
 export function presentWorkflowHandoffPumpResult(ctx: ExtensionContext, result: WorkflowHandoffPumpResult): void {
   switch (result.status) {
     case "none":
-    case "started":
       return;
+    case "started":
+      clearWorkflowHandoffNotice(ctx, result.sourceRunId);
+      return;
+    case "postponed": {
+      const key = `workflow.handoff.${result.runId}`;
+      const label = `◐ awaiting operator · #${shortWorkflowRunId(result.runId)}`;
+      setOperatorStatus(ctx, { id: key, lane: "blocking", priority: 75, wide: label, compact: label, narrow: label });
+      setOperatorWidget(ctx, key, {
+        type: "VIEW",
+        subject: "Workflow handoff",
+        primary: label,
+        body: [
+          `Answer: /workflows continue ${result.runId}`,
+          `Decline / Stop waiting: /workflows continue ${result.runId} --decline`,
+        ],
+      });
+      return;
+    }
     case "busy":
       setOperatorWidget(
         ctx,
@@ -130,7 +155,7 @@ export function presentWorkflowHandoffPumpResult(ctx: ExtensionContext, result: 
         "workflows",
         workflowWarningBlock(
           `Workflow ${result.runId} needs an answer, but this Pi mode cannot open an interactive question.`,
-          `Use: /workflows continue ${result.runId} --answer <text>`,
+          `Use: /workflows continue ${result.runId} --answer <text> or --decline`,
         ),
       );
       return;
@@ -153,7 +178,7 @@ export function presentWorkflowHandoffPumpResult(ctx: ExtensionContext, result: 
         subject: "Workflow handoff",
         primary: `Run ${result.runId} still awaits an operator answer; its previous continuation failed.`,
         metadata: ["The question is not reopened automatically after a failed continuation."],
-        controls: [`Reopen: /workflows continue ${result.runId} --answer <text>`],
+        controls: [`Reopen: /workflows continue ${result.runId} --answer <text> or --decline`],
       });
       return;
     case "invalid":
