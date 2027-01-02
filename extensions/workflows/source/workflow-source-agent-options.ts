@@ -13,8 +13,54 @@ import {
   standardCallArguments,
   standardDslBindings,
 } from "./workflow-source-bindings.js";
-import { staticObjectKey, staticStringValue, unwrapParentheses } from "./workflow-source-literals.js";
+import {
+  readWorkflowLiteralData,
+  staticObjectKey,
+  staticStringValue,
+  unwrapParentheses,
+} from "./workflow-source-literals.js";
 import type { WorkflowSourceDiagnosticSink } from "./workflow-source-diagnostics.js";
+
+/** Compatibility source can supply computed values. Only diagnose known primitives here. */
+function staticPrimitive(node: SgNode | null | undefined): unknown {
+  const value = unwrapParentheses(node ?? undefined);
+  if (!value) return;
+  if (value.kind() === "unary_expression") {
+    if (
+      value.field("operator")?.text() !== "-" ||
+      unwrapParentheses(value.field("argument") ?? undefined)?.kind() !== "number"
+    )
+      return;
+  } else if (!["number", "string", "true", "false", "null"].includes(String(value.kind()))) return;
+  return readWorkflowLiteralData(value);
+}
+
+function validateStaticWait(
+  options: SgNode,
+  pairs: SgNode[],
+  wait: SgNode,
+  errors: WorkflowSourceDiagnosticSink,
+): void {
+  try {
+    const timeout = staticPrimitive(wait.field("value"));
+    if (timeout === undefined) return;
+    const ask = pairs.filter((pair) => staticObjectKey(pair.field("key")) === "ask").at(-1);
+    const maySupplyAsk = options
+      .children()
+      .some(
+        (node) =>
+          node.kind() === "spread_element" ||
+          (node.kind() === "shorthand_property_identifier" && node.text() === "ask"),
+      );
+    const askValue = ask && staticPrimitive(ask.field("value"));
+    validateOperatorWaitTimeout(
+      timeout,
+      maySupplyAsk || (ask !== undefined && (askValue === undefined || askValue === true)),
+    );
+  } catch (error) {
+    errors.add(error instanceof Error ? error.message : String(error), wait);
+  }
+}
 
 export function validateStandardAgentOptions(
   root: SgNode,
@@ -27,19 +73,8 @@ export function validateStandardAgentOptions(
     if (callee === undefined || directStandardDslCall(callee, dslBindings) !== "agent") continue;
     const options = unwrapParentheses(standardCallArguments(call)[1]);
     const pairs = options?.children().filter((child) => child.kind() === "pair") ?? [];
-    const wait = pairs.find((pair) => staticObjectKey(pair.field("key")) === "operatorWaitTimeoutMs");
-    if (wait) {
-      const ask = pairs.filter((pair) => staticObjectKey(pair.field("key")) === "ask").at(-1);
-      const value = unwrapParentheses(wait.field("value") ?? undefined);
-      try {
-        validateOperatorWaitTimeout(
-          value?.kind() === "number" ? Number(value.text().replaceAll("_", "")) : undefined,
-          unwrapParentheses(ask?.field("value") ?? undefined)?.kind() === "true",
-        );
-      } catch (error) {
-        errors.add(error instanceof Error ? error.message : String(error), wait);
-      }
-    }
+    const wait = pairs.filter((pair) => staticObjectKey(pair.field("key")) === "operatorWaitTimeoutMs").at(-1);
+    if (wait && options) validateStaticWait(options, pairs, wait, errors);
     const results = pairs.filter((pair) => staticObjectKey(pair.field("key")) === "result");
     const result = results[0];
     const projection = staticStringValue(unwrapParentheses(result?.field("value") ?? undefined));

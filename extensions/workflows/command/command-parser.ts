@@ -309,7 +309,7 @@ export function parseContinueCommand(text: string): ParsedContinueCommand | null
   if (tail === "") return { runId };
   if (tail === "--decline") return { runId, decline: true };
   if (tail === "--answer") return { runId, missingAnswer: true };
-  if (!tail.startsWith("--answer ") || /\s--\S+/.test(tail)) return { runId, invalidOptions: true };
+  if (!tail.startsWith("--answer ") || /\s--decline(?:\s|$)/.test(tail)) return { runId, invalidOptions: true };
   const answer = tail.slice("--answer ".length).trim();
   return answer === "" ? { runId, missingAnswer: true } : { runId, answer };
 }

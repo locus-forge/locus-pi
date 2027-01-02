@@ -370,7 +370,7 @@ function normalizeSpec(spec: OperatorQuestionSpec): NormalizedOperatorQuestionSp
   const question = spec.question.trim();
   if (question === "") throw new TypeError("Operator question must not be empty.");
   const allowCustom = spec.allowCustom !== false;
-  const customLabel = spec.options.length === 0 ? "Type response" : spec.customLabel?.trim() || DEFAULT_CUSTOM_LABEL;
+  const customLabel = spec.customLabel?.trim() || (spec.options.length === 0 ? "Type response" : DEFAULT_CUSTOM_LABEL);
   const declineLabel = spec.declineLabel?.trim() || "Decline / Stop waiting";
   const detailText = spec.detailText?.trim();
   if (spec.options.length === 0 && !allowCustom) {

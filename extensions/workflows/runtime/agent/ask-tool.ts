@@ -131,11 +131,35 @@ const WORKFLOW_ASK_PARAMETERS: Record<string, unknown> = {
 /** One FIFO for the whole host process: the inline editor slot holds a single
  *  interaction, so concurrent asking children wait here instead of evicting
  *  each other's questions. */
-let liveAskQueueTail: Promise<unknown> = Promise.resolve();
-function enqueueLiveAsk<T>(job: () => Promise<T>): Promise<T> {
-  const next = liveAskQueueTail.then(job, job);
-  liveAskQueueTail = next.catch(() => undefined);
-  return next;
+let liveAskQueueTail: Promise<void> = Promise.resolve();
+async function enqueueLiveAsk(
+  signal: AbortSignal,
+  job: () => Promise<ReadOnlyAgentToolResult>,
+): Promise<ReadOnlyAgentToolResult> {
+  const previous = liveAskQueueTail;
+  let release!: () => void;
+  liveAskQueueTail = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let onAbort!: () => void;
+  const aborted = new Promise<void>((resolve) => {
+    onAbort = resolve;
+  });
+  if (!signal.aborted) {
+    signal.addEventListener("abort", onAbort, { once: true });
+    await Promise.race([previous, aborted]);
+    signal.removeEventListener("abort", onAbort);
+  }
+  if (signal.aborted) {
+    // Release this caller now, but keep later waiters behind the current holder.
+    void previous.then(release, release);
+    return errorText("Operator wait aborted.");
+  }
+  try {
+    return await job();
+  } finally {
+    release();
+  }
 }
 
 export function createWorkflowAskTool(deps: WorkflowAskToolDeps): ReadOnlyAgentCustomTool {
@@ -156,7 +180,8 @@ export function createWorkflowAskTool(deps: WorkflowAskToolDeps): ReadOnlyAgentC
       }
       deps.onWaitStart();
       try {
-        return await (deps.enqueue ?? enqueueLiveAsk)(() => walkQuestions(deps, toolCallId, parsed.questions, signal));
+        const job = () => walkQuestions(deps, toolCallId, parsed.questions, signal);
+        return await (deps.enqueue ? deps.enqueue(job) : enqueueLiveAsk(signal, job));
       } finally {
         deps.onWaitEnd();
       }

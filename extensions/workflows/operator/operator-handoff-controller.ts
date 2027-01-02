@@ -167,7 +167,6 @@ export class WorkflowOperatorHandoffController {
     if (options.decline && (!options.runId || options.answer !== undefined)) {
       return { status: "invalid", message: "--decline requires a run id and cannot be combined with --answer." };
     }
-    if (options.runId !== undefined) this.#postponedRuns.delete(options.runId);
     const projectRoot = getProjectRoot(ctx);
     const scan = inScopeScan(orderedScan(this.#ports.scan(projectRoot)), options.originRunIds);
     const actionableItems = scan.flatMap((item) => (item.status === "actionable" ? [item] : []));

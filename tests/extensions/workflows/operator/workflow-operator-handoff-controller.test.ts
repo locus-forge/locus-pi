@@ -459,3 +459,25 @@ function inertComponent(): CustomUiComponent {
     invalidate() {},
   };
 }
+
+it("leaves a run postponed when an explicit attempt is invalid, unavailable or busy", async () => {
+  const item = handoff("pending");
+  const queue = new WorkflowOperatorHandoffController({
+    scan: () => [{ status: "actionable", handoff: item }],
+    read: () => item,
+    launch: async () => ({ status: "busy", message: "busy" }),
+  });
+  const h = createHarness();
+  const originRunIds = new Set([item.runId]);
+  h.customInputQueue.push("\x1b");
+  expect(await queue.pump(h.ctx, { originRunIds })).toMatchObject({ status: "postponed" });
+  const { runId } = item;
+  expect(await queue.pump(h.ctx, { runId, answer: " " })).toMatchObject({ status: "invalid" });
+  expect(await queue.pump(h.ctx, { originRunIds })).toEqual({ status: "none" });
+  const headless = createHarness(process.cwd(), { mode: "json" });
+  expect(await queue.pump(headless.ctx, { runId })).toMatchObject({ status: "unavailable" });
+  expect(await queue.pump(h.ctx, { originRunIds })).toEqual({ status: "none" });
+  expect(await queue.pump(h.ctx, { runId, decline: true })).toEqual({ status: "busy" });
+  expect(await queue.pump(h.ctx, { originRunIds })).toEqual({ status: "none" });
+  expect(h.customComponents).toHaveLength(1);
+});

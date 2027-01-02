@@ -144,3 +144,23 @@ it("preserves remaining active milliseconds across timer slices and repeated pau
     vi.useRealTimers();
   }
 });
+
+it.each([
+  ["const WAIT_MS = 60_000;", "ask:true, operatorWaitTimeoutMs:WAIT_MS"],
+  ["const askOpts={ask:true};", "...askOpts,operatorWaitTimeoutMs:60_000"],
+  ["const ask=true;", "ask,operatorWaitTimeoutMs:60_000"],
+  ["const ask=true;", "ask:ask,operatorWaitTimeoutMs:60_000"],
+  ["const operatorWaitTimeoutMs=500;", "ask:true,operatorWaitTimeoutMs"],
+  ["", "ask:true,operatorWaitTimeoutMs:undefined"],
+  ["", "ask:true,operatorWaitTimeoutMs:-1,operatorWaitTimeoutMs:60_000"],
+])("defers compatible operator options to runtime: %s %s", (declaration, fields) => {
+  const script = `export const meta={profile:"standard"};export default async function run({agent}){${declaration} return agent("ask",{${fields}});}`;
+  expect(checkWorkflowSourceText(script, "compatibility").filter((item) => item.severity === "error")).toEqual([]);
+});
+
+it.each(["0", "-100", "null", "false", '"500"'])("rejects a literal wait of %s", (value) => {
+  const script = `export const meta={profile:"standard"};export default async function run({agent}){return agent("ask",{ask:true,operatorWaitTimeoutMs:${value}});}`;
+  expect(JSON.stringify(checkWorkflowSourceText(script, "compatibility"))).toContain(
+    "operatorWaitTimeoutMs must be a positive safe integer",
+  );
+});

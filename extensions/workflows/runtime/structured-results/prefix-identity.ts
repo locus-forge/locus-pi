@@ -19,6 +19,26 @@ function isAgentCall(call: SgNode): boolean {
   return (callee?.field("property") ?? callee)?.text() === "agent";
 }
 
+/** Only direct owners establish that a callback runs in its declaration statement. */
+function immediateCallback(root: SgNode, callback: SgNode): boolean {
+  const parent = callback.parent();
+  const list = parent?.kind() === "array" ? parent : undefined;
+  const args = list ? list.parent() : parent;
+  const call = args?.parent();
+  if (args?.kind() !== "arguments" || call?.kind() !== "call_expression") return false;
+  const method = ownedStandardDslCall(root, call);
+  const values = standardCallArguments(call);
+  if (list) return method === "parallel" && values[0]?.id() === list.id();
+  if (method === "pipeline") return values.slice(1).some((value) => value.id() === callback.id());
+  if (values[0]?.id() !== callback.id()) return false;
+  const callee = unwrapParentheses(callCallee(call));
+  return (
+    method === "workflow" ||
+    method === "parallel" ||
+    (callee?.kind() === "member_expression" && callee.field("property")?.text() === "map")
+  );
+}
+
 function children(node: SgNode): SgNode[] {
   return node.children().filter((child) => child.kind() !== "comment");
 }
@@ -143,7 +163,7 @@ export function computeWorkflowDataflowPrefixIdentities(source: string): Readonl
           if (ancestor.id() === statement.id()) break;
           if (
             ["function_expression", "arrow_function"].includes(String(ancestor.kind())) &&
-            !["arguments", "array"].includes(String(ancestor.parent()?.kind()))
+            !immediateCallback(root, ancestor)
           )
             return;
         }

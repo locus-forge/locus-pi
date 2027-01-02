@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createHarness } from "../../../../test-harness.js";
+import { createWorkflowAgentRunner } from "../../../../../extensions/workflows/runtime/agent/bridge.js";
 import type { ExtensionContext } from "../../../../../extensions/_shared/host/pi-api.js";
 import { SupersededInlineOperatorInteractionError } from "../../../../../extensions/_shared/operator/operator-interaction.js";
 import type {
@@ -255,6 +257,76 @@ describe("workflow_ask — fail-closed", () => {
 });
 
 describe("workflow_ask — FIFO across concurrent children", () => {
+  it("expires a queued child without letting the next child overtake the holder", async () => {
+    const h = createHarness();
+    const mounted: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { deps } = makeDeps(
+      {
+        requestQuestion: async (_ctx, spec) => {
+          mounted.push(spec.question);
+          if (spec.question === "A") await held;
+          return { status: "answered", kind: "custom", answer: "done" };
+        },
+      },
+      { globalQueue: true },
+    );
+    const tool = createWorkflowAskTool(deps);
+    const question = (question: string) => ({ questions: [{ question, options: [] }] });
+    let queued!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      queued = resolve;
+    });
+    const pauses: boolean[] = [];
+    let queuedResult: unknown;
+    const runner = createWorkflowAgentRunner({
+      pi: h.pi,
+      ctx: h.ctx,
+      signal: signal(),
+      askRequestQuestion: deps.requestQuestion!,
+      createExecutor: ({ deadlinePause }) => ({
+        async run(request, signal) {
+          const detach = deadlinePause!.subscribe((paused) => pauses.push(paused));
+          const ask = request.customTools!.find((tool) => tool.name === WORKFLOW_ASK_TOOL_NAME)!;
+          const pending = ask.execute("b", question("B"), signal);
+          queued();
+          const result = await pending;
+          queuedResult = result;
+          detach();
+          return {
+            status: "cancelled",
+            reason: result.content[0]?.text ?? "",
+            agentName: "b",
+            diagnostics: [],
+            lifecycleEntryIds: [],
+          };
+        },
+      }),
+    });
+    const first = tool.execute("a", question("A"), signal());
+    try {
+      const second = runner({ prompt: "ask", tools: ["*"], operatorAsk: true, operatorWaitTimeoutMs: 40 });
+      await waiting;
+      const third = tool.execute("c", question("C"), signal());
+      const settled = vi.fn();
+      void second.then(settled);
+      await vi.waitFor(() =>
+        expect(settled).toHaveBeenCalledWith(expect.objectContaining({ failureCause: "call-timeout" })),
+      );
+      expect(queuedResult).toMatchObject({ isError: true, content: [{ text: "Operator wait aborted." }] });
+      expect(pauses).toEqual([true, false]);
+      expect(mounted).toEqual(["A"]);
+      release();
+      await Promise.all([first, third]);
+      expect(mounted).toEqual(["A", "C"]);
+    } finally {
+      release();
+    }
+  });
+
   it("serializes two asking children: the second mounts only after the first settles", async () => {
     const order: string[] = [];
     let releaseFirst: ((result: OperatorQuestionResult) => void) | undefined;

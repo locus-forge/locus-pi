@@ -333,7 +333,7 @@ export function planWorkflowReplay(input: PlanWorkflowReplayInput): WorkflowRepl
     return { ...plan, ...(notRecordedReason !== undefined ? { notRecordedReason } : {}) };
 
   const refuse = (refusedReason: WorkflowReplayRefusalReason): WorkflowReplayPlan => ({
-    record,
+    ...plan,
     sourceRunId: resumeFromRunId,
     refusedReason,
     ...(notRecordedReason !== undefined ? { notRecordedReason } : {}),

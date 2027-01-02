@@ -209,3 +209,18 @@ describe("operator question", () => {
     expect(harness.selectCalls).toEqual([]);
   });
 });
+
+it("uses an explicit custom label for text-only questions with a decline option", async () => {
+  const h = createHarness(process.cwd(), { mode: "rpc" });
+  h.ctx.hasUI = true;
+  h.selectQueue.push("Write back");
+  h.ctx.ui.input = vi.fn(async () => "hello") as never;
+  const result = await requestOperatorQuestion(h.ctx, {
+    question: "Reply?",
+    options: [],
+    allowDecline: true,
+    customLabel: " Write back ",
+  });
+  expect(h.selectCalls[0]?.options).toEqual(["Write back", "Decline / Stop waiting"]);
+  expect(result).toEqual({ status: "answered", kind: "custom", answer: "hello" });
+});
