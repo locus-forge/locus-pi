@@ -9,8 +9,6 @@ import {
   agentLiveDisplayName,
   agentLiveTitle,
   compactWorkflowParentRows,
-  formatDuration,
-  formatDurationCoarse,
   orderAgentLiveRows,
 } from "../../_shared/agent-runtime/ui/live-panel.js";
 import { defaultRenderProfile } from "../../_shared/host/render/profile.js";
@@ -19,16 +17,27 @@ import {
   type AgentLiveRow,
   type AgentLiveStatus,
 } from "../../_shared/agent-runtime/agent-live-store.js";
+import {
+  AGENT_ANSWER_BAR,
+  CARD_TICK_MS,
+  TECHNICAL_TONE,
+  agentStatusPresentation,
+  formatAgentElapsed,
+  singleLine,
+  spinnerIndex,
+} from "../../_shared/agent-runtime/ui/tool-card-primitives.js";
 import { formatTerminalViewerLines } from "../visualizer/index.js";
 
-const SPINNER_FRAMES = ["⠿", "⠻", "⠽", "⠾"] as const;
-/**
- * The card's only time-varying content is the spinner glyph and a
- * second-granular elapsed counter, so anything faster than 1 Hz repaints
- * without a visible difference. This also matches the fleet panel's tick, which
- * stops the two live surfaces beating against each other.
- */
-export const CARD_TICK_MS = 1000;
+export {
+  AGENT_ANSWER_BAR,
+  CARD_TICK_MS,
+  TECHNICAL_TONE,
+  agentStatusPresentation,
+  formatAgentElapsed,
+  singleLine,
+  spinnerIndex,
+};
+
 /**
  * Calm rendering has no spinner to animate and shows elapsed in coarse buckets,
  * so a 1 Hz tick would mostly re-render identical bytes; a bucket boundary can
@@ -36,9 +45,6 @@ export const CARD_TICK_MS = 1000;
  */
 const CALM_CARD_TICK_MS = 10_000;
 const COMPACT_AGENT_LIMIT = 4;
-export const TECHNICAL_TONE = "syntaxKeyword";
-/** Left bar marking agent-answer lines so they read as the agent's own words. */
-export const AGENT_ANSWER_BAR = "▌";
 /** Indent that seats an answer under its agent row (marker + space width). */
 const AGENT_ANSWER_INDENT = "  ";
 /** Expanded per-agent answer budget; the drill overlay owns the full transcript. */
@@ -343,28 +349,6 @@ function workflowStatusPresentation(status: WorkflowToolCardStatus): {
   }
 }
 
-export function agentStatusPresentation(
-  status: AgentLiveStatus,
-  spinner: number,
-): {
-  marker: string;
-  label: string;
-  tone: "dim" | "warning" | "success" | "error";
-} {
-  switch (status) {
-    case "queued":
-      return { marker: "○", label: "queued", tone: "dim" };
-    case "working":
-      return { marker: SPINNER_FRAMES[spinner] ?? "⠿", label: "working", tone: "warning" };
-    case "done":
-      return { marker: "✓", label: "completed", tone: "success" };
-    case "cancelled":
-      return { marker: "⊘", label: "cancelled", tone: "dim" };
-    case "error":
-      return { marker: "✗", label: "failed", tone: "error" };
-  }
-}
-
 /**
  * Project an answer into displayable lines: collapsed → the first non-empty line;
  * expanded → up to {@link AGENT_ANSWER_EXPANDED_MAX_LINES} lines plus an honest
@@ -397,18 +381,6 @@ function selectAgentRows(rows: readonly WorkflowToolCardAgent[], expanded: boole
   return rows.filter((row) => selected.has(row)).slice(-COMPACT_AGENT_LIMIT);
 }
 
-export function formatAgentElapsed(
-  agent: Pick<WorkflowToolCardAgent, "startedAt" | "elapsedMs">,
-  calm = false,
-): string {
-  // A recorded duration is fixed and stays exact; only the live wall-clock
-  // reading is coarsened in calm mode, since its text changes every second.
-  if (agent.elapsedMs !== undefined) return formatDuration(agent.elapsedMs);
-  if (agent.startedAt === undefined) return "";
-  const live = Math.max(0, Date.now() - agent.startedAt);
-  return calm ? formatDurationCoarse(live) : formatDuration(live);
-}
-
 function fitIdentityBeforeState(name: string, state: string, width: number, theme: ThemeLike, tone: string): string {
   const suffix = ` · ${theme.fg(tone, state)}`;
   const available = Math.max(1, width - visibleWidth(suffix));
@@ -428,12 +400,4 @@ function fitAgentIdentityBeforeState(
   const available = Math.max(1, width - fixedWidth);
   const identity = theme.fg(TECHNICAL_TONE, truncateToWidth(name, available));
   return truncateToWidth(`${marker} agent ${identity}${suffix}`, width);
-}
-
-export function spinnerIndex(now = Date.now()): number {
-  return Math.floor(now / CARD_TICK_MS) % SPINNER_FRAMES.length;
-}
-
-export function singleLine(value: string): string {
-  return value.replace(/\s+/gu, " ").trim();
 }

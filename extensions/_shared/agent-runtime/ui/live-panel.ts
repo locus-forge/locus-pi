@@ -2,7 +2,7 @@ import type { ModelRouteDisplay } from "../../model/live-model-display.js";
 import { sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { AgentLiveRow, AgentLiveStatus } from "../agent-live-store.js";
 
-const SPINNER_FRAMES = ["⠿", "⠻", "⠽", "⠾"];
+const SPINNER_FRAMES: readonly string[] = ["⠿", "⠻", "⠽", "⠾"];
 export const AGENT_LIVE_SPINNER_FRAME_COUNT = SPINNER_FRAMES.length;
 
 /** `<icon> <name>  <title>  ·  <model> <effort>  ·  <elapsed>  ·  ↑<in> ↓<out>` (REQ-001). */
@@ -241,7 +241,7 @@ function decorateAgentLiveTreeRows(rows: AgentLiveRow[]): AgentLiveRow[] {
 }
 
 /** Rank a group member by what the operator needs to see first (rule 3 above). */
-const GROUP_MEMBER_RANK: Record<AgentLiveStatus, number> = {
+const GROUP_MEMBER_RANK: Readonly<Record<AgentLiveStatus, number>> = {
   working: 0,
   error: 1,
   queued: 2,

@@ -6,6 +6,11 @@ User-visible changes to the public package.
 
 ### Changed
 
+- Pi 1.8.0 or later is required. Earlier releases lack `decodePrintableKey`,
+  which the agent browser and command center use to read keyboard input.
+- Automatic checks on `dev` now include type checking and tests. Preview
+  releases must pass the full checks, production audit and clean consumer
+  installs before a fresh checkout is packed for publication.
 - Structural editing moved out of core. To keep `ast_grep`, `ast_edit`, and
   `resolve`, [install the optional package](docs/getting-started.md#optional-structural-editing)
   `@locus-forge/locus-pi-ast-edit`. Core no longer requires the Python grammar.

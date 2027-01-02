@@ -1,4 +1,4 @@
-import { snapshotWorkflowInput, prepareWorkflowTypedInput, type WorkflowInputValue } from "./dsl/input.js";
+import { snapshotWorkflowInput, validateWorkflowTypedInput, type WorkflowInputValue } from "./dsl/input.js";
 import { immutableJSON } from "./structured-results/schema.js";
 /**
  * workflow-runtime.ts — DSL core (agent/fusion/phase/log) + journal mirror. The two
@@ -653,15 +653,22 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
   function agentDsl(prompt: string, opts: WorkflowAgentChoiceOptions): Promise<string>;
   function agentDsl(prompt: string, opts: WorkflowAgentReportOptions): Promise<string>;
   function agentDsl(prompt: string, opts?: WorkflowAgentOptions): Promise<string>;
-  async function agentDsl(prompt: string, opts?: WorkflowAgentAnyOptions): Promise<string | WorkflowReadonlyJSONValue> {
+  function agentDsl(prompt: string, opts?: WorkflowAgentAnyOptions): Promise<string | WorkflowReadonlyJSONValue> {
     // Declaration dispatch, every refusal it fires, and the whole choice acceptance belong
     // to `agent/output.ts`. This root only routes the declared result modes, so the
     // plain call keeps returning the child's exact full text through the logical call.
-    const mode = resultMode.dispatchWorkflowAgentShape(opts);
-    if (mode === "structured") return resultMode.runStructuredAgent(prompt, opts as WorkflowAgentStructuredOptions);
-    if (mode === "choice")
-      return resultMode.runChoiceAgent(prompt, opts as WorkflowAgentChoiceOptions | WorkflowAgentDecisionOptions);
-    return (await runAgentAttempt(prompt, opts)).text;
+    const promise = (async () => {
+      const mode = resultMode.dispatchWorkflowAgentShape(opts);
+      if (mode === "structured") return resultMode.runStructuredAgent(prompt, opts as WorkflowAgentStructuredOptions);
+      if (mode === "choice")
+        return resultMode.runChoiceAgent(prompt, opts as WorkflowAgentChoiceOptions | WorkflowAgentDecisionOptions);
+      return (await runAgentAttempt(prompt, opts)).text;
+    })();
+    promise.then(
+      () => undefined,
+      () => undefined,
+    );
+    return promise;
   }
 
   function phase(name: string): void {
@@ -722,7 +729,7 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
         throw new Error(
           "nested workflow input must be a string or the closed typed {inputValue,inputSchema} descriptor",
         );
-      value = (await prepareWorkflowTypedInput(snapshotWorkflowInput(descriptor), descriptor.inputSchema))!.value;
+      value = (await validateWorkflowTypedInput(snapshotWorkflowInput(descriptor), descriptor.inputSchema))!.value;
     } else {
       assertWorkflowInput(input, "nested workflow input");
       value = input;
@@ -747,9 +754,9 @@ export function createWorkflowRuntime(options: WorkflowRuntimeOptions): Workflow
     return result;
   }
 
-  async function invokeWorkflow(input: WorkflowSavedChildInvocation): Promise<WorkflowSavedChildResult> {
+  function invokeWorkflow(input: WorkflowSavedChildInvocation): Promise<WorkflowSavedChildResult> {
     if (options.invokeWorkflow === undefined) {
-      throw new Error("saved child workflow invocation is not configured by the workflow runner");
+      return Promise.reject(new Error("saved child workflow invocation is not configured by the workflow runner"));
     }
     return options.invokeWorkflow(input);
   }

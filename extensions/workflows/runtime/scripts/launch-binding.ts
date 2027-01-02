@@ -1,4 +1,5 @@
-import { parseWorkflowTypedInput, workflowTypedInputProjection, type WorkflowTypedInput } from "../dsl/input.js";
+import { type WorkflowTypedInput } from "../dsl/input.js";
+import { parseWorkflowTypedInput, workflowTypedInputProjection } from "./input-identity.js";
 import { canonicalWorkflowJSON } from "../structured-results/schema.js";
 /**
  * Host-owned launch binding for resume, interrupted recovery and handoff admission.

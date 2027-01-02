@@ -54,6 +54,7 @@ describe("publish.yml workflow structure and security boundaries", () => {
     expect(jobs.map(([name]) => name)).toEqual([
       "preflight",
       "candidate",
+      "next-verify",
       "next-candidate",
       "verify",
       "publish",
@@ -62,6 +63,7 @@ describe("publish.yml workflow structure and security boundaries", () => {
     for (const [, job] of jobs) expect(job.if).toContain(guard);
     expect(publishWorkflow.jobs.preflight?.if).toBe(guard);
     expect(publishWorkflow.jobs.candidate?.if).toBe(`${guard} && inputs.channel == 'latest'`);
+    expect(publishWorkflow.jobs["next-verify"]?.if).toBe(`${guard} && inputs.channel == 'next'`);
     expect(publishWorkflow.jobs["next-candidate"]?.if).toBe(`${guard} && inputs.channel == 'next'`);
     for (const clause of [
       "!cancelled()",

@@ -1,5 +1,5 @@
-import { cpSync } from "node:fs";
-import { appendFile, cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cpSync, rmSync } from "node:fs";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -11,11 +11,186 @@ import { checkExtensionLayers } from "../../../scripts/check-extension-layers.js
 const CROSS_FEATURE_READER = "extensions/agents/index.ts";
 const fixtureRoots: string[] = [];
 
-afterEach(async () => {
-  while (fixtureRoots.length > 0) await rm(fixtureRoots.pop()!, { recursive: true, force: true });
+afterEach(() => {
+  while (fixtureRoots.length > 0) rmSync(fixtureRoots.pop()!, { recursive: true, force: true });
 });
 
 describe("extension layer checker negative rules", () => {
+  it("allows agents to import the run read facade", async () => {
+    const root = await extensionFixture();
+    const reader = path.join(root, CROSS_FEATURE_READER);
+    await appendFile(reader, '\nimport "../workflows/run/run-read.js";\n');
+    await expectClean(root);
+  });
+
+  it("checks imports, re-exports and deferred or type-only edges across features", async () => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, CROSS_FEATURE_READER),
+      `
+      import "../workflows";
+      import "../workflows/operator/progress-widget.js";
+      export * from "../workflows/tool/workflow-tool-card.js";
+      import type { WorkflowSessionLease } from "../workflows/run/background-run-registry.js";
+      type Hidden = import("../workflows/runtime/workflow-output.js").Hidden;
+      void import("../workflows/index.js");
+    `,
+    );
+    await appendFile(path.join(root, "extensions/model/index.ts"), '\nimport "../workflows/run/run-read.js";\n');
+    const output = await expectRule(root, "rule 8 (cross-feature boundary)");
+    for (const target of [
+      "operator/progress-widget",
+      "tool/workflow-tool-card",
+      "run/background-run-registry",
+      "runtime/workflow-output",
+      "index",
+      "run/run-read",
+    ]) {
+      expect(output).toContain(`imports "../workflows/${target}.js" across features`);
+    }
+    expect(output).toContain('imports "../workflows" across features');
+    expect(output.match(/rule 8 /g)).toHaveLength(7);
+  });
+
+  it("rejects a stale cross-feature target", async () => {
+    const root = await extensionFixture();
+    const target = "extensions/workflows/run/run-read.ts";
+    await rm(path.join(root, target));
+    const output = await expectRule(root, "rule 8 (cross-feature boundary)");
+    expect(output).toContain(`declared target ${target} does not exist`);
+  });
+
+  it("matches readonly annotations to container kinds, including in .mts files", async () => {
+    const root = await extensionFixture();
+    await writeFile(
+      path.join(root, "extensions/agents/state.mts"),
+      `
+      const bad: Readonly<Map<string, string>> = new Map();
+      const set = new Set<string>() as Readonly<Set<string>>;
+      const weak: Readonly<WeakMap<object, string>> = new WeakMap();
+      const weakSet = new WeakSet() as ReadonlySet<object>;
+      const dict = Object.create(null);
+      const shallow = Object.freeze(new Map());
+      const mismatch = new Map() as ReadonlySet<string>;
+      const map: ReadonlyMap<string, string> = new Map();
+      const lookup = new Set<string>() as ReadonlySet<string>;
+      const fixed = Object.freeze(Object.create(null));
+      const record: Readonly<Record<string, number>> = {};
+      const list: readonly string[] = [];
+    `,
+    );
+    const output = await expectRule(root, "rule 5 (mutable module state)");
+    for (const binding of ["bad", "set", "weak", "weakSet", "dict", "shallow", "mismatch"]) {
+      expect(output).toContain(`binding "${binding}"`);
+    }
+    expect(output.match(/rule 5 /g)).toHaveLength(7);
+  });
+
+  it("checks bare dependencies against the originating pure module", async () => {
+    const root = await extensionFixture();
+    const file = "extensions/workflows/runtime/outcome/disposition.ts";
+    await appendFile(path.join(root, file), '\nimport "@earendil-works/pi-tui";\n');
+    await expectRule(root, `rule 7 (pure modules): ${file} reaches @earendil-works/pi-tui`);
+  });
+
+  it("rejects unresolved and non-literal value edges in pure modules", async () => {
+    const root = await extensionFixture();
+    const runtime = path.join(root, "extensions/workflows/runtime");
+    await appendFile(path.join(runtime, "dsl/input.ts"), "\nvoid import(spec);\n");
+    await appendFile(path.join(runtime, "outcome/disposition.ts"), "\nrequire(spec);\n");
+    await appendFile(path.join(runtime, "outcome/handoff-contract.ts"), '\nimport "./missing.js";\n');
+    const output = await expectRule(root, "rule 7 (pure modules)");
+    expect(output).toContain("dsl/input.ts reaches non-literal import");
+    expect(output).toContain("outcome/disposition.ts reaches non-literal require");
+    expect(output).toContain("outcome/handoff-contract.ts reaches unresolved ./missing.js");
+  });
+
+  it("requires explicit ownership for private mutable state across features and shared layers", async () => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, CROSS_FEATURE_READER),
+      `
+      let sequence = 0;
+      const cache = new Map();
+      const weakOwners = new WeakMap();
+      const mutable = [] satisfies readonly string[];
+      const settings = {} as Record<string, string>;
+      const lookup: ReadonlySet<string> = new Set();
+      const frozen = Object.freeze({});
+      const tuple = ["a"] as const;
+      function local() { let inner = 0; }
+    `,
+    );
+    await appendFile(path.join(root, "extensions/_shared/host/files.ts"), "\nvar privateHostState = 0;\n");
+    const output = await expectRule(root, "rule 5 (mutable module state)");
+    for (const name of ["sequence", "cache", "weakOwners", "mutable", "settings", "privateHostState"]) {
+      expect(output).toContain(`binding "${name}"`);
+    }
+    expect(output.match(/rule 5 /g)).toHaveLength(6);
+  });
+
+  it("rejects unlisted packages and builtins throughout pure value closures", async () => {
+    const root = await extensionFixture();
+    await appendFile(path.join(root, "extensions/workflows/runtime/dsl/input.ts"), '\nimport "node:crypto";\n');
+    await appendFile(
+      path.join(root, "extensions/workflows/runtime/outcome/disposition.ts"),
+      '\nexport * from "node:http";\n',
+    );
+    await appendFile(path.join(root, "extensions/agents/sessions/model.ts"), '\nvoid import("@ast-grep/napi");\n');
+    const output = await expectRule(root, "rule 7 (pure modules)");
+    for (const name of ["node:http", "node:crypto", "@ast-grep/napi"])
+      expect(output).toContain(`reaches ${name} through value imports`);
+  });
+
+  it("keeps the fleet, card and registry owners in their declared shared layers", async () => {
+    const root = await extensionFixture();
+    const shared = path.join(root, "extensions/_shared");
+    for (const name of ["fleet-progress", "tool-card-primitives"]) {
+      await appendFile(
+        path.join(shared, `agent-runtime/ui/${name}.ts`),
+        '\nimport "../../operator/command-ui.js";\nimport "../../../agents/index.js";\n',
+      );
+    }
+    await appendFile(
+      path.join(shared, "runtime/background-run-registry.ts"),
+      '\nimport "../../workflows/index.js";\nimport "../agent-runtime/ui/fleet-progress.js";\n',
+    );
+    await appendFile(
+      path.join(shared, "operator/command-ui.ts"),
+      '\nimport "../agent-runtime/ui/tool-card-primitives.js";\n',
+    );
+    await appendFile(
+      path.join(root, "extensions/workflows/run/background-run-registry.ts"),
+      '\nSymbol.for("locus-pi.workflow-background-runs.v1");\n',
+    );
+    const output = await expectRule(root, "rule 4 (registry ownership)");
+    expect(output).toContain("is owned by extensions/_shared/runtime/background-run-registry.ts");
+    for (const name of [
+      "agent-runtime/ui/fleet-progress",
+      "agent-runtime/ui/tool-card-primitives",
+      "runtime/background-run-registry",
+    ]) {
+      expect(output).toContain(`rule 1 (no upward import): extensions/_shared/${name}.ts`);
+      expect(output).toContain(`rule 2 (layer order): extensions/_shared/${name}.ts`);
+    }
+    expect(output).toContain("rule 2 (layer order): extensions/_shared/operator/command-ui.ts");
+  });
+
+  it("requires the registered fleet, card and background registry paths", async () => {
+    const root = await extensionFixture();
+    for (const name of [
+      "agent-runtime/ui/fleet-progress",
+      "agent-runtime/ui/tool-card-primitives",
+      "runtime/background-run-registry",
+    ]) {
+      await rm(path.join(root, "extensions/_shared", name + ".ts"));
+    }
+    const missing = await expectRule(root, "rule 3 (complete ownership)");
+    for (const name of ["fleet-progress", "tool-card-primitives", "background-run-registry"]) {
+      expect(missing).toContain(`declares "${name}" at`);
+    }
+  });
+
   it("keeps the side chat SDK session internal to agents", async () => {
     const root = await extensionFixture();
     await appendFile(path.join(root, "extensions/model/index.ts"), '\nimport "../agents/side-chat/session.js";\n');
@@ -39,8 +214,11 @@ describe("extension layer checker negative rules", () => {
       path.join(root, CROSS_FEATURE_READER),
       '\nconst duplicateActivity = Symbol.for("locus-pi.activity-store.v1");\n',
     );
-    const output = await expectRule(root, "rule 1 (no upward import)");
-    expect(output).toContain("rule 4");
+    const output = await expectRule(
+      root,
+      "rule 1 (no upward import): extensions/_shared/agent-runtime/activity-store.ts",
+    );
+    expect(output).toContain('rule 4 (registry ownership): Symbol.for("locus-pi.activity-store.v1")');
   });
 
   it("keeps model-role persistence below features and selector choices inside model", async () => {
@@ -50,15 +228,17 @@ describe("extension layer checker negative rules", () => {
       '\nimport "../../agents/index.js";\n',
     );
     await appendFile(path.join(root, CROSS_FEATURE_READER), '\nimport "../model/selector/options.js";\n');
-    const output = await expectRule(root, "rule 1 (no upward import)");
-    expect(output).toContain("rule 6 (feature-internal facade)");
+    const output = await expectRule(root, "rule 1 (no upward import): extensions/_shared/model/model-role-config.ts");
+    expect(output).toContain(`rule 6 (feature-internal facade): ${CROSS_FEATURE_READER}`);
+    expect(output).toContain('value import of "../model/selector/options.js"');
   });
   it("keeps typed input admission inside the workflow facade and free of filesystem I/O", async () => {
     const root = await extensionFixture();
     await appendFile(path.join(root, CROSS_FEATURE_READER), '\nimport "../workflows/runtime/dsl/input.js";\n', "utf8");
     await appendFile(path.join(root, "extensions/workflows/runtime/dsl/input.ts"), '\nimport "node:fs";\n', "utf8");
-    const output = await expectRule(root, "rule 6 (feature-internal facade)");
-    expect(output).toContain("rule 7 (pure modules)");
+    const output = await expectRule(root, `rule 6 (feature-internal facade): ${CROSS_FEATURE_READER}`);
+    expect(output).toContain('value import of "../workflows/runtime/dsl/input.js"');
+    expect(output).toContain("rule 7 (pure modules): extensions/workflows/runtime/dsl/input.ts reaches node:fs");
   });
   it("reports each forbidden import across the workflow facade", async () => {
     const owners = [
@@ -95,6 +275,7 @@ describe("extension layer checker negative rules", () => {
       "source/provenance/query",
       "runtime/structured-results/types",
       "source/workflow-source-agent-options",
+      "runtime/scripts/input-identity",
       "runtime/records/journal",
       "runtime/location-state/workflow-location-lease",
       "runtime/location-state/workflow-lease-evidence",
@@ -106,6 +287,7 @@ describe("extension layer checker negative rules", () => {
       "runtime/lifecycle/run-snapshot",
       "runtime/lifecycle/run-resume",
       "runtime/lifecycle/run-admission",
+      "runtime/lifecycle/host-crash-guard",
       "runtime/workflow-live",
     ];
     const root = await extensionFixture();
@@ -134,7 +316,7 @@ describe("extension layer checker negative rules", () => {
   it("keeps a nested output owner's declared location strict", async () => {
     const root = await extensionFixture();
     const owner = "extensions/_shared/agent-runtime/output-acceptance/agent-output-contract.ts";
-    await cp(path.join(root, owner), path.join(root, "extensions/_shared/agent-runtime/agent-output-contract.ts"));
+    cpSync(path.join(root, owner), path.join(root, "extensions/_shared/agent-runtime/agent-output-contract.ts"));
     await rm(path.join(root, owner));
     await expectRule(root, "rule 3 (complete ownership)");
   });
@@ -250,6 +432,15 @@ describe("extension layer checker negative rules", () => {
     );
 
     await expectClean(root);
+  });
+
+  it("rejects feature imports from nested read-only owner git-read-policy", async () => {
+    const root = await extensionFixture();
+    await appendFile(
+      path.join(root, "extensions/_shared/agent-runtime/read-only/git-read-policy.ts"),
+      '\nimport "../../../workflows/index.js";\n',
+    );
+    await expectRule(root, "rule 1 (no upward import)");
   });
 
   it("keeps the sessions pure presentation model free of host filesystem builtins", async () => {

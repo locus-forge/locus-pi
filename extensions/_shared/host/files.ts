@@ -2,7 +2,13 @@ import { lstatSync, realpathSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 
-const SUPPORTED_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py"]);
+export const LOCUS_PI_ROOT_DIRNAME = ".locus-pi";
+
+export function locusPiRootDir(projectRoot: string): string {
+  return path.join(projectRoot, LOCUS_PI_ROOT_DIRNAME);
+}
+
+const SUPPORTED_EXTENSIONS: ReadonlySet<string> = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py"]);
 
 function containsGit(input: string): boolean {
   return input.split(/[/\\]/).some((part) => part.toLowerCase() === ".git");

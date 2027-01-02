@@ -59,7 +59,6 @@ jobs:
       # one retry for a transient failure, and a step timeout so a mirror that
       # hangs anyway cannot consume the whole job (it twice did, at 20 minutes).
       - name: Install workflow system dependency
-        if: &full-checks env.QUICK_DEV != 'true'
         timeout-minutes: 5
         run: |
           if command -v rg >/dev/null 2>&1; then
@@ -94,9 +93,9 @@ jobs:
           LOCUS_TOPOLOGY_BASE: ${{ github.event.pull_request.base.sha }}
         run: npm run check:topology
 
-      - name: Check dev manifests and release metadata
+      - name: Run fast checks and validate release metadata on dev
         if: env.QUICK_DEV == 'true'
-        run: npm run check:manifests && npm run check:release
+        run: npm run check:fast && npm run check:release
 
       # The one deterministic gate: formatting, manifests, layers, workflow
       # source shape, types, Pi host coherence, tests, published
@@ -104,7 +103,7 @@ jobs:
       # beyond this step needs the network or the runner environment, which is
       # exactly why it is not inside `check`.
       - name: Run the canonical gate
-        if: *full-checks
+        if: &full-checks env.QUICK_DEV != 'true'
         run: npm run check
 
       - name: Audit production dependencies

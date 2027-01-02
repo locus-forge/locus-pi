@@ -67,7 +67,7 @@ const WORKFLOW_RAIL_BACKGROUND = "\u001b[48;2;88;61;121m";
 const WORKFLOW_RAIL_FOREGROUND = "\u001b[38;2;248;241;255m";
 const WORKFLOW_RAIL_RESET = "\u001b[0m";
 const WORKFLOW_VIEWER_RESERVATION_OWNER = "workflow-live";
-const NOOP_TUI: WidgetFactoryTui = { requestRender: () => {} };
+const NOOP_TUI: Readonly<WidgetFactoryTui> = { requestRender: () => {} };
 
 export interface WorkflowProgressOptions {
   onPublished?: (presentation: CommandWidgetPresentation) => void;

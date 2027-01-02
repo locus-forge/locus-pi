@@ -30,7 +30,11 @@ describe("automatic dev checks", () => {
       env: { LOCUS_TOPOLOGY_BASE: "${{ github.event.pull_request.base.sha }}" },
     });
     const devCommands = steps.filter((s) => !s.if || s.if === "env.QUICK_DEV == 'true'").flatMap((s) => s.run ?? []);
-    expect(devCommands).toEqual(["npm ci --ignore-scripts", "npm run check:manifests && npm run check:release"]);
+    expect(devCommands).toEqual([
+      expect.stringContaining("ripgrep"),
+      "npm ci --ignore-scripts",
+      "npm run check:fast && npm run check:release",
+    ]);
     expect(validate.permissions).toEqual({ contents: "read" });
     expect(report.needs).toBe("validate");
     expect(report.permissions).toEqual({ statuses: "write" });
@@ -40,7 +44,6 @@ describe("automatic dev checks", () => {
   it("keeps full validation and external consumer coverage on the release path", () => {
     const full = steps.filter((s) => s.if === "env.QUICK_DEV != 'true'").map((s) => s.run);
     expect(full).toEqual([
-      expect.stringContaining("ripgrep"),
       "npm run check",
       "npm audit --omit=dev",
       "./node_modules/.bin/pi --version",

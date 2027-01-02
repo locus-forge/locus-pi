@@ -2,12 +2,12 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import { join } from "node:path";
 import { parse, TomlError } from "smol-toml";
 import { errorMessage } from "../../_shared/host/error-text.js";
-import { workflowRootDir } from "../../workflows/runtime/workflow-output.js";
+import { locusPiRootDir } from "../../_shared/host/files.js";
 
 const DEFAULT_SPAWN_CONCURRENCY = 4;
 
 export function loadSpawnConcurrency(projectRoot: string): number {
-  const file = join(workflowRootDir(projectRoot), "config.toml");
+  const file = join(locusPiRootDir(projectRoot), "config.toml");
   let source: string;
   try {
     const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);

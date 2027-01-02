@@ -1,4 +1,5 @@
-import { snapshotWorkflowInput, prepareWorkflowTypedInput, type WorkflowInputValue } from "../dsl/input.js";
+import { snapshotWorkflowInput, type WorkflowInputValue } from "../dsl/input.js";
+import { prepareWorkflowTypedInput } from "./input-identity.js";
 import { workflowSourceInputSchema } from "../../source/workflow-source-structured.js";
 import { hasPriorCompletedTypedChild } from "./launch-binding.js";
 import { workflowTargetIdentityKey } from "./saved-name.js";
@@ -89,6 +90,8 @@ export interface WorkflowRunnerCoordination {
   /** Run-level no-operator mode. Lives on coordination so a saved child can
    *  neither drop nor weaken it: one run, one guarantee. */
   noOperator?: true;
+  activeChildRuns?: Set<Promise<void>>;
+  markUndrainedChild?: (reason: string) => void;
   expectedChildSource?: ExpectedWorkflowChildSource;
 }
 
@@ -257,7 +260,22 @@ interface ResolvedSavedChildSource {
 
 /** Owns validation, checkpoint reuse, and recursive execution for one root run. */
 export class SavedChildExecutionOwner {
-  readonly invoke = async (input: WorkflowSavedChildInvocation): Promise<WorkflowSavedChildResult> => {
+  readonly invoke = (input: WorkflowSavedChildInvocation): Promise<WorkflowSavedChildResult> => {
+    const invocation = this.executeInvocation(input);
+    const active = this.options.coordination.activeChildRuns;
+    let tracked!: Promise<void>;
+    const done = (): void => {
+      active?.delete(tracked);
+    };
+    tracked = invocation.then(done, done);
+    active?.add(tracked);
+    return invocation;
+  };
+  closeAdmission(): void {
+    this.admissionClosed = true;
+  }
+  private async executeInvocation(input: WorkflowSavedChildInvocation): Promise<WorkflowSavedChildResult> {
+    if (this.admissionClosed) throw new Error("workflow run is closing; cannot start a saved child workflow");
     const inputSnapshot = snapshotWorkflowInput(input);
     input = { ...input, ...inputSnapshot };
     const validated = this.validateInvocation(input);
@@ -266,6 +284,7 @@ export class SavedChildExecutionOwner {
     if (sha256WorkflowBytes(bytes) !== source.scriptSha256)
       throw new Error("saved child source changed during input admission");
     const typedInput = await prepareWorkflowTypedInput(input, workflowSourceInputSchema(bytes.toString("utf8")));
+    if (this.admissionClosed) throw new Error("workflow run is closing; cannot start a saved child workflow");
     if (sha256WorkflowBytes(readFileSync(source.path)) !== source.scriptSha256)
       throw new Error("saved child source changed during input admission");
     const checkpointIdentity = {
@@ -311,10 +330,11 @@ export class SavedChildExecutionOwner {
       childRunId: child.runId,
     });
     return savedChildResult(evidence);
-  };
+  }
 
   private declaredKeys: readonly string[] | undefined;
   private readonly invokedKeys = new Set<string>();
+  private admissionClosed = false;
 
   constructor(private readonly options: SavedChildExecutionOwnerOptions) {}
 
@@ -395,6 +415,9 @@ export class SavedChildExecutionOwner {
       ...(this.options.coordination.noOperator === undefined
         ? {}
         : { noOperator: this.options.coordination.noOperator }),
+      ...(this.options.coordination.markUndrainedChild === undefined
+        ? {}
+        : { markUndrainedChild: this.options.coordination.markUndrainedChild }),
       expectedChildSource: { canonicalPath: source.path, scriptSha256: source.scriptSha256 },
     };
     try {
@@ -441,17 +464,7 @@ export class SavedChildExecutionOwner {
     if (typeof input !== "object" || input === null || Array.isArray(input)) {
       throw new Error("invokeWorkflow requires one closed invocation object");
     }
-    const allowed = new Set([
-      "child",
-      "name",
-      "scriptPath",
-      "packageName",
-      "input",
-      "inputValue",
-      "items",
-      "key",
-      "keys",
-    ]);
+    const allowed = new Set("child name scriptPath packageName input inputValue items key keys".split(" "));
     const unknown = Object.keys(input).find((key) => !allowed.has(key));
     if (unknown !== undefined) throw new Error(`invokeWorkflow has no field ${JSON.stringify(unknown)}`);
     const targetCount = [input.child, input.name, input.scriptPath, input.packageName].filter(

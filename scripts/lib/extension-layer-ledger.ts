@@ -49,6 +49,7 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
    *  agent host and the workflow runtime arm deadlines through it, so it sits at the lowest
    *  layer either of them can reach. */
   runtime: [
+    "background-run-registry",
     "session-core",
     "artifacts",
     "event-bus",
@@ -79,6 +80,7 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
     "ui/live-transcript",
     "agent-names",
     "agent-read-only-policy",
+    "read-only/git-read-policy",
     "agent-runner",
     "agent-sdk-host",
     "session/startup",
@@ -90,6 +92,8 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
     "output-acceptance/agent-output-admission",
     "output-acceptance/agent-output-contract",
     "ui/fleet-menu",
+    "ui/fleet-progress",
+    "ui/tool-card-primitives",
   ],
 };
 
@@ -98,6 +102,9 @@ export const SHARED_LAYER_MEMBERS: Record<SharedLayer, readonly string[]> = {
 // ---------------------------------------------------------------------------
 
 const WORKFLOW_READ_FACADE = "extensions/workflows/run/run-read.ts";
+/** Rule 8 grants access to one exact target, never its directory or its siblings. */
+export const ALLOWED_CROSS_FEATURE_IMPORTS = [{ from: "extensions/agents", target: WORKFLOW_READ_FACADE }] as const;
+
 const WORKFLOW_LOCATION_FACADE = "extensions/workflows/runtime/workflow-output.ts";
 const WORKFLOW_AGENT_BRIDGE_FACADE = "extensions/workflows/runtime/agent/bridge.ts";
 
@@ -171,6 +178,12 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
     owner: "extensions/model",
     facade: "extensions/model/index.ts",
     reason: "Selector choices and capability labels are model-extension presentation, not shared routing policy.",
+  },
+  {
+    module: "extensions/workflows/runtime/scripts/input-identity.ts",
+    owner: "extensions/workflows",
+    facade: WORKFLOW_READ_FACADE,
+    reason: "Durable launch identities belong to workflow persistence and stay outside inline input validation.",
   },
   {
     module: "extensions/workflows/runtime/dsl/input.ts",
@@ -304,6 +317,13 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
       "the ordered admission reads the same persisted authority to decide which workspace a launch may write and then WRITES the launch binding a later resume trusts, so admitting a run from outside the feature would mint that authority around the facade.",
   },
   {
+    module: "extensions/workflows/runtime/lifecycle/host-crash-guard.ts",
+    owner: "extensions/workflows",
+    facade: WORKFLOW_READ_FACADE,
+    reason:
+      "out-of-band crash draining and lease retention belong to the workflow runner lifecycle; outside consumers only read workflow state through the facade.",
+  },
+  {
     module: "extensions/workflows/runtime/workflow-live.ts",
     owner: "extensions/workflows",
     facade: WORKFLOW_READ_FACADE,
@@ -318,48 +338,45 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
 
 interface PureModuleEntry {
   readonly module: string;
+  readonly allowedBareImports: readonly string[];
   readonly reason: string;
 }
-
-/** Host-bound builtins a declared pure module may not reach through value imports. */
-export const PURE_MODULE_FORBIDDEN_BUILTINS: ReadonlySet<string> = new Set([
-  "node:fs",
-  "node:fs/promises",
-  "node:child_process",
-  "node:path",
-  "node:os",
-  "node:process",
-]);
 
 // Rule 7 follows value imports transitively through DSL calls, groups and Fusion.
 // Journal and artifact formats reach the filesystem and may enter the core as types only.
 export const PURE_MODULES: readonly PureModuleEntry[] = [
   {
     module: "extensions/workflows/runtime/dsl/input.ts",
+    allowedBareImports: ["typebox/compile"],
     reason: "Root, inline and saved inputs reuse one JSON/schema mechanism without filesystem or execution policy.",
   },
   {
     module: "extensions/workflows/runtime/workflow-runtime.ts",
+    allowedBareImports: ["typebox/compile", "node:async_hooks"],
     reason:
       "the DSL core reaches agents only through an injected runner, so it stays host-agnostic and unit-testable in isolation.",
   },
   {
     module: "extensions/workflows/runtime/outcome/handoff-contract.ts",
+    allowedBareImports: [],
     reason:
       "operator handoff declarations are normalized inside that core, so the declaration half stays separable from the durable envelope and claim sidecar in outcome/handoff.ts.",
   },
   {
     module: "extensions/workflows/operator/progress-render.ts",
+    allowedBareImports: ["@earendil-works/pi-tui"],
     reason:
       "the read-only half of the progress surface — layout, rail, stage frontier, roster clamping — is decided from plain inputs, so it stays separable from the subscriptions, timers and viewport reservation in progress-widget.ts.",
   },
   {
     module: "extensions/workflows/runtime/outcome/disposition.ts",
+    allowedBareImports: [],
     reason:
       "what a result means — JSON detachment, disposition and classification — is decided inside that core, so it stays separable from result.json persistence in records/result.ts.",
   },
   {
     module: "extensions/agents/sessions/model.ts",
+    allowedBareImports: ["@earendil-works/pi-tui"],
     reason:
       "session list filtering, sorting, identity retention and preview layout stay pure and host-agnostic without filesystem I/O.",
   },
@@ -384,7 +401,7 @@ export const REGISTRIES: readonly RegistryEntry[] = [
   { symbol: "locus-pi.fleet-viewed-row.v1", owner: "extensions/_shared/agent-runtime/ui/fleet-menu.ts" },
   { symbol: "locus-pi.command-ui-lifecycle.v7", owner: "extensions/_shared/operator/command-ui.ts" },
   { symbol: "locus-pi.operator-status.v1", owner: "extensions/_shared/operator/operator-status.ts" },
-  { symbol: "locus-pi.workflow-background-runs.v1", owner: "extensions/workflows/run/background-run-registry.ts" },
+  { symbol: "locus-pi.workflow-background-runs.v1", owner: "extensions/_shared/runtime/background-run-registry.ts" },
   { symbol: "locus-pi.active-agent-session-viewers.v1", owner: "extensions/agents/fleet/session-viewer.ts" },
   { symbol: "locus-pi.viewer-external-rows.v1", owner: "extensions/_shared/operator/viewer-geometry.ts" },
 ];
@@ -396,14 +413,64 @@ export const REGISTRIES: readonly RegistryEntry[] = [
 export interface MutableStateEntry {
   readonly file: string;
   readonly binding: string;
+  readonly scope: "module" | "process";
   readonly note: string;
 }
 
 /** Plain mutable module bindings whose process semantics require an explicit owner. */
 export const MUTABLE_MODULE_STATE: readonly MutableStateEntry[] = [
   {
+    file: "extensions/_shared/agent-runtime/ui/live-panel.ts",
+    binding: "AGENT_LIVE_TREE_LAYOUT",
+    scope: "module",
+    note: "Weakly associates rendered tree positions with live row objects.",
+  },
+  {
+    file: "extensions/_shared/operator/operator-interaction.ts",
+    binding: "queuesByOwner",
+    scope: "module",
+    note: "Serializes inline interactions per UI owner and channel.",
+  },
+  {
+    file: "extensions/_shared/runtime/event-bus.ts",
+    binding: "events",
+    scope: "module",
+    note: "Buffers recent development events until eviction or reset.",
+  },
+  {
     file: "extensions/agents/catalog/catalog.ts",
     binding: "agentCatalog",
-    note: "the resolved agent catalog; agents/catalog/catalog.ts#refreshAgents is the only writer and rebuilds it from disk on every discovery pass.",
+    scope: "module",
+    note: "refreshAgents rebuilds the resolved agent catalog from disk.",
+  },
+  {
+    file: "extensions/agents/fleet/screens/interrupt-guard.ts",
+    binding: "guardByUi",
+    scope: "module",
+    note: "Replaces the previous interrupt subscription for each UI.",
+  },
+  {
+    file: "extensions/agents/run/run-launcher.ts",
+    binding: "agentRunSeq",
+    scope: "module",
+    note: "Allocates distinct live row suffixes for task and slash launches.",
+  },
+  {
+    file: "extensions/agents/run/run-launcher.ts",
+    binding: "commandRuns",
+    scope: "module",
+    note: "Tracks launches through preflight so shutdown can abort and await them.",
+  },
+  {
+    file: "extensions/workflows/runtime/agent/ask-tool.ts",
+    binding: "liveAskQueues",
+    scope: "process",
+    note: "Serializes live child questions per UI owner for the single host editor slot.",
+  },
+  {
+    file: "extensions/workflows/runtime/lifecycle/host-crash-guard.ts",
+    binding: "activeRuns",
+    scope: "process",
+    note: "Routes process errors to active runs and removes listeners after the last run.",
   },
 ];
