@@ -15,7 +15,10 @@ import { Lang, parse } from "@ast-grep/napi";
 import { describe, expect, it } from "vitest";
 import { staticWorkflowMeta } from "../../../../extensions/workflows/catalog/workflow-meta.js";
 import { assessWorkflowSourceIdentity } from "../../../../extensions/workflows/runtime/scripts/script-identity.js";
-import { staticStringValue } from "../../../../extensions/workflows/source/workflow-source-literals.js";
+import {
+  isWorkflowNativeMethod,
+  staticStringValue,
+} from "../../../../extensions/workflows/source/workflow-source-literals.js";
 import { standardWorkflowSourceShapeDiagnostics } from "../../../../extensions/workflows/tool/workflow-source-shape.js";
 
 /** A lone backslash, so the sources below carry escape sequences rather than what they denote. */
@@ -179,5 +182,63 @@ describe("workflow source literals shared by every static reader", () => {
         ["export const meta = { identityCoverage: 42 };", "export default () => true;", ""].join("\n"),
       ),
     ).toThrow(/must be the literal/u);
+  });
+});
+
+describe("isWorkflowNativeMethod explicit allowlists", () => {
+  it("accepts standard own Array.prototype and String.prototype methods for matching kinds", () => {
+    for (const method of ["map", "filter", "flat", "push", "toSorted", "toLocaleString", "toString", "with"]) {
+      expect(isWorkflowNativeMethod(method, "array"), `array:${method}`).toBe(true);
+      expect(isWorkflowNativeMethod(method), `any:${method}`).toBe(true);
+    }
+    for (const method of ["trim", "charAt", "replace", "replaceAll", "split", "toString", "valueOf"]) {
+      expect(isWorkflowNativeMethod(method, "string"), `string:${method}`).toBe(true);
+      expect(isWorkflowNativeMethod(method), `any:${method}`).toBe(true);
+    }
+    expect(isWorkflowNativeMethod("flat", "string")).toBe(false);
+    expect(isWorkflowNativeMethod("push", "string")).toBe(false);
+    expect(isWorkflowNativeMethod("toLocaleString", "string")).toBe(false);
+    expect(isWorkflowNativeMethod("trim", "array")).toBe(false);
+    expect(isWorkflowNativeMethod("charAt", "array")).toBe(false);
+    expect(isWorkflowNativeMethod("valueOf", "array")).toBe(false);
+  });
+
+  it("rejects Object.prototype keys and monkey-patched prototype methods", () => {
+    const objectPrototypeKeys = [
+      "constructor",
+      "__defineGetter__",
+      "__defineSetter__",
+      "__lookupGetter__",
+      "__lookupSetter__",
+      "hasOwnProperty",
+      "isPrototypeOf",
+      "propertyIsEnumerable",
+      "__proto__",
+    ];
+    for (const key of objectPrototypeKeys) {
+      expect(isWorkflowNativeMethod(key), `any:${key}`).toBe(false);
+      expect(isWorkflowNativeMethod(key, "array"), `array:${key}`).toBe(false);
+      expect(isWorkflowNativeMethod(key, "string"), `string:${key}`).toBe(false);
+    }
+
+    const arrayProto = Array.prototype as unknown as Record<string, unknown>;
+    const stringProto = String.prototype as unknown as Record<string, unknown>;
+    const objectProto = Object.prototype as unknown as Record<string, unknown>;
+    arrayProto.__locusPatchedArrayMethod = () => {};
+    stringProto.__locusPatchedStringMethod = () => {};
+    objectProto.__locusPatchedObjectMethod = () => {};
+    try {
+      expect(isWorkflowNativeMethod("__locusPatchedArrayMethod")).toBe(false);
+      expect(isWorkflowNativeMethod("__locusPatchedArrayMethod", "array")).toBe(false);
+      expect(isWorkflowNativeMethod("__locusPatchedStringMethod")).toBe(false);
+      expect(isWorkflowNativeMethod("__locusPatchedStringMethod", "string")).toBe(false);
+      expect(isWorkflowNativeMethod("__locusPatchedObjectMethod")).toBe(false);
+      expect(isWorkflowNativeMethod("__locusPatchedObjectMethod", "array")).toBe(false);
+      expect(isWorkflowNativeMethod("__locusPatchedObjectMethod", "string")).toBe(false);
+    } finally {
+      delete arrayProto.__locusPatchedArrayMethod;
+      delete stringProto.__locusPatchedStringMethod;
+      delete objectProto.__locusPatchedObjectMethod;
+    }
   });
 });

@@ -128,7 +128,10 @@ export function parseAgentMarkdown(content: string, source: AgentSource, filePat
     systemPrompt: content.slice(match[0].length),
     allowedTools: tools.length ? tools : ["*"],
     risk: asRisk(asScalar(metadata["risk"])),
-    readOnly: asBoolean(metadata["readOnly"], tools.length > 0 && !tools.some(isMutatingTool)),
+    readOnly: asBoolean(
+      metadata["readOnly"],
+      tools.length > 0 && tools.every((tool) => KNOWN_READ_ONLY_TOOLS.has(tool)),
+    ),
     ...(permissionMode !== undefined ? { permissionMode } : {}),
     evidence: asEvidencePolicy(metadata["evidence"] as Record<string, unknown> | undefined, filePath, diagnostics),
     source,
@@ -384,9 +387,22 @@ function truncatePlain(value: string, width: number): string {
   return `${value.slice(0, width - 3)}...`;
 }
 
-function isMutatingTool(tool: string): boolean {
-  return ["bash", "edit", "write", "ast_edit", "resolve"].includes(tool);
-}
+/**
+ * Tools that the host's read-only capability policy retains without dropping
+ * (`agent-read-only-policy.ts#READ_ONLY_SAFE_TOOLS`). Kept in lockstep so
+ * omitting `readOnly` never marks an agent read-only and silently strips a
+ * declared tool such as `workflow`, `task`, `spawn_agent`, or a custom tool.
+ */
+const KNOWN_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "read",
+  "grep",
+  "find",
+  "ls",
+  "git_read",
+  "ast_index",
+  "repository_check",
+  "yield",
+]);
 
 function isDirectory(candidate: string): boolean {
   try {
