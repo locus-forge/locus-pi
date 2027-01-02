@@ -416,4 +416,72 @@ describe("direct Fusion runner lifecycle", () => {
     });
     expect(findLeaseFiles(root)).toEqual([]);
   });
+
+  it("preserves both execution and persistence diagnostics in the regenerated failed report", async () => {
+    const root = fixtureRoot();
+    const harness = createHarness(root, {
+      mode: "json",
+      models: [
+        { provider: "test", id: "alpha" },
+        { provider: "test", id: "beta" },
+        { provider: "test", id: "judge" },
+      ],
+    });
+    const reportSpy = vi.spyOn(runReportModule, "writeWorkflowRunReport");
+    vi.spyOn(resultModule, "writeWorkflowResultJson").mockImplementation((runDir) => ({
+      ok: false,
+      path: path.join(runDir, "runtime", "result.json"),
+      code: "WORKFLOW_RESULT_WRITE_FAILED",
+      message: "disk full on failure",
+    }));
+
+    const result = await runDirectFusion({
+      pi: harness.pi,
+      ctx: harness.ctx,
+      signal: new AbortController().signal,
+      question: "Pick one.",
+      mode: "tool-free",
+      members: [
+        { label: "m1", model: "test/alpha" },
+        { label: "m2", model: "test/beta" },
+      ],
+      judge: { label: "judge", model: "test/judge" },
+      createExecutor: ({ model }): AgentExecutor => ({
+        async run(request: AgentRunRequest) {
+          const id = (model as { id?: string } | undefined)?.id ?? "unknown";
+          if (id === "judge") {
+            return {
+              status: "failed",
+              agentName: request.agent?.name ?? "sub-agent",
+              reason: "judge execution failed",
+              diagnostics: [],
+              lifecycleEntryIds: [],
+            };
+          }
+          return {
+            status: "completed",
+            agentName: request.agent?.name ?? "sub-agent",
+            reason: "answered",
+            text: `${id} answer`,
+            executedModel: `test/${id}`,
+            activeToolNames: [],
+            diagnostics: [],
+            lifecycleEntryIds: [],
+          };
+        },
+      }),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.disposition.status).toBe("failed");
+    expect(result.error).toContain("judge execution failed");
+    expect(result.error).toContain("disk full on failure");
+    expect(reportSpy).toHaveBeenCalledTimes(2);
+    expect(reportSpy.mock.calls[1]?.[0]).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("judge execution failed"),
+    });
+    expect(reportSpy.mock.calls[1]?.[0].error).toContain("disk full on failure");
+    expect(findLeaseFiles(root)).toEqual([]);
+  });
 });

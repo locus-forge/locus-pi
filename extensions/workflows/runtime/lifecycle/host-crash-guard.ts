@@ -62,10 +62,15 @@ export async function runGuardedAgainstHostCrash<T>(
   run: () => Promise<T>,
   options: HostCrashGuardOptions = {},
 ): Promise<T> {
+  let firstFatal: Error | undefined;
   let sink!: (error: unknown) => void;
   const fatal = new Promise<Error>((resolve) => {
-    sink = (error: unknown) =>
-      resolve(error instanceof Error ? error : new Error(`workflow run failed out-of-band: ${String(error)}`));
+    sink = (error: unknown) => {
+      const normalized =
+        error instanceof Error ? error : new Error(`workflow run failed out-of-band: ${String(error)}`);
+      firstFatal ??= normalized;
+      resolve(normalized);
+    };
   });
 
   activeRuns.add(sink);
@@ -75,16 +80,18 @@ export async function runGuardedAgainstHostCrash<T>(
   }
   try {
     let runSettled = false;
-    const runOutcome = run().then(
-      (value) => {
-        runSettled = true;
-        return { ok: true as const, value };
-      },
-      (error: unknown) => {
-        runSettled = true;
-        return { ok: false as const, error };
-      },
-    );
+    const runOutcome = Promise.resolve()
+      .then(run)
+      .then(
+        (value) => {
+          runSettled = true;
+          return { ok: true as const, value };
+        },
+        (error: unknown) => {
+          runSettled = true;
+          return { ok: false as const, error };
+        },
+      );
     const raceWinner = await Promise.race([
       runOutcome.then((outcome) => ({ kind: "run" as const, outcome })),
       fatal.then((error) => ({ kind: "fatal" as const, error })),
@@ -100,8 +107,9 @@ export async function runGuardedAgainstHostCrash<T>(
         const drained = await awaitBoundedDrain(() => options.drain!(drainReason), graceMs);
         if (!drained) options.onUndrained?.(graceMs, false);
       }
-      if (raceWinner.outcome.ok) return raceWinner.outcome.value;
-      throw raceWinner.outcome.error;
+      if (!raceWinner.outcome.ok) throw raceWinner.outcome.error;
+      if (firstFatal !== undefined) throw firstFatal;
+      return raceWinner.outcome.value;
     }
     options.onOutOfBandFailure?.(raceWinner.error);
     if (!runSettled || options.drain !== undefined) {

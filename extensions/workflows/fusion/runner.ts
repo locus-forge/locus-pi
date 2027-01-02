@@ -211,10 +211,14 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
       resultPersistence: intendedPersistence,
       budget: workflowBudgetEnvelope(budget),
     };
+    const appendFinalError = (message: string): void => {
+      finalError =
+        finalError === undefined ? message : finalError.includes(message) ? finalError : `${finalError}; ${message}`;
+    };
     let resultPersistence = writeWorkflowResultJson(runDir, resultPayload);
     const releaseError = releaseLease();
     if (releaseError !== undefined) {
-      finalError ??= releaseError;
+      appendFinalError(releaseError);
       finalOk = false;
       disposition = { status: "failed" };
       journal.push(recordErrorLine(releaseError, true));
@@ -235,7 +239,7 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
         }
       }
     } else if (!resultPersistence.ok) {
-      finalError ??= resultPersistence.message;
+      appendFinalError(resultPersistence.message);
       finalOk = false;
       disposition = { status: "failed" };
       journal.push(recordErrorLine(resultPersistence.message, true));
