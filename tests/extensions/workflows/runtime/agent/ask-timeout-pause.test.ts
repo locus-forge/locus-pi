@@ -151,6 +151,8 @@ it.each([
   ["const ask=true;", "ask,operatorWaitTimeoutMs:60_000"],
   ["const ask=true;", "ask:ask,operatorWaitTimeoutMs:60_000"],
   ["const operatorWaitTimeoutMs=500;", "ask:true,operatorWaitTimeoutMs"],
+  ["const operatorWaitTimeoutMs=500;", "ask:true,operatorWaitTimeoutMs:null,operatorWaitTimeoutMs"],
+  ["const overrides={operatorWaitTimeoutMs:500};", "ask:true,operatorWaitTimeoutMs:null,...overrides"],
   ["", "ask:true,operatorWaitTimeoutMs:undefined"],
   ["", "ask:true,operatorWaitTimeoutMs:-1,operatorWaitTimeoutMs:60_000"],
 ])("defers compatible operator options to runtime: %s %s", (declaration, fields) => {
@@ -160,6 +162,16 @@ it.each([
 
 it.each(["0", "-100", "null", "false", '"500"'])("rejects a literal wait of %s", (value) => {
   const script = `export const meta={profile:"standard"};export default async function run({agent}){return agent("ask",{ask:true,operatorWaitTimeoutMs:${value}});}`;
+  expect(JSON.stringify(checkWorkflowSourceText(script, "compatibility"))).toContain(
+    "operatorWaitTimeoutMs must be a positive safe integer",
+  );
+});
+
+it.each(["...overrides", "operatorWaitTimeoutMs"])("checks the final explicit wait after %s", (earlier) => {
+  const script = `export const meta={profile:"standard"};export default async function run({agent}){
+    const operatorWaitTimeoutMs=500; const overrides={operatorWaitTimeoutMs};
+    return agent("ask",{ask:true,${earlier},operatorWaitTimeoutMs:null});
+  }`;
   expect(JSON.stringify(checkWorkflowSourceText(script, "compatibility"))).toContain(
     "operatorWaitTimeoutMs must be a positive safe integer",
   );

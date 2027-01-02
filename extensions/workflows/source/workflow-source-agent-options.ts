@@ -41,17 +41,24 @@ function validateStaticWait(
   wait: SgNode,
   errors: WorkflowSourceDiagnosticSink,
 ): void {
+  const fields = options.children();
+  if (
+    fields.some(
+      (node) =>
+        node.range().start.index > wait.range().start.index &&
+        (node.kind() === "spread_element" ||
+          (node.kind() === "shorthand_property_identifier" && node.text() === "operatorWaitTimeoutMs")),
+    )
+  )
+    return;
   try {
     const timeout = staticPrimitive(wait.field("value"));
     if (timeout === undefined) return;
     const ask = pairs.filter((pair) => staticObjectKey(pair.field("key")) === "ask").at(-1);
-    const maySupplyAsk = options
-      .children()
-      .some(
-        (node) =>
-          node.kind() === "spread_element" ||
-          (node.kind() === "shorthand_property_identifier" && node.text() === "ask"),
-      );
+    const maySupplyAsk = fields.some(
+      (node) =>
+        node.kind() === "spread_element" || (node.kind() === "shorthand_property_identifier" && node.text() === "ask"),
+    );
     const askValue = ask && staticPrimitive(ask.field("value"));
     validateOperatorWaitTimeout(
       timeout,

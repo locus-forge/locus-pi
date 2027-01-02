@@ -111,14 +111,20 @@ it("invalidates plain calls after an edited intermediate statement even with the
   expect(next.replay).toMatchObject({ replayedCalls: 1, divergedAtCall: 1 });
 });
 
-it("refuses edited replay when a stored task runs after a changed artifact publication", async () => {
+const summarize = 'agent("summarize",{label:"one",schema:{type:"string"}})';
+it.each([
+  ["stored array", `const tasks=[()=>${summarize}];`],
+  ["nested declaration", `const tasks=[input].map(()=>{function later(){return ${summarize};} return later;});`],
+  ["custom map", `const box={map:fn=>[fn]};const tasks=box.map(()=>${summarize});`],
+])("refuses edited replay when a %s delays work until after artifact publication", async (_kind, tasks) => {
   const script = `export const meta={inputSchema:{type:"string"}};
   export default async function run({agent,parallel,publishArtifact},input){
-    const tasks=[()=>agent("summarize",{label:"one",schema:{type:"string"}})];
+    ${tasks}
     publishArtifact("context.md","v1");
     return await parallel(tasks);
   }`;
   const edited = script.replace('"v1"', '"v2"');
+  expect(assessWorkflowStructuredReplayCoverage(edited)).toBe(true);
   expect(computeWorkflowDataflowPrefixIdentities(edited)).toBeUndefined();
   await withStructuredSourceSdk(script, [rawTurn(['{"value":"summary of v1"}'])], async (fixture) => {
     const first = await fixture.run({ inputValue: "task" });
@@ -168,4 +174,78 @@ it("records prefix identities on a fresh fallback after a source with no recorde
   expect(repaired.ok, repaired.error).toBe(true);
   expect(repaired.executedPrompts).toEqual(["edited"]);
   expect(repaired.replay.replayedCalls).toBe(1);
+});
+
+it.each([
+  "[input]",
+  "input",
+  "input.groups[0].rows",
+  "items()",
+  "Array.from(input)",
+  "JSON.parse(input)",
+  "Object.keys(input)",
+  "Object.values(input)",
+  "Object.entries(input)",
+  "[input].filter(x=>true).slice(0).concat([]).flat().map(x=>x)",
+])("proves native map through a const alias of %s", (receiver) => {
+  const script = `export const meta={profile:"dataflow-v1"};
+  export default async function run({agent,items},input){
+    const rows=${receiver};const alias=rows;
+    return alias.map(()=>agent("work",{label:"one"}));
+  }`;
+  expect(computeWorkflowDataflowPrefixIdentities(script)?.has("one")).toBe(true);
+});
+
+it("recognizes items on the actual DSL receiver", () => {
+  const script = `export default function run(dsl,input){
+    return dsl.items().map(()=>dsl.agent("work",{label:"one"}));
+  }`;
+  expect(computeWorkflowDataflowPrefixIdentities(script)?.has("one")).toBe(true);
+});
+
+it.each([
+  "const rows=make(input);",
+  "const rows=JSON.parse(input,(key,value)=>make(value));",
+  "const rows={map:fn=>[fn]};",
+  "const rows=[{map:fn=>[fn]}][0];",
+  "const JSON={parse:make}; const rows=JSON.parse(input);",
+  "const Object={keys:make}; const rows=Object.keys(input);",
+  "const Array={from:make}; const rows=Array.from(input);",
+  "let rows=[input];",
+  "const rows=[input]; rows.map=fn=>[fn];",
+  'const rows=[input]; rows["map"]=fn=>[fn];',
+  "const rows=[input]; Object.assign(rows,{map:fn=>[fn]});",
+  'const rows=[input]; Object.defineProperty(rows,"map",{value:fn=>[fn]});',
+  'const rows=[input]; Reflect.set(rows,"map",fn=>[fn]);',
+  'const rows=[input]; Reflect.defineProperty(rows,"map",{value:fn=>[fn]});',
+])("refuses unproven or mutable map receivers: %s", (setup) => {
+  const script = `export const meta={profile:"dataflow-v1"};
+  function make(value){return {map:fn=>[fn]};}
+  export default function run({agent},input){
+    ${setup}
+    return rows.map(()=>agent("work",{label:"one"}));
+  }`;
+  expect(computeWorkflowDataflowPrefixIdentities(script)).toBeUndefined();
+});
+
+it("rejects a helper's parameter shadowing the input parameter", () => {
+  const script = `export const meta={profile:"dataflow-v1"};
+ export default function run({agent},input){
+   return [input].map(input=>input.map(()=>agent("work",{label:"one"})));
+ }`;
+  expect(computeWorkflowDataflowPrefixIdentities(script)).toBeUndefined();
+});
+
+it.each([
+  "function* later(){yield CALL;}",
+  "const later=function*(){yield CALL;};",
+  "class Later { run(){return CALL;} }",
+  "class Later { work=CALL; }",
+  "const Later=class { work=CALL; };",
+  "class Later { static { CALL; } }",
+])("rejects calls inside nested generator or class bodies: %s", (body) => {
+  const script = `export default function run({agent},input){
+    return [input].map(()=>{ ${body.replace("CALL", summarize)} });
+  }`;
+  expect(computeWorkflowDataflowPrefixIdentities(script)).toBeUndefined();
 });

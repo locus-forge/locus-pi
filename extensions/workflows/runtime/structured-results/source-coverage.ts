@@ -6,6 +6,7 @@ import { validateStructuredMapResults } from "../../source/workflow-source-struc
 import {
   standardStructuredDeclarations,
   workflowInputBindings,
+  workflowArrayMethodProof,
   workflowTypedInputIssues,
   structuredArrayItem,
   structuredRequiredField,
@@ -82,6 +83,7 @@ export function assessStructuredReplayClosure(root: SgNode): boolean {
         ),
     );
   if (entries.some((entry) => workflowTypedInputIssues(root, entry).length > 0)) return false;
+  const provenArrayMethod = workflowArrayMethodProof(root, entries[0], dataflow ? bindings : undefined);
   const entryVocabulary = new Map(
     entries.map((fn) => [standardFunctionParameters(fn)?.id(), standardEntryDslBindings(fn)]),
   );
@@ -361,6 +363,7 @@ export function assessStructuredReplayClosure(root: SgNode): boolean {
     }
     const structured = structuredShape(receiver);
     if (structured !== undefined) return structured.type === "array" && name === "map";
+    if (provenArrayMethod(expression)) return true;
     const value = localValue(receiver, new Set(seen));
     // A literal shadow is not the array it hid; primitives have no built-in map.
     if (

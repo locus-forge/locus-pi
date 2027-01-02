@@ -8,6 +8,7 @@ import {
   standardLexicalBindings,
 } from "../../source/workflow-source-bindings.js";
 import { staticObjectKey, staticStringValue, unwrapParentheses } from "../../source/workflow-source-literals.js";
+import { workflowArrayMethodProof } from "../../source/workflow-source-structured.js";
 import { assessStructuredReplayClosure } from "./source-coverage.js";
 
 function hash(value: unknown): string {
@@ -20,7 +21,7 @@ function isAgentCall(call: SgNode): boolean {
 }
 
 /** Only direct owners establish that a callback runs in its declaration statement. */
-function immediateCallback(root: SgNode, callback: SgNode): boolean {
+function immediateCallback(root: SgNode, callback: SgNode, provenArrayMethod: (member: SgNode) => boolean): boolean {
   const parent = callback.parent();
   const list = parent?.kind() === "array" ? parent : undefined;
   const args = list ? list.parent() : parent;
@@ -35,7 +36,31 @@ function immediateCallback(root: SgNode, callback: SgNode): boolean {
   return (
     method === "workflow" ||
     method === "parallel" ||
-    (callee?.kind() === "member_expression" && callee.field("property")?.text() === "map")
+    (callee?.kind() === "member_expression" && callee.field("property")?.text() === "map" && provenArrayMethod(callee))
+  );
+}
+
+const deferredContainers = new Set([
+  "function_declaration",
+  "generator_function",
+  "generator_function_declaration",
+  "method_definition",
+  "static_block",
+  "class_static_block",
+  "class",
+  "class_declaration",
+]);
+
+// Closure coverage rejects all assignments, including computed member writes.
+// Also exclude reflective writes by name even when the owner is shadowed.
+function mayReplaceMethod(call: SgNode): boolean {
+  const callee = unwrapParentheses(callCallee(call));
+  if (callee?.kind() !== "member_expression" && callee?.kind() !== "subscript_expression") return false;
+  const owner = unwrapParentheses(callee.field("object") ?? undefined)?.text();
+  const method = staticObjectKey(callee.field("property")) ?? staticStringValue(callee.field("index"));
+  return (
+    (owner === "Object" && (method === "assign" || method === "defineProperty")) ||
+    (owner === "Reflect" && (method === "set" || method === "defineProperty"))
   );
 }
 
@@ -149,6 +174,7 @@ export function computeWorkflowDataflowPrefixIdentities(source: string): Readonl
         .filter((child) => child.id() !== body.id())
         .map(serialize),
     ]);
+    const provenArrayMethod = workflowArrayMethodProof(root, entry, bindings);
     const identities = new Map<string, string>();
     for (const statement of children(body)) {
       if (!statement.isNamed() || statement.kind() === "function_declaration") continue;
@@ -160,10 +186,11 @@ export function computeWorkflowDataflowPrefixIdentities(source: string): Readonl
         // A stored callback may run after later statements. Its declaration position
         // cannot prove the execution prefix. Inline group callbacks share their group.
         for (const ancestor of call.ancestors()) {
+          if (deferredContainers.has(String(ancestor.kind()))) return;
           if (ancestor.id() === statement.id()) break;
           if (
             ["function_expression", "arrow_function"].includes(String(ancestor.kind())) &&
-            !immediateCallback(root, ancestor)
+            !immediateCallback(root, ancestor, provenArrayMethod)
           )
             return;
         }
@@ -173,8 +200,9 @@ export function computeWorkflowDataflowPrefixIdentities(source: string): Readonl
       }
     }
     // A local function or parameter default can hide a call outside the statement walk.
-    const calls = root.findAll({ rule: { kind: "call_expression" } }).filter(isAgentCall);
-    return calls.length === identities.size ? identities : undefined;
+    const calls = root.findAll({ rule: { kind: "call_expression" } });
+    if (calls.some(mayReplaceMethod)) return;
+    return calls.filter(isAgentCall).length === identities.size ? identities : undefined;
   } catch {
     // Analysis failure prevents edited replay, never fresh execution.
     return undefined;
