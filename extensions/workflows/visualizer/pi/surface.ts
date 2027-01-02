@@ -66,7 +66,7 @@ export interface BrowserOpenEnv {
   spawnProcess?: (
     cmd: string,
     args: readonly string[],
-    opts: { detached: true; stdio: "ignore" },
+    opts: { detached: true; stdio: "ignore"; windowsHide?: true },
   ) => { on(event: "error", listener: (error: Error) => void): unknown; unref(): void };
 }
 
@@ -75,11 +75,16 @@ export interface WorkflowViewCommandOptions {
 }
 
 export function isSafeViewerUrl(url: string): boolean {
-  if (/[\u0000-\u001f\u007f]/u.test(url) || (!url.startsWith("http://127.0.0.1:") && !url.startsWith("file://")))
-    return false;
+  if (/[\u0000-\u001f\u007f\s"]/u.test(url)) return false;
   try {
     const parsed = new URL(url);
-    return (parsed.protocol === "http:" && parsed.hostname === "127.0.0.1") || parsed.protocol === "file:";
+    if (url.startsWith("file:///"))
+      return parsed.protocol === "file:" && parsed.hostname === "" && !parsed.pathname.startsWith("//");
+    if (url.startsWith("http://127.0.0.1:")) {
+      const { protocol, hostname, username, password, port } = parsed;
+      return protocol === "http:" && hostname === "127.0.0.1" && !username && !password && /^\d+$/u.test(port);
+    }
+    return false;
   } catch {
     return false;
   }
@@ -102,12 +107,13 @@ export function openViewerInBrowser(url: string, runtime: BrowserOpenEnv = {}): 
       : platform === "linux"
         ? (["xdg-open", url] as const)
         : platform === "win32"
-          ? (["cmd", "/c", "start", "", url] as const)
+          ? (["rundll32.exe", "url.dll,FileProtocolHandler", url] as const)
           : undefined;
   if (!cmd)
     return skip("unsupported_platform", `Browser launch is unavailable on ${platform}; open the link manually.`);
   try {
-    const child = (runtime.spawnProcess ?? spawn)(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore" });
+    const win = platform === "win32" ? { windowsHide: true as const } : {};
+    const child = (runtime.spawnProcess ?? spawn)(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore", ...win });
     child.on("error", () => {});
     child.unref();
     return { status: "opened" };
@@ -243,9 +249,10 @@ function scanViewTokens(tail: string, allowPartial: boolean) {
   let partial = "";
   let open = false;
   for (let remaining = tail.trimStart(); remaining !== "";) {
+    const quoted = remaining.startsWith('"');
     const parsed = parseWorkflowCommandToken(remaining);
     if (parsed === undefined) {
-      if (allowPartial && remaining.startsWith('"')) {
+      if (allowPartial && quoted) {
         partial = remaining.slice(1);
         break;
       }
@@ -256,11 +263,11 @@ function scanViewTokens(tail: string, allowPartial: boolean) {
       break;
     }
     if (parsed.value === "") return { ok: false as const, message: "Invalid arguments for /workflows view." };
-    completed.push(parsed.value);
-    if (parsed.value === "--open") {
+    completed.push(quoted ? JSON.stringify(parsed.value) : formatWorkflowCommandToken(parsed.value));
+    if (!quoted && parsed.value === "--open") {
       if (open) return { ok: false as const, message: "Duplicate --open flag for /workflows view." };
       open = true;
-    } else if (parsed.value.startsWith("-")) {
+    } else if (!quoted && parsed.value.startsWith("-")) {
       return { ok: false as const, message: `Unknown option for /workflows view: ${parsed.value}` };
     } else {
       positional.push(parsed.value);
@@ -369,7 +376,7 @@ export function workflowViewCompletions(
   const scanned = scanViewTokens(prefix.slice("view ".length), true);
   if (!scanned.ok) return null;
   const { completed, positional, partial, open } = scanned;
-  const stem = `view ${completed.length === 0 ? "" : `${completed.map(formatWorkflowCommandToken).join(" ")} `}`;
+  const stem = `view ${completed.length === 0 ? "" : `${completed.join(" ")} `}`;
   const lowered = partial.toLowerCase();
   const openOpt: CommandArgumentCompletion[] = open
     ? []
@@ -399,10 +406,8 @@ export function workflowViewCompletions(
       } catch {
         names = listExampleNames();
       }
-      return filter([
-        ...names.map((n) => ({ value: `${stem}${formatWorkflowCommandToken(n)}`, label: n })),
-        ...openOpt,
-      ]);
+      const fmt = (n: string) => (n.startsWith("-") ? JSON.stringify(n) : formatWorkflowCommandToken(n));
+      return filter([...names.map((n) => ({ value: `${stem}${fmt(n)}`, label: n })), ...openOpt]);
     }
     if (first === "snapshot" || first === "live") {
       const lastItem = { value: `${stem}last`, label: "last", description: "Most recently started run" };

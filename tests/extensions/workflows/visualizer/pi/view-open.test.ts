@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createWorkflowViewerController,
@@ -13,7 +16,14 @@ import {
 } from "../../../../../extensions/workflows/visualizer/pi/surface.js";
 import { workflowRunViewerHtmlPath } from "../../../../../extensions/workflows/runtime/workflow-run-layout.js";
 import { createHarness } from "../../../../test-harness.js";
-import { roots, runFixture, writeProjectWorkflow } from "../fixtures.js";
+import {
+  osc8LinksOnWrappedLines,
+  recoverWrappedTerminalValue,
+  renderThroughTuiMainScreen,
+  roots,
+  runFixture,
+  writeProjectWorkflow,
+} from "../fixtures.js";
 
 const controllers: WorkflowViewerController[] = [];
 
@@ -175,6 +185,74 @@ describe("/workflows view --open command modes and validation", () => {
     expect(widget).toContain("file://");
     expect(widget).toContain("Skipped browser launch in headless/SSH session");
   });
+
+  it("supports quoted source paths with spaces and quoted targets starting with a hyphen", async () => {
+    const projectRoot = roots.temporaryRoot();
+    const spacedDir = path.join(projectRoot, "dir with space");
+    mkdirSync(spacedDir, { recursive: true });
+    const workflowSrc =
+      'export const meta = { name: "quoted-demo", profile: "standard" }; export default async function run() { return "ok"; }\n';
+    writeFileSync(path.join(spacedDir, "my flow.workflow.mjs"), workflowSrc, "utf8");
+    writeFileSync(path.join(projectRoot, "-demo.workflow.mjs"), workflowSrc, "utf8");
+    const h = createHarness(projectRoot, { liveViewer: true });
+    const viewer = makeController();
+    const openedUrls: string[] = [];
+    const openBrowser = vi.fn((url: string): BrowserOpenResult => {
+      openedUrls.push(url);
+      return { status: "opened" };
+    });
+
+    for (const cmd of [
+      'view source "dir with space/my flow.workflow.mjs" --open',
+      'view source "-demo.workflow.mjs" --open',
+      'view --open source "-demo.workflow.mjs"',
+    ]) {
+      openedUrls.length = 0;
+      await handleWorkflowViewCommand(cmd, h.ctx, projectRoot, viewer, { openBrowser });
+      expect(openedUrls, cmd).toHaveLength(1);
+      expect(openedUrls[0], cmd).toMatch(/^file:\/\/\//u);
+      expect(h.widgets.get("workflows") ?? "", cmd).toContain("Preview ready:");
+      expect(h.widgets.get("workflows") ?? "", cmd).toContain("Opened in default browser.");
+    }
+
+    expect(
+      workflowViewCompletions('view source "-demo.workflow.mjs" ', projectRoot, projectRoot)?.map((c) => c.value),
+    ).toEqual(['view source "-demo.workflow.mjs" --open']);
+  });
+
+  it("renders the Browser status line alongside the wrapped clickable URL in TUI mode", async () => {
+    const projectRoot = roots.temporaryRoot();
+    const run = runFixture(undefined, "tui-open-run", projectRoot);
+    run.log("agent_start", { callId: "call-0001" });
+    run.settle("completed");
+    const h = createHarness(projectRoot, { mode: "tui", liveViewer: true });
+    h.ctx.hasUI = true;
+    const viewer = makeController();
+
+    const tuiCases: Array<[BrowserOpenResult, string]> = [
+      [{ status: "opened" }, "Opened in default browser."],
+      [
+        {
+          status: "skipped",
+          reason: "headless",
+          notice: "Skipped browser launch in headless/SSH session; open the link manually.",
+        },
+        "Skipped browser launch in headless/SSH session; open the link manually.",
+      ],
+    ];
+    for (const [outcome, expectedNotice] of tuiCases) {
+      await handleWorkflowViewCommand("view tui-open-run --open", h.ctx, projectRoot, viewer, {
+        openBrowser: () => outcome,
+      });
+      const factory = h.widgetPayloads.get("workflows") as () => Component;
+      const lines = await renderThroughTuiMainScreen(40, () => factory());
+      const recoveredUrl = recoverWrappedTerminalValue(lines, "Viewer");
+      expect(recoveredUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/runs\/tui-open-run\/#cap_/u);
+      expect(osc8LinksOnWrappedLines(lines, "Viewer")).toContain(recoveredUrl);
+      expect(recoverWrappedTerminalValue(lines, "Browser")).toBe(expectedNotice);
+      expect(lines.map((l) => stripTerminalSequences(l)).join("\n")).toContain("Browser:");
+    }
+  });
 });
 
 describe("workflowViewCompletions with --open", () => {
@@ -222,7 +300,11 @@ describe("workflowViewCompletions with --open", () => {
 
 describe("isSafeViewerUrl and openViewerInBrowser safety, headless fallback, and spawn resilience", () => {
   it("validates URLs strictly before spawning anything", () => {
-    const safeUrls = ["http://127.0.0.1:43210/runs/r1/#cap_0123456789abcdef", "file:///tmp/locus-preview/index.html"];
+    const safeUrls = [
+      "http://127.0.0.1:43210/runs/r1/#cap_0123456789abcdef",
+      "file:///tmp/locus-preview/index.html",
+      "file:///C:/Users/dev/a&b%20(1)/index.html",
+    ];
     for (const url of safeUrls) expect(isSafeViewerUrl(url), url).toBe(true);
 
     const unsafeUrls = [
@@ -230,9 +312,18 @@ describe("isSafeViewerUrl and openViewerInBrowser safety, headless fallback, and
       "http://localhost:43210/runs/r1/",
       "http://0.0.0.0:43210/runs/r1/",
       "http://127.0.0.1:43210@evil.example/runs/r1/",
+      "http://127.0.0.1:pass@127.0.0.1:43210/",
+      "http://127.0.0.1:/",
+      "http://127.0.0.1:43210/runs/r1 with space",
+      'http://127.0.0.1:43210/runs/"quoted"',
       "javascript:alert(1)",
       "data:text/html,<script>alert(1)</script>",
       "file:/etc/passwd",
+      "file://attacker.example/share/evil.exe",
+      "file:////attacker.example/share/evil.exe",
+      "file:///\\\\attacker.example\\share\\evil.exe",
+      "file:///tmp/my preview.html",
+      'file:///tmp/"preview".html',
       "http://127.0.0.1:43210/runs/r1\nnewline",
       "file:///tmp/preview.html\u001b]8;;",
       "file:///tmp/preview.html\u0000",
@@ -273,24 +364,44 @@ describe("isSafeViewerUrl and openViewerInBrowser safety, headless fallback, and
     expect(spawnProcess).toHaveBeenCalledOnce();
   });
 
-  it("spawns platform-native openers detached and survives both async error events and sync throws", () => {
+  it("spawns platform-native openers detached without a shell and survives async errors and sync throws", () => {
     const url = "http://127.0.0.1:43210/runs/r1/#cap_abc";
 
-    for (const [platform, env, expectedCmd, expectedArgs] of [
-      ["darwin", {}, "open", [url]],
-      ["linux", { DISPLAY: ":0" }, "xdg-open", [url]],
-      ["linux", { WAYLAND_DISPLAY: "wayland-0" }, "xdg-open", [url]],
-      ["win32", {}, "cmd", ["/c", "start", "", url]],
+    for (const [platform, env, expectedCmd, expectedArgs, expectedOpts] of [
+      ["darwin", {}, "open", [url], { detached: true, stdio: "ignore" }],
+      ["linux", { DISPLAY: ":0" }, "xdg-open", [url], { detached: true, stdio: "ignore" }],
+      ["linux", { WAYLAND_DISPLAY: "wayland-0" }, "xdg-open", [url], { detached: true, stdio: "ignore" }],
+      [
+        "win32",
+        {},
+        "rundll32.exe",
+        ["url.dll,FileProtocolHandler", url],
+        { detached: true, stdio: "ignore", windowsHide: true },
+      ],
     ] as const) {
       const child = makeFakeChild();
       const spawnProcess = vi.fn(() => child);
       const result = openViewerInBrowser(url, { platform, env, spawnProcess });
       expect(result, platform).toEqual({ status: "opened" });
-      expect(spawnProcess).toHaveBeenCalledWith(expectedCmd, expectedArgs, { detached: true, stdio: "ignore" });
+      expect(spawnProcess).toHaveBeenCalledWith(expectedCmd, expectedArgs, expectedOpts);
       expect(child.unref).toHaveBeenCalledOnce();
       // Emitting an async spawn error must never throw an unhandled 'error' event
       expect(() => child.emit("error", Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }))).not.toThrow();
     }
+
+    // Windows file URLs with cmd metacharacters (&, (1), %20) go directly to rundll32.exe, never cmd.exe
+    const winMetaUrl = "file:///C:/Users/dev/a&b%20(1)/index.html";
+    const winChild = makeFakeChild();
+    const winSpawn = vi.fn((_cmd: string) => winChild);
+    expect(openViewerInBrowser(winMetaUrl, { platform: "win32", env: {}, spawnProcess: winSpawn })).toEqual({
+      status: "opened",
+    });
+    expect(winSpawn).toHaveBeenCalledWith("rundll32.exe", ["url.dll,FileProtocolHandler", winMetaUrl], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    expect(winSpawn.mock.calls[0]?.[0]).not.toMatch(/cmd/iu);
 
     // Unsupported platform skips cleanly without spawning
     const unusedSpawn = vi.fn();
