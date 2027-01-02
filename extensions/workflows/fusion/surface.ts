@@ -131,7 +131,13 @@ export function registerFusionSurface(pi: ExtensionAPI, dependencies: FusionSurf
     },
   );
 
+  const abortActiveRuns = () => {
+    for (const controller of activeRuns) controller.abort({ kind: "session_shutdown" });
+    activeRuns.clear();
+  };
+
   pi.on("session_start", async (_event, ctx) => {
+    abortActiveRuns();
     sessionShutdown = false;
     sessionGeneration += 1;
     try {
@@ -152,8 +158,7 @@ export function registerFusionSurface(pi: ExtensionAPI, dependencies: FusionSurf
   pi.on("session_shutdown", () => {
     sessionShutdown = true;
     sessionGeneration += 1;
-    for (const controller of activeRuns) controller.abort({ kind: "session_shutdown" });
-    activeRuns.clear();
+    abortActiveRuns();
   });
 }
 
@@ -164,39 +169,36 @@ async function handleFusionCommand(
   runFusion: (options: DirectFusionRunOptions) => Promise<DirectFusionRunResult>,
   lifecycle: FusionRunLifecycle,
 ): Promise<void> {
+  const generation = lifecycle.currentGeneration();
   const text = raw.trim();
   const [command = "", ...rest] = text.split(/\s+/u);
 
   try {
     const action = command === "" ? await selectFusionAction(ctx) : command.toLowerCase();
-    if (action === undefined) return;
+    if (action === undefined || !lifecycle.isLive(generation)) return;
     switch (action) {
       case "status":
-        await presentFusionStatus(pi, ctx);
-        return;
+        return await presentFusionStatus(pi, ctx);
       case "configure":
-        await configureFusionInteractively(pi, ctx);
-        return;
+        return await configureFusionInteractively(pi, ctx);
       case "set":
-        await configureFusionFromArgs(pi, ctx, rest.join(" "));
-        return;
+        return await configureFusionFromArgs(pi, ctx, rest.join(" "));
       case "enable":
-        await enableFusion(pi, ctx);
-        return;
+        return await enableFusion(pi, ctx);
       case "disable":
-        await disableFusion(pi, ctx);
-        return;
-      case "run":
+        return await disableFusion(pi, ctx);
+      case "run": {
         assertFusionCommandIdle(ctx);
-        await runFusionCommand(pi, ctx, await fusionQuestion(ctx, rest.join(" ")), runFusion, lifecycle);
-        return;
+        const question = await fusionQuestion(ctx, rest.join(" "));
+        return await runFusionCommand(pi, ctx, question, runFusion, lifecycle, generation);
+      }
       default:
         throw new Error(
           "Usage: /fusion [status|configure|set --mode tool-free|agent --members provider/id,provider/id --judge provider/id|enable|disable|run <question>]",
         );
     }
   } catch (error) {
-    presentFusionBlock(ctx, `Fusion error\n${errorMessage(error)}`);
+    if (lifecycle.isLive(generation)) presentFusionBlock(ctx, `Fusion error\n${errorMessage(error)}`);
   }
 }
 
@@ -319,8 +321,8 @@ async function runFusionCommand(
   question: string,
   runFusion: (options: DirectFusionRunOptions) => Promise<DirectFusionRunResult>,
   lifecycle: FusionRunLifecycle,
+  generation: number,
 ): Promise<void> {
-  const generation = lifecycle.currentGeneration();
   if (!lifecycle.isLive(generation)) return;
   assertFusionCommandIdle(ctx);
   if (question.trim() === "") throw new Error("Usage: /fusion run <complete standalone question>");
@@ -332,19 +334,18 @@ async function runFusionCommand(
   let result: DirectFusionRunResult;
   try {
     result = await executeFusion(pi, ctx, controller.signal, () => {}, { question }, config, runFusion);
-  } catch (error) {
-    if (controller.signal.aborted || !lifecycle.isLive(generation)) return;
-    throw error;
   } finally {
     lifecycle.activeRuns.delete(controller);
   }
   if (controller.signal.aborted || !lifecycle.isLive(generation)) return;
   if (!result.ok || result.result === undefined)
     throw new Error(result.error ?? "Fusion failed without a final answer.");
-  if (fusionIdleState(ctx) !== "idle") {
+  const idleState = fusionIdleState(ctx);
+  if (idleState !== "idle") {
+    const reason = idleState === "busy" ? "Pi is busy streaming" : "Pi idle state could not be verified";
     presentFusionBlock(
       ctx,
-      `Fusion completed (result not posted because Pi is busy streaming)\nrunId: ${result.runId}\nrunDir: ${result.runDir}`,
+      `Fusion completed (result not posted because ${reason})\nrunId: ${result.runId}\nrunDir: ${result.runDir}`,
     );
     return;
   }
@@ -359,9 +360,8 @@ async function runFusionCommand(
 }
 
 function fusionIdleState(ctx: ExtensionContext): "idle" | "busy" | "unreadable" {
-  if (typeof ctx.isIdle !== "function") return "idle";
   try {
-    return ctx.isIdle() ? "idle" : "busy";
+    return typeof ctx.isIdle === "function" ? (ctx.isIdle() ? "idle" : "busy") : "unreadable";
   } catch {
     return "unreadable";
   }
@@ -369,14 +369,12 @@ function fusionIdleState(ctx: ExtensionContext): "idle" | "busy" | "unreadable" 
 
 function assertFusionCommandIdle(ctx: ExtensionContext): void {
   const state = fusionIdleState(ctx);
-  if (state === "unreadable") {
+  if (state === "unreadable")
     throw new Error("Fusion not started: this Pi host could not read the session idle state.");
-  }
-  if (state === "busy") {
+  if (state === "busy")
     throw new Error(
       "Fusion not started: Pi is busy streaming. Wait for the current response to finish, then retry /fusion run.",
     );
-  }
 }
 
 async function fusionQuestion(ctx: ExtensionCommandContext, raw: string): Promise<string> {

@@ -154,19 +154,18 @@ function collectDescendantStatuses(list: GraphNode[]): string[] {
   return out;
 }
 
-const PAR_RANK = "running queued awaiting_operator failed blocked unavailable cancelled completed replayed".split(" ");
+const PAR_RANK: readonly string[] =
+  "running queued awaiting_operator failed blocked unavailable cancelled completed replayed".split(" ");
 const statusRank = (s: string) => (PAR_RANK.includes(s) ? PAR_RANK.indexOf(s) : 99);
 function reconcileGroupStatuses(nodes: GraphNode[]): void {
   for (const node of nodes) {
     for (const lane of node.lanes) reconcileGroupStatuses(lane);
     if (node.kind !== "parallel" && node.kind !== "pipeline") continue;
     const all = node.lanes.flatMap((lane) => collectDescendantStatuses(lane));
+    const worst = ["failed", "unavailable", "cancelled"].find((s) => all.includes(s));
     if (all.some((s) => s === "running" || s === "queued")) node.status = "running";
     else if (all.some((s) => s === "awaiting_operator")) node.status = "awaiting_operator";
-    else if (node.status === undefined && all.length > 0) {
-      const worst = ["failed", "unavailable", "cancelled"].find((s) => all.includes(s));
-      if (worst) node.status = worst;
-    }
+    else if (node.status === undefined && worst) node.status = worst;
   }
 }
 

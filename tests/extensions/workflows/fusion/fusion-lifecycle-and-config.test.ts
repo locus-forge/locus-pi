@@ -77,10 +77,18 @@ describe("direct /fusion run lifecycle guards", () => {
     expect(harness.widgets.get("fusion")).toContain("Pi is busy streaming");
   });
 
-  it("fails closed when ctx.isIdle throws", async () => {
+  it("fails closed when ctx.isIdle is missing or throws", async () => {
     const root = temporaryRoot();
     const runFusion = vi.fn(async () => completedResult(root));
     const { harness, command } = await configureEnabledFusion(root, runFusion);
+    delete (harness.ctx as { isIdle?: unknown }).isIdle;
+
+    await command.handler("run Which migration is safer?", harness.ctx);
+
+    expect(runFusion).not.toHaveBeenCalled();
+    expect(harness.sentMessages).toEqual([]);
+    expect(harness.widgets.get("fusion")).toContain("could not read the session idle state");
+
     harness.ctx.isIdle = () => {
       throw new Error("host unavailable");
     };
@@ -92,26 +100,47 @@ describe("direct /fusion run lifecycle guards", () => {
     expect(harness.widgets.get("fusion")).toContain("could not read the session idle state");
   });
 
-  it("does not steer an active stream if Pi becomes busy while /fusion run is executing", async () => {
+  it("does not steer if Pi becomes busy or unreadable while /fusion run is executing", async () => {
     const root = temporaryRoot();
-    let release!: (value: DirectFusionRunResult) => void;
-    const runFusion = vi.fn(
-      () =>
-        new Promise<DirectFusionRunResult>((resolve) => {
-          release = resolve;
-        }),
-    );
+    let releaseFirst!: (value: DirectFusionRunResult) => void;
+    let releaseSecond!: (value: DirectFusionRunResult) => void;
+    const runFusion = vi
+      .fn<(options: DirectFusionRunOptions) => Promise<DirectFusionRunResult>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<DirectFusionRunResult>((resolve) => {
+            releaseFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<DirectFusionRunResult>((resolve) => {
+            releaseSecond = resolve;
+          }),
+      );
     const { harness, command } = await configureEnabledFusion(root, runFusion);
 
-    const pending = command.handler("run Which migration is safer?", harness.ctx);
-    await vi.waitFor(() => expect(runFusion).toHaveBeenCalledOnce());
+    const first = command.handler("run Which migration is safer?", harness.ctx);
+    await vi.waitFor(() => expect(runFusion).toHaveBeenCalledTimes(1));
     harness.setStreaming(true);
-    release(completedResult(root));
-    await pending;
+    releaseFirst(completedResult(root));
+    await first;
 
     expect(harness.sentMessages).toEqual([]);
     expect(harness.customMessageDeliveries).toEqual([]);
     expect(harness.widgets.get("fusion")).toContain("not posted because Pi is busy streaming");
+
+    harness.setStreaming(false);
+    const second = command.handler("run Second question?", harness.ctx);
+    await vi.waitFor(() => expect(runFusion).toHaveBeenCalledTimes(2));
+    harness.ctx.isIdle = () => {
+      throw new Error("lost idle probe");
+    };
+    releaseSecond(completedResult(root));
+    await second;
+
+    expect(harness.sentMessages).toEqual([]);
+    expect(harness.widgets.get("fusion")).toContain("not posted because Pi idle state could not be verified");
   });
 
   it("aborts in-flight /fusion run on session_shutdown and suppresses late sendMessage and widgets", async () => {
@@ -190,6 +219,87 @@ describe("direct /fusion run lifecycle guards", () => {
       },
     ]);
     expect(harness.widgets.get("fusion")).toContain("Fusion completed");
+  });
+
+  it("fences stale /fusion run editor prompts across session_shutdown -> session_start and suppresses late rejections", async () => {
+    const root = temporaryRoot();
+    const runFusion = vi.fn(async (_options: DirectFusionRunOptions) => completedResult(root));
+    const { harness, command } = await configureEnabledFusion(root, runFusion);
+    let resolveEditor!: (value: { value: string; cancelled?: boolean }) => void;
+    harness.ctx.ui.editor = () =>
+      new Promise((resolve) => {
+        resolveEditor = resolve;
+      });
+    harness.widgets.clear();
+
+    const editorRun = command.handler("run", harness.ctx);
+    await vi.waitFor(() => expect(resolveEditor).toBeDefined());
+    await emit(harness, "session_shutdown");
+    await emit(harness, "session_start");
+
+    const setWidgetSpy = vi.spyOn(harness.ctx.ui, "setWidget");
+    resolveEditor({ value: "Question from dead session", cancelled: false });
+    await editorRun;
+
+    expect(runFusion).not.toHaveBeenCalled();
+    expect(harness.sentMessages).toEqual([]);
+    expect(setWidgetSpy).not.toHaveBeenCalled();
+    setWidgetSpy.mockRestore();
+
+    // Late sendMessage rejection after session_shutdown must not write "Fusion error".
+    let rejectSend!: (reason?: unknown) => void;
+    harness.pi.sendMessage = () =>
+      new Promise((_resolve, reject) => {
+        rejectSend = reject;
+      });
+    const sendPending = command.handler("run Question with late sendMessage error", harness.ctx);
+    await vi.waitFor(() => expect(rejectSend).toBeDefined());
+    await emit(harness, "session_shutdown");
+    const postShutdownSpy = vi.spyOn(harness.ctx.ui, "setWidget");
+    rejectSend(new Error("transport closed"));
+    await sendPending;
+    expect(postShutdownSpy).not.toHaveBeenCalled();
+    postShutdownSpy.mockRestore();
+
+    // Late enabledFusionConfig rejection after session_shutdown must not write "Fusion error".
+    await emit(harness, "session_start");
+    let rejectModels!: (reason?: unknown) => void;
+    harness.ctx.modelRegistry!.getAvailable = () =>
+      new Promise((_resolve, reject) => {
+        rejectModels = reject;
+      });
+    const configPending = command.handler("run Question with late config error", harness.ctx);
+    await vi.waitFor(() => expect(rejectModels).toBeDefined());
+    await emit(harness, "session_shutdown");
+    const postConfigSpy = vi.spyOn(harness.ctx.ui, "setWidget");
+    rejectModels(new Error("registry disposed"));
+    await configPending;
+    expect(postConfigSpy).not.toHaveBeenCalled();
+  });
+
+  it("aborts in-flight /fusion run if session_start fires without a prior session_shutdown", async () => {
+    const root = temporaryRoot();
+    let capturedSignal: AbortSignal | undefined;
+    let release!: (value: DirectFusionRunResult) => void;
+    const runFusion = vi.fn(
+      (options: DirectFusionRunOptions) =>
+        new Promise<DirectFusionRunResult>((resolve) => {
+          capturedSignal = options.signal;
+          release = resolve;
+        }),
+    );
+    const { harness, command } = await configureEnabledFusion(root, runFusion);
+
+    const pending = command.handler("run Question interrupted by session_start", harness.ctx);
+    await vi.waitFor(() => expect(capturedSignal).toBeDefined());
+    await emit(harness, "session_start");
+    expect(capturedSignal?.aborted).toBe(true);
+
+    const setWidgetSpy = vi.spyOn(harness.ctx.ui, "setWidget");
+    release(completedResult(root, "Stale answer"));
+    await pending;
+    expect(harness.sentMessages).toEqual([]);
+    expect(setWidgetSpy).not.toHaveBeenCalled();
   });
 });
 
