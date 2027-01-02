@@ -218,4 +218,69 @@ describe("secret-pattern redaction across internal, public, and OMP ask channels
     expect(rendered).toContain("Q: Pick target");
     expect(rendered).toContain("(o) (custom) aws=[REDACTED:aws-key]");
   });
+
+  it("redacts secret patterns embedded in question and Rich reason across all persistence and return surfaces", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "locus-question-text-secret-"));
+    roots.push(root);
+    const h = createHarness(root);
+    askUserQuestion(h.pi);
+
+    const openAiKey = `${"sk"}-1234567890abcdef1234567890abcdef1234`;
+    const ghToken = `${"ghp"}_1234567890abcdef1234567890abcdef1234`;
+    const awsKey = `${"AKIA"}IOSFODNN7EXAMPLE`;
+
+    const writes: string[] = [];
+    const appendEntry = h.pi.appendEntry.bind(h.pi);
+    h.pi.appendEntry = async (type, data) => {
+      writes.push(JSON.stringify({ type, data }));
+      return appendEntry(type, data);
+    };
+
+    // Rich select with secrets embedded in both question and reason
+    h.customInputQueue.push("\r");
+    const richSelect = await runTool(h, "ask", {
+      question: `Rotate ${openAiKey}?`,
+      reason: `Matched ${ghToken} in config`,
+      kind: "select",
+      options: ["yes", "no"],
+    });
+
+    // OMP question with secret embedded in question text
+    h.customInputQueue.push("\r");
+    const ompSingle = await runTool(h, "ask", {
+      questions: [{ id: "rot", question: `Revoke ${awsKey}?`, options: [{ label: "revoke" }] }],
+    });
+
+    // Rich secret-sensitivity question keeps benign question text intact while masking answer
+    h.ctx.hasUI = true;
+    h.ctx.ui.input = async () => ({ value: "top-secret-value", cancelled: false });
+    const richSecret = await runTool(h, "ask", {
+      question: "Secret?",
+      kind: "text",
+      sensitivity: "secret",
+    });
+
+    const jsonl = readFileSync(sessionJsonlPath(root), "utf8");
+    const richCard = renderToolResult(h.tools.get("ask")!, richSelect, h.ctx).render(100).join("\n");
+    const ompCard = renderToolResult(h.tools.get("ask")!, ompSingle, h.ctx).render(100).join("\n");
+    const surfaces = { richSelect, ompSingle, richSecret, writes, entries: h.entries, jsonl, richCard, ompCard };
+
+    for (const [name, surface] of Object.entries(surfaces)) {
+      const text = JSON.stringify(surface);
+      expect(text, name).not.toContain(openAiKey);
+      expect(text, name).not.toContain(ghToken);
+      expect(text, name).not.toContain(awsKey);
+      expect(text, name).not.toContain("top-secret-value");
+    }
+    expect(richSelect.details?.question).toBe(
+      "Rotate [REDACTED:openai-key]?\n\nReason: Matched [REDACTED:github-token] in config",
+    );
+    expect(richCard).toContain("Q: Rotate [REDACTED:openai-key]?");
+    expect(richCard).toContain("Reason: Matched [REDACTED:github-token] in config");
+    expect(ompSingle.details?.question).toBe("Revoke [REDACTED:aws-key]?");
+    expect(ompCard).toContain("Q: Revoke [REDACTED:aws-key]?");
+    expect(richSecret.details?.question).toBe("Secret?");
+    expect(h.entries).toHaveLength(3);
+    expect(h.entries[0]).toMatchObject({ data: { question: "Secret?", answer: "[REDACTED:secret-answer]" } });
+  });
 });

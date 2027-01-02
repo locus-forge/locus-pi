@@ -274,7 +274,53 @@ it("handles message_update and message_end safely when messages is empty", async
     expect(second.messages).toHaveLength(1);
     expect(second.messages[0]).toBe(directEnd);
     expect("-1" in second.messages).toBe(false);
+
+    // Role mismatch on message_update without a preceding message_start pushes instead of overwriting
+    const third = await start();
+    const userMsg = { role: "user", content: "hello", timestamp: Date.now() };
+    const assistantUpdate = fauxAssistantMessage("reply", { stopReason: "pending" });
+    listeners[2]!({ type: "message_start", message: userMsg });
+    listeners[2]!({ type: "message_update", message: assistantUpdate });
+    expect(third.messages).toEqual([userMsg, assistantUpdate]);
   } finally {
     subscribeSpy.mockRestore();
   }
+});
+
+it("preserves compaction and context_edit before an in-flight turn while excluding mid-turn compaction", async () => {
+  const { ctx, start, ask, reply, main, provider } = fixture();
+  ask("old pre-compaction question");
+  reply("old pre-compaction answer");
+  const keptUserId = ask("kept question");
+  const keptReplyId = reply("original kept answer");
+  main.appendCompaction("compacted prior history", keptUserId, 1000);
+  main.appendContextEdit(keptReplyId, { content: [{ type: "text", text: "edited kept answer" }] });
+
+  const inflightUserId = ask("in-flight prompt");
+  main.appendMessage(
+    fauxAssistantMessage([fauxToolCall("bash", { command: "ls" }, { id: "tc-inflight" })], { stopReason: "toolUse" }),
+  );
+  main.appendCompaction("mid-turn compaction should be excluded", inflightUserId, 2000);
+  ctx.isIdle = () => false;
+
+  const contexts: unknown[] = [];
+  provider.setResponses([
+    (context) => {
+      contexts.push(context);
+      return fauxAssistantMessage("side answer");
+    },
+  ]);
+
+  const side = await start();
+  await side.prompt("side check");
+
+  expect(contexts).toHaveLength(1);
+  const serialized = JSON.stringify(contexts[0]);
+  expect(serialized).toContain("compacted prior history");
+  expect(serialized).not.toContain("old pre-compaction");
+  expect(serialized).toContain("edited kept answer");
+  expect(serialized).not.toContain("original kept answer");
+  expect(serialized).not.toContain("in-flight prompt");
+  expect(serialized).not.toContain("tc-inflight");
+  expect(serialized).not.toContain("mid-turn compaction should be excluded");
 });

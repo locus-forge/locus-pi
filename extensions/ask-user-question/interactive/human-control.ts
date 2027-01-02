@@ -5,7 +5,7 @@
  */
 import type { ExtensionAPI, ExtensionContext, ToolResult } from "../../_shared/host/pi-api.js";
 import { errorResult, textResult } from "../../_shared/host/pi-api.js";
-import { redactForSensitivity } from "../../_shared/host/redaction.js";
+import { redactForSensitivity, redactSecrets } from "../../_shared/host/redaction.js";
 import { emitDevEvent } from "../../_shared/runtime/event-bus.js";
 import type { RichAskParams } from "../tool/ask-tool.js";
 
@@ -48,12 +48,13 @@ export async function finalizeQuestionOutcomes(
     const sensitivity = rich?.sensitivity ?? "internal";
     const isSecret = rich?.sensitivity === "secret";
     const redact = (text: string): string => redactForSensitivity(text, sensitivity).text;
+    const redactedQuestion = redactSecrets(outcome.question).text;
     const redactedOptions = outcome.options.map(redact);
     const redactedSelectedOptions = outcome.selectedOptions.map(redact);
     const redactedCustomInput = outcome.customInput === undefined ? undefined : redact(outcome.customInput);
     const redactedOutcome: QuestionOutcome = {
       id: outcome.id,
-      question: outcome.question,
+      question: redactedQuestion,
       options: redactedOptions,
       multi: outcome.multi,
       selectedOptions: redactedSelectedOptions,
@@ -77,7 +78,7 @@ export async function finalizeQuestionOutcomes(
     };
     const decision = await recordDecision(pi, ctx, {
       decisionId: stableDecisionId(source, outcome.id),
-      question: outcome.question,
+      question: redactedQuestion,
       ...(answer === undefined ? {} : { answer }),
       status: outcome.status,
       source,
@@ -85,12 +86,12 @@ export async function finalizeQuestionOutcomes(
     });
     emitDevEvent(`ask:${outcome.status}`, { ...metadata, cancelled: answerSource === "none" });
     if (rich) {
-      const visibleValue = Array.isArray(value) ? value.map(redact) : redact(value);
+      const visibleValue = isSecret && value === "" ? "[REDACTED:secret-answer]" : value;
       const includeOptionDetails =
         (rich.kind === "select" || rich.kind === "multi-select") && !isSecret && answerSource !== "none";
       const details = {
         questionId: outcome.id,
-        question: outcome.question,
+        question: redactedQuestion,
         kind: rich.kind,
         ...(includeOptionDetails
           ? {

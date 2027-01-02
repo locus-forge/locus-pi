@@ -20,7 +20,7 @@ export interface SideSession {
   dispose(): void;
 }
 
-const COMPLETED_STOP_REASONS = new Set(["stop", "length"]);
+const COMPLETED_STOP_REASONS: ReadonlySet<string> = new Set(["stop", "length"]);
 
 function isToolCallBlock(block: unknown): boolean {
   return typeof block === "object" && block !== null && (block as { type?: unknown }).type === "toolCall";
@@ -38,10 +38,17 @@ function isCompletedAssistantEntry(entry: SessionEntry): boolean {
  * edits, branch summaries and compaction take effect exactly as on the active branch. */
 function completedBranch(entries: SessionEntry[], idle = false): SessionEntry[] {
   if (idle) return entries;
+  let end = 0;
   for (let i = entries.length - 1; i >= 0; i--) {
-    if (isCompletedAssistantEntry(entries[i]!)) return entries.slice(0, i + 1);
+    if (isCompletedAssistantEntry(entries[i]!)) {
+      end = i + 1;
+      break;
+    }
   }
-  return [];
+  while (end < entries.length && entries[end]!.type !== "message" && entries[end]!.type !== "custom_message") {
+    end += 1;
+  }
+  return entries.slice(0, end);
 }
 
 export async function createSideSession(ctx: ExtensionContext, changed: () => void): Promise<SideSession> {
@@ -134,8 +141,14 @@ class PiSideSession implements SideSession {
       if (this.#disposed) return;
       if (event.type !== "message_start" && event.type !== "message_update" && event.type !== "message_end") return;
       if (event.message.role === "system") return;
-      if (event.type === "message_start" || this.messages.length === 0) this.messages.push(event.message);
-      else this.messages[this.messages.length - 1] = event.message;
+      const lastMessage = this.messages[this.messages.length - 1];
+      const lastRole =
+        typeof lastMessage === "object" && lastMessage !== null ? (lastMessage as { role?: unknown }).role : undefined;
+      if (event.type === "message_start" || this.messages.length === 0 || lastRole !== event.message.role) {
+        this.messages.push(event.message);
+      } else {
+        this.messages[this.messages.length - 1] = event.message;
+      }
       if (event.type === "message_end" && event.message.role === "assistant") {
         this.error =
           event.message.stopReason === "error"
