@@ -592,15 +592,15 @@ describe("focused workflow catalog", () => {
 
     viewer.handleInput("enter");
     viewer.handleInput("left");
-    expect(viewer.render(100).join("\n")).toContain("Start Back Edit › [Review]");
+    expect(viewer.render(100).join("\n")).toContain("Start Back Edit Review › [Copy to User]");
     viewer.handleInput("right");
     expect(viewer.render(100).join("\n")).toContain("› [Start] Back Edit Review");
     viewer.handleInput("\x1b[D");
-    expect(viewer.render(100).join("\n")).toContain("Start Back Edit › [Review]");
+    expect(viewer.render(100).join("\n")).toContain("Start Back Edit Review › [Copy to User]");
     viewer.handleInput("\x1b[C");
     expect(viewer.render(100).join("\n")).toContain("› [Start] Back Edit Review");
     viewer.handleInput("\x1bOD");
-    expect(viewer.render(100).join("\n")).toContain("Start Back Edit › [Review]");
+    expect(viewer.render(100).join("\n")).toContain("Start Back Edit Review › [Copy to User]");
     viewer.handleInput("\x1bOC");
     const wrapped = viewer.render(100).join("\n");
     expect(wrapped).toContain("› [Start] Back Edit Review");
