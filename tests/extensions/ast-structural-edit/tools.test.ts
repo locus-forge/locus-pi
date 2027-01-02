@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, readFile, readdir, rename, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, realpath, rename, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import ts from "typescript";
@@ -10,6 +10,7 @@ import astApply from "../../../packages/ast-structural-edit/resolve.js";
 import astStructuralEdit from "../../../packages/ast-structural-edit/index.js";
 import { createHarness, runTool } from "../../test-harness.js";
 import { expandPaths as coreExpandPaths } from "../../../extensions/_shared/host/files.js";
+import { safeToolText } from "../../../packages/ast-structural-edit/lib/host-helpers.js";
 import { expandPaths } from "../../../packages/ast-structural-edit/lib/paths.js";
 import {
   astPreview,
@@ -42,7 +43,7 @@ async function fixtureRoot() {
     "def greet(name):\n    return name\n\nvalue = greet('override')\n",
     "utf8",
   );
-  return dir;
+  return realpath(dir);
 }
 
 describe("AST tools", () => {
@@ -141,6 +142,144 @@ describe("AST tools", () => {
 });
 
 const ops = [{ pat: "greet($A)", out: "hello($A)" }];
+
+async function aliasedProject() {
+  const root = await fixtureRoot();
+  const alias = root + "-alias";
+  await symlink(root, alias, "dir");
+  return { root, alias };
+}
+
+describe("project root aliases", () => {
+  it.each([
+    ["core", coreExpandPaths],
+    ["standalone", expandPaths],
+  ] as const)("walks the root alias but refuses links below it in %s", async (_, expand) => {
+    const { root, alias } = await aliasedProject();
+    const canonical = path.join(root, "sample.ts");
+    await symlink(canonical, path.join(root, "link.ts"));
+    await symlink(root, path.join(root, "loop"));
+    await mkdir(path.join(root, ".git"));
+    await writeFile(path.join(root, ".git", "hidden.ts"), "greet(0)");
+    for (const input of [".", "*.ts", "**/*.ts"]) {
+      expect((await expand([input], alias)).sort()).toEqual(
+        ["sample.py", "sample.ts"].map((name) => path.join(alias, name)),
+      );
+    }
+    expect(await expand([canonical], alias)).toEqual([canonical]);
+    expect(await expand(["sample.ts", canonical], alias)).toHaveLength(1);
+    expect(
+      await expand(
+        [
+          path.join(root, "link.ts"),
+          path.join(root, "loop", "sample.ts"),
+          path.join(root, ".git", "hidden.ts"),
+          path.relative(alias, canonical),
+        ],
+        alias,
+      ),
+    ).toEqual([]);
+  });
+
+  it.each(["alias", "physical"] as const)(
+    "previews from the %s root and applies through its other name",
+    async (start) => {
+      const { root, alias } = await aliasedProject();
+      const [from, to] = start === "alias" ? ([alias, root] as const) : ([root, alias] as const);
+      const preview = await astPreview(ops, [path.join(from, "sample.ts")], "auto", from);
+      expect(preview.replacements[0]?.file).toBe(path.join(root, "sample.ts"));
+      expect(getLatestPendingPreview(to)?.id).toBe(preview.id);
+      await expect(applyPreview(preview.id, to)).resolves.toEqual({ applied: 1, stale: [] });
+      expect(await readFile(path.join(to, "sample.ts"), "utf8")).toContain("hello('x')");
+    },
+  );
+
+  it("searches a canonical absolute file when Pi supplies an aliased cwd", async () => {
+    const { root, alias } = await aliasedProject();
+    const h = createHarness(alias);
+    delete h.ctx.session;
+    h.ctx.cwd = alias;
+    astGrep(h.pi);
+    const result = await runTool(h, "ast_grep", { pat: "greet($A)", paths: [path.join(root, "sample.ts")] });
+    expect(result.details?.totalMatches).toBe(1);
+  });
+});
+
+describe("AST tool failures", () => {
+  it.each(["apply", "discard"])("refuses to %s an explicit preview from another project", async (action) => {
+    const { root, alias } = await aliasedProject();
+    const preview = await astPreview(ops, ["sample.ts"], "auto", root);
+    const h = createHarness(await fixtureRoot());
+    astApply(h.pi);
+    const args = { action, reason: "different project", extra: { previewId: preview.id } };
+    const result = await runTool(h, "resolve", args);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining("different project root") });
+    expect(getPreview(preview.id)).toBeDefined();
+    const owner = createHarness(alias);
+    astApply(owner.pi);
+    expect((await runTool(owner, "resolve", { ...args, action: "discard" })).isError).not.toBe(true);
+    expect(getPreview(preview.id)).toBeUndefined();
+  });
+
+  it.each(["ast_grep", "ast_edit", "resolve"])("reports missing root errors through %s", async (tool) => {
+    const h = createHarness(path.join(await fixtureRoot(), "missing"));
+    astStructuralEdit(h.pi);
+    const params =
+      tool === "resolve"
+        ? { action: "apply", reason: "missing root" }
+        : { paths: ["."], ...(tool === "ast_edit" ? { ops } : { pat: "greet($A)" }) };
+    const result = await runTool(h, tool, params);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining("ENOENT") });
+  });
+
+  it("rethrows cancellation during apply after restoring the file", async () => {
+    const root = await fixtureRoot();
+    const file = path.join(root, "sample.ts");
+    const preview = await astPreview(ops, [file], "auto", root);
+    const h = createHarness(root);
+    astApply(h.pi);
+    const controller = new AbortController();
+    const reason = new Error("cancelled during apply");
+    const realRename = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).rename;
+    vi.mocked(rename).mockImplementationOnce(async (from, to) => {
+      await realRename(from, to);
+      controller.abort(reason);
+    });
+    const params = { action: "apply", reason: "cancel", extra: { previewId: preview.id } };
+    await expect(h.tools.get("resolve")!.execute("call", params, controller.signal, () => {}, h.ctx)).rejects.toBe(
+      reason,
+    );
+    expect(await readFile(file, "utf8")).toContain("greet('x')");
+  });
+
+  it("returns an apply error and retains the preview if a file becomes unsafe", async () => {
+    const root = await fixtureRoot();
+    const file = path.join(root, "sample.ts");
+    const preview = await astPreview(ops, [file], "auto", root);
+    await rename(file, file + ".saved");
+    await symlink(file + ".saved", file);
+    const h = createHarness(root);
+    astApply(h.pi);
+    const result = await runTool(h, "resolve", {
+      action: "apply",
+      reason: "file replaced",
+      extra: { previewId: preview.id },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Unsafe") });
+    expect(getPreview(preview.id)).toBeDefined();
+  });
+});
+
+it("truncates tool text before an incomplete UTF-8 character", () => {
+  const text = "a🚀" + "x".repeat(100);
+  for (const limit of [66, 67, 68]) {
+    expect(safeToolText(text, limit).text).toBe("a\n[TRUNCATED:bytes 104]");
+  }
+  expect(safeToolText(text, 69).text).toBe("a🚀\n[TRUNCATED:bytes 100]");
+});
 
 describe("project file confinement", () => {
   it.each([
@@ -323,6 +462,11 @@ it("packs the standalone entrypoint with all local imports confined to the packa
     execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], { cwd, encoding: "utf8" }),
   );
   const files = new Set<string>(pack.files.map((file: { path: string }) => file.path));
+  const manifest = JSON.parse(await readFile(path.join(cwd, "package.json"), "utf8"));
+  expect(manifest.description).toMatch(/structural/i);
+  expect(manifest.homepage).toContain("github.com/locus-forge/locus-pi/tree/");
+  expect(manifest.bugs.url).toBe("https://github.com/locus-forge/locus-pi/issues");
+  expect(manifest.keywords).toEqual(expect.arrayContaining(["pi-package", "pi-extension", "ast-grep"]));
   expect(pack.name).toBe("@locus-forge/locus-pi-ast-edit");
   expect(files).toContain("index.ts");
   for (const file of files) {

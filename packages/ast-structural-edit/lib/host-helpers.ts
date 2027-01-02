@@ -71,6 +71,7 @@ export function safeToolText(text: string, maxBytes: number) {
   if (truncated) text = `${lines.slice(0, maxLines).join("\n")}\n[TRUNCATED:lines ${lines.length - maxLines}]`;
   const bytes = Buffer.from(text);
   if (bytes.length <= maxBytes) return { text, truncated };
-  const end = Math.max(0, maxBytes - 64);
+  let end = Math.max(0, maxBytes - 64);
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
   return { text: `${bytes.toString("utf8", 0, end)}\n[TRUNCATED:bytes ${bytes.length - end}]`, truncated: true };
 }

@@ -14,23 +14,26 @@ export function projectPaths(projectRoot: string) {
   const root = path.resolve(projectRoot);
   const physicalRoot = realpathSync(root);
 
+  function escapes(relative: string) {
+    return relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative);
+  }
+
   function inspect(candidate: string) {
+    if (containsGit(candidate)) return;
     const file = path.resolve(root, candidate);
-    const relative = path.relative(root, file);
-    if (
-      containsGit(candidate) ||
-      relative === ".." ||
-      relative.startsWith(".." + path.sep) ||
-      path.isAbsolute(relative)
-    )
-      return;
+    let relative = path.relative(root, file);
+    if (escapes(relative)) {
+      if (!path.isAbsolute(candidate)) return;
+      relative = path.relative(physicalRoot, file);
+      if (escapes(relative)) return;
+    }
+    // Accept an alias for the root only. No path below it may redirect traversal.
+    const target = path.resolve(physicalRoot, relative);
     try {
-      const info = lstatSync(file);
+      const info = lstatSync(target);
       if (info.isSymbolicLink()) return;
-      const physical = realpathSync(file);
-      // Also exclude directory aliases below the root, including links into .git.
-      if (physical !== path.resolve(physicalRoot, relative) || containsGit(path.relative(physicalRoot, physical)))
-        return;
+      const physical = realpathSync(target);
+      if (physical !== target || containsGit(path.relative(physicalRoot, physical))) return;
       return { file, physical, info };
     } catch {
       return;
@@ -48,7 +51,7 @@ export async function expandPaths(
 ): Promise<string[]> {
   signal?.throwIfAborted();
   const { inspect } = projectPaths(projectRoot);
-  const files = new Set<string>();
+  const files = new Map<string, string>();
   const visitedDirs = new Set<string>();
 
   async function collectFiles(candidate: string, explicit = false): Promise<void> {
@@ -58,7 +61,7 @@ export async function expandPaths(
     if (!entry) return;
     const { file, physical, info } = entry;
     if (info.isFile()) {
-      if (explicit || SUPPORTED_EXTENSIONS.has(path.extname(file))) files.add(file);
+      if (explicit || SUPPORTED_EXTENSIONS.has(path.extname(file))) files.set(physical, file);
       return;
     }
     if (!info.isDirectory() || visitedDirs.has(physical)) return;
@@ -83,7 +86,7 @@ export async function expandPaths(
       await collectFiles(path.dirname(input.slice(0, wildcard) + "*"));
     }
   }
-  return [...files];
+  return [...files.values()];
 }
 
 type Paths = ReturnType<typeof projectPaths>;
@@ -110,7 +113,7 @@ export async function readSource(paths: Paths, file: string, signal?: AbortSigna
     const bytes = await handle.readFile({ signal });
     signal?.throwIfAborted();
     if (bytes.length > MAX_FILE_BYTES || bytes.includes(0) || !isUtf8(bytes)) return;
-    return { bytes, info: opened };
+    return { bytes, info: opened, physical };
   } finally {
     await handle.close();
   }

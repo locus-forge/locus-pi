@@ -26,9 +26,9 @@ export default function astGrepTool(pi: ExtensionAPI): void {
       const valid = validateParams(AstGrepParams, params);
       if (!valid.ok) return valid.result;
       const projectRoot = getProjectRoot(ctx);
-      const files = await expandPaths(valid.value.paths, projectRoot, 500, signal);
       let result;
       try {
+        const files = await expandPaths(valid.value.paths, projectRoot, 500, signal);
         result = await astSearch(valid.value.pat, files, valid.value.language ?? "auto", projectRoot, signal);
       } catch (error) {
         signal?.throwIfAborted();

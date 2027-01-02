@@ -104,7 +104,7 @@ export async function astPreview(
     }
     if (count > 0) {
       bytes += source.bytes.length + Buffer.byteLength(after);
-      replacements.push({ file, before, after, replacements: count });
+      replacements.push({ file: source.physical, before, after, replacements: count });
     }
   }
   signal?.throwIfAborted();
@@ -154,7 +154,15 @@ export function getLatestPendingPreview(projectRoot: string): Preview | undefine
   return latest && getPreview(latest.id);
 }
 
-export function discardPreview(id: string): boolean {
+function projectPreview(id: string, physicalRoot: string): Preview {
+  const preview = previews.get(id);
+  if (!preview) throw new AstEngineError(`Unknown preview: ${id}`);
+  if (preview.physicalRoot !== physicalRoot) throw new AstEngineError("Preview belongs to a different project root");
+  return preview;
+}
+
+export function discardPreview(id: string, projectRoot: string): boolean {
+  projectPreview(id, projectPaths(projectRoot).physicalRoot);
   return previews.delete(id);
 }
 
@@ -164,10 +172,8 @@ export async function applyPreview(
   signal?: AbortSignal,
 ): Promise<{ applied: number; stale: string[] }> {
   signal?.throwIfAborted();
-  const preview = getPreview(id);
-  if (!preview) throw new Error(`Unknown preview: ${id}`);
   const paths = projectPaths(projectRoot);
-  if (preview.physicalRoot !== paths.physicalRoot) throw new Error("Preview belongs to a different project root");
+  const preview = projectPreview(id, paths.physicalRoot);
   const stale: string[] = [];
   const changes: Change[] = [];
   for (const { file, before, after } of preview.replacements) {

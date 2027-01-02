@@ -2,6 +2,18 @@
   "name": "@locus-forge/locus-pi-ast-edit",
   "version": "0.1.0",
   "type": "module",
+  "description": "Structural search and preview-first editing for JavaScript, TypeScript and Python in Pi.",
+  "homepage": "https://github.com/locus-forge/locus-pi/tree/dev/packages/ast-structural-edit#readme",
+  "bugs": {
+    "url": "https://github.com/locus-forge/locus-pi/issues"
+  },
+  "keywords": [
+    "locus-pi",
+    "pi-package",
+    "pi-extension",
+    "ast-grep",
+    "structural-editing"
+  ],
   "license": "MIT",
   "engines": {
     "node": ">=22.19.0"

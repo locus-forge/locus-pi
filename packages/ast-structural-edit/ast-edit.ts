@@ -33,9 +33,9 @@ export default function astEditTool(pi: ExtensionAPI): void {
       const valid = validateParams(AstEditParams, params);
       if (!valid.ok) return valid.result;
       const projectRoot = getProjectRoot(ctx);
-      const files = await expandPaths(valid.value.paths, projectRoot, 200, signal);
       let preview;
       try {
+        const files = await expandPaths(valid.value.paths, projectRoot, 200, signal);
         preview = await astPreview(valid.value.ops, files, valid.value.language ?? "auto", projectRoot, signal);
       } catch (error) {
         signal?.throwIfAborted();
