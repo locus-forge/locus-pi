@@ -31,7 +31,7 @@ it("shows standalone failures in compact mode and releases viewer space on dispo
   try {
     expect(h.widgetOptions.get("agents")?.placement).toBe("belowEditor");
     expect(panel.render(80)).toEqual([]);
-    panel.finish({ ok: false, result: { status: "failed", reason: "Review stopped" } });
+    panel.finish({ ok: false, error: "  ", result: { status: "failed", reason: "Review stopped" } });
     expect(panel.render(80)).toEqual(["✗ Review stopped", "Details: ← Agents Command Center"]);
     expect(viewerExternalRows()).toBe(baseline + 2);
   } finally {

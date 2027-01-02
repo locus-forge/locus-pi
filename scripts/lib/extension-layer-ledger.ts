@@ -330,45 +330,45 @@ export const FEATURE_INTERNAL_MODULES: readonly FeatureInternalEntry[] = [
 
 interface PureModuleEntry {
   readonly module: string;
+  readonly allowedBareImports: readonly string[];
   readonly reason: string;
 }
-
-/** Exhaustive bare value dependencies for the pure closures. */
-export const PURE_MODULE_ALLOWED_BARE_IMPORTS: ReadonlySet<string> = new Set([
-  "typebox/compile", // JSON schema validation
-  "node:async_hooks", // branch-local context in DSL groups
-  "@earendil-works/pi-tui", // terminal width and text layout
-]);
 
 // Rule 7 follows value imports transitively through DSL calls, groups and Fusion.
 // Journal and artifact formats reach the filesystem and may enter the core as types only.
 export const PURE_MODULES: readonly PureModuleEntry[] = [
   {
     module: "extensions/workflows/runtime/dsl/input.ts",
+    allowedBareImports: ["typebox/compile"],
     reason: "Root, inline and saved inputs reuse one JSON/schema mechanism without filesystem or execution policy.",
   },
   {
     module: "extensions/workflows/runtime/workflow-runtime.ts",
+    allowedBareImports: ["typebox/compile", "node:async_hooks"],
     reason:
       "the DSL core reaches agents only through an injected runner, so it stays host-agnostic and unit-testable in isolation.",
   },
   {
     module: "extensions/workflows/runtime/outcome/handoff-contract.ts",
+    allowedBareImports: [],
     reason:
       "operator handoff declarations are normalized inside that core, so the declaration half stays separable from the durable envelope and claim sidecar in outcome/handoff.ts.",
   },
   {
     module: "extensions/workflows/operator/progress-render.ts",
+    allowedBareImports: ["@earendil-works/pi-tui"],
     reason:
       "the read-only half of the progress surface — layout, rail, stage frontier, roster clamping — is decided from plain inputs, so it stays separable from the subscriptions, timers and viewport reservation in progress-widget.ts.",
   },
   {
     module: "extensions/workflows/runtime/outcome/disposition.ts",
+    allowedBareImports: [],
     reason:
       "what a result means — JSON detachment, disposition and classification — is decided inside that core, so it stays separable from result.json persistence in records/result.ts.",
   },
   {
     module: "extensions/agents/sessions/model.ts",
+    allowedBareImports: ["@earendil-works/pi-tui"],
     reason:
       "session list filtering, sorting, identity retention and preview layout stay pure and host-agnostic without filesystem I/O.",
   },

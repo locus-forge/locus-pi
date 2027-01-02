@@ -28,6 +28,7 @@ describe("extension layer checker negative rules", () => {
     await appendFile(
       path.join(root, CROSS_FEATURE_READER),
       `
+      import "../workflows";
       import "../workflows/operator/progress-widget.js";
       export * from "../workflows/tool/workflow-tool-card.js";
       import type { WorkflowSessionLease } from "../workflows/run/background-run-registry.js";
@@ -47,7 +48,61 @@ describe("extension layer checker negative rules", () => {
     ]) {
       expect(output).toContain(`imports "../workflows/${target}.js" across features`);
     }
-    expect(output.match(/rule 8 /g)).toHaveLength(6);
+    expect(output).toContain('imports "../workflows" across features');
+    expect(output.match(/rule 8 /g)).toHaveLength(7);
+  });
+
+  it("rejects a stale cross-feature target", async () => {
+    const root = await extensionFixture();
+    const target = "extensions/workflows/run/run-read.ts";
+    await rm(path.join(root, target));
+    const output = await expectRule(root, "rule 8 (cross-feature boundary)");
+    expect(output).toContain(`declared target ${target} does not exist`);
+  });
+
+  it("matches readonly annotations to container kinds, including in .mts files", async () => {
+    const root = await extensionFixture();
+    await writeFile(
+      path.join(root, "extensions/agents/state.mts"),
+      `
+      const bad: Readonly<Map<string, string>> = new Map();
+      const set = new Set<string>() as Readonly<Set<string>>;
+      const weak: Readonly<WeakMap<object, string>> = new WeakMap();
+      const weakSet = new WeakSet() as ReadonlySet<object>;
+      const dict = Object.create(null);
+      const shallow = Object.freeze(new Map());
+      const mismatch = new Map() as ReadonlySet<string>;
+      const map: ReadonlyMap<string, string> = new Map();
+      const lookup = new Set<string>() as ReadonlySet<string>;
+      const fixed = Object.freeze(Object.create(null));
+      const record: Readonly<Record<string, number>> = {};
+      const list: readonly string[] = [];
+    `,
+    );
+    const output = await expectRule(root, "rule 5 (mutable module state)");
+    for (const binding of ["bad", "set", "weak", "weakSet", "dict", "shallow", "mismatch"]) {
+      expect(output).toContain(`binding "${binding}"`);
+    }
+    expect(output.match(/rule 5 /g)).toHaveLength(7);
+  });
+
+  it("checks bare dependencies against the originating pure module", async () => {
+    const root = await extensionFixture();
+    const file = "extensions/workflows/runtime/outcome/disposition.ts";
+    await appendFile(path.join(root, file), '\nimport "@earendil-works/pi-tui";\n');
+    await expectRule(root, `rule 7 (pure modules): ${file} reaches @earendil-works/pi-tui`);
+  });
+
+  it("rejects unresolved and non-literal value edges in pure modules", async () => {
+    const root = await extensionFixture();
+    const runtime = path.join(root, "extensions/workflows/runtime");
+    await appendFile(path.join(runtime, "dsl/input.ts"), "\nvoid import(spec);\n");
+    await appendFile(path.join(runtime, "outcome/disposition.ts"), "\nrequire(spec);\n");
+    await appendFile(path.join(runtime, "outcome/handoff-contract.ts"), '\nimport "./missing.js";\n');
+    const output = await expectRule(root, "rule 7 (pure modules)");
+    expect(output).toContain("dsl/input.ts reaches non-literal import");
+    expect(output).toContain("outcome/disposition.ts reaches non-literal require");
+    expect(output).toContain("outcome/handoff-contract.ts reaches unresolved ./missing.js");
   });
 
   it("requires explicit ownership for private mutable state across features and shared layers", async () => {

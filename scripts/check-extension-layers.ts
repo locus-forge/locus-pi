@@ -22,7 +22,6 @@ import {
   LAYER_RANK,
   SHARED_LAYER_MEMBERS,
   FEATURE_INTERNAL_MODULES,
-  PURE_MODULE_ALLOWED_BARE_IMPORTS,
   PURE_MODULES,
   REGISTRIES,
   MUTABLE_MODULE_STATE,
@@ -48,6 +47,7 @@ interface Classification {
 interface ImportEdge {
   readonly line: number;
   readonly specifier: string;
+  readonly nonLiteral?: boolean;
   readonly typeOnly: boolean;
 }
 
@@ -226,6 +226,13 @@ function collectImportEdges(source: ts.SourceFile): ImportEdge[] {
       const argument = node.arguments[0];
       if (argument && ts.isStringLiteralLike(argument)) {
         edges.push({ line: lineOf(source, node), specifier: argument.text, typeOnly: false });
+      } else {
+        edges.push({
+          line: lineOf(source, node),
+          specifier: node.expression.getText(source),
+          typeOnly: false,
+          nonLiteral: true,
+        });
       }
     }
     ts.forEachChild(node, visit);
@@ -278,10 +285,10 @@ function collectMutableBindings(source: ts.SourceFile): MutableBinding[] {
     const isConst = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
     for (const declaration of statement.declarationList.declarations) {
       if (isConst) {
-        if (!declaration.initializer || !isMutableContainerInitializer(declaration.initializer)) continue;
-        if (declaration.type && isReadonlyTypeNode(declaration.type)) continue;
+        if (!declaration.initializer || !isMutableContainerInitializer(declaration.initializer, declaration.type))
+          continue;
       }
-      const reason = isConst ? "mutable container without a readonly annotation" : "rebindable let/var";
+      const reason = isConst ? "container still exposes mutation" : "rebindable let/var";
       for (const name of bindingNames(declaration.name)) {
         bindings.push({ name, line: lineOf(source, declaration), reason });
       }
@@ -290,51 +297,66 @@ function collectMutableBindings(source: ts.SourceFile): MutableBinding[] {
   return bindings;
 }
 
-function isMutableContainerInitializer(node: ts.Expression): boolean {
-  // A satisfies clause checks assignability but does not make the inferred type readonly.
-  if (ts.isParenthesizedExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node)) {
-    return isMutableContainerInitializer(node.expression);
+function isMutableContainerInitializer(node: ts.Expression, type: ts.TypeNode | undefined, frozen = false): boolean {
+  // A satisfies clause checks assignability but does not change the inferred type.
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  ) {
+    if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) type ??= node.type;
+    node = node.expression;
   }
-  if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
+  while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  const wrapper =
+    type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) ? type.typeName.text : undefined;
+  // Freezing an object protects its properties, but leaves collection mutators callable.
+  if (isObjectCall(node, "freeze") && node.arguments[0]) {
+    return isMutableContainerInitializer(node.arguments[0], type, true);
+  }
+  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
+    switch (node.expression.text) {
+      case "WeakMap":
+      case "WeakSet":
+        return true;
+      case "Map":
+        return wrapper !== "ReadonlyMap";
+      case "Set":
+        return wrapper !== "ReadonlySet";
+    }
+  }
+  if (frozen) return false;
+  if (isObjectCall(node, "create")) return true;
+  if (wrapper === "Readonly" || wrapper === "const") return false;
+  if (ts.isArrayLiteralExpression(node)) {
     return (
-      node.type.getText() !== "const" &&
-      !isReadonlyTypeNode(node.type) &&
-      isMutableContainerInitializer(node.expression)
+      wrapper !== "ReadonlyArray" &&
+      !(type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword)
     );
   }
-  if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node)) return true;
-  return (
-    ts.isNewExpression(node) &&
-    ts.isIdentifier(node.expression) &&
-    new Set(["Map", "Set", "WeakMap", "WeakSet"]).has(node.expression.text)
+  if (!ts.isObjectLiteralExpression(node)) return false;
+  return !(
+    type &&
+    ts.isTypeLiteralNode(type) &&
+    type.members.length > 0 &&
+    type.members.every(
+      (member) =>
+        (ts.isPropertySignature(member) || ts.isIndexSignatureDeclaration(member)) &&
+        member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword),
+    )
   );
 }
 
-function isReadonlyTypeNode(node: ts.TypeNode): boolean {
-  if (ts.isTypeLiteralNode(node)) {
-    return (
-      node.members.length > 0 &&
-      node.members.every(
-        (member) =>
-          (ts.isPropertySignature(member) || ts.isIndexSignatureDeclaration(member)) &&
-          member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword),
-      )
-    );
-  }
-  if (ts.isParenthesizedTypeNode(node)) return isReadonlyTypeNode(node.type);
-  if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) return true;
-  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
-    const typeName = node.typeName.text;
-    if (
-      typeName === "Readonly" ||
-      typeName === "ReadonlyArray" ||
-      typeName === "ReadonlyMap" ||
-      typeName === "ReadonlySet"
-    ) {
-      return true;
-    }
-  }
-  return false;
+function isObjectCall(node: ts.Expression, method: string): node is ts.CallExpression {
+  return (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === "Object" &&
+    node.expression.name.text === method
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -356,7 +378,7 @@ async function inspectExtensions(root: string, failures: string[]): Promise<Exte
     const text = await readFile(path.join(root, file), "utf8");
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindFor(file));
     imports.set(file, collectImportEdges(source));
-    if (file.endsWith(".ts")) {
+    if (file.endsWith(".ts") || file.endsWith(".mts")) {
       for (const binding of collectMutableBindings(source)) {
         const owner = MUTABLE_MODULE_STATE.find((entry) => entry.file === file && entry.binding === binding.name);
         if (owner) missing.delete(owner);
@@ -422,13 +444,22 @@ async function inspectExtensions(root: string, failures: string[]): Promise<Exte
 
 function featureDirectory(file: string): string | undefined {
   const [root, feature, child] = file.split("/");
-  if (root !== EXTENSIONS_DIR || !feature || feature === "_shared" || !child) return undefined;
+  if (root !== EXTENSIONS_DIR || !feature || feature === "_shared" || (!child && path.posix.extname(feature) !== ""))
+    return undefined;
   return `${root}/${feature}`;
 }
 
 function checkFeatureBoundaries(imports: ExtensionImports): string[] {
   const failures: string[] = [];
   const active: FeatureInternalEntry[] = [];
+
+  for (const entry of ALLOWED_CROSS_FEATURE_IMPORTS) {
+    if (!imports.has(entry.target)) {
+      failures.push(
+        `rule 8 (cross-feature boundary): declared target ${entry.target} does not exist. Update ALLOWED_CROSS_FEATURE_IMPORTS.`,
+      );
+    }
+  }
 
   for (const entry of FEATURE_INTERNAL_MODULES) {
     if (!imports.has(entry.module)) {
@@ -464,7 +495,7 @@ function checkFeatureBoundaries(imports: ExtensionImports): string[] {
         );
       }
       for (const entry of active) {
-        if (!sameModule(resolved, entry.module)) continue;
+        if (!sameModule(resolved, entry.module) && !sameModule(`${resolved}/index`, entry.module)) continue;
         if (isInside(file, entry.owner) || file === entry.facade) continue;
         failures.push(
           `rule 6 (feature-internal facade): ${file}:${edge.line} ${edge.typeOnly ? "type-only import" : "value import"} ` +
@@ -508,12 +539,11 @@ async function checkPureModules(root: string, imports: ExtensionImports): Promis
       );
       continue;
     }
-    const chain = await findDisallowedImport(root, entry.module, readEdges);
+    const chain = await findDisallowedImport(root, entry.module, entry.allowedBareImports, readEdges);
     if (chain === undefined) continue;
     failures.push(
       `rule 7 (pure modules): ${entry.module} reaches ${chain[chain.length - 1]} through value imports ` +
-        `(${chain.join(" -> ")}). ${entry.reason} Keep the host-bound half in its durable counterpart and ` +
-        `import it type-only, or move the pure half it needs into a module that has no host dependency.`,
+        `(${chain.join(" -> ")}). ${entry.reason} Use resolvable literal imports and only the bare dependencies declared for this root.`,
     );
   }
 
@@ -524,6 +554,7 @@ async function checkPureModules(root: string, imports: ExtensionImports): Promis
 async function findDisallowedImport(
   root: string,
   entryModule: string,
+  allowedBareImports: readonly string[],
   readEdges: (file: string) => Promise<readonly ImportEdge[]>,
 ): Promise<string[] | undefined> {
   const parents = new Map<string, string>();
@@ -535,12 +566,15 @@ async function findDisallowedImport(
     const edges = await readEdges(file);
     for (const edge of edges) {
       if (edge.typeOnly) continue;
+      if (edge.nonLiteral)
+        return [...pathFromEntry(file, parents), `non-literal ${edge.specifier} at line ${edge.line}`];
       if (!edge.specifier.startsWith(".")) {
-        if (PURE_MODULE_ALLOWED_BARE_IMPORTS.has(edge.specifier)) continue;
+        if (allowedBareImports.includes(edge.specifier)) continue;
         return [...pathFromEntry(file, parents), edge.specifier];
       }
       const target = await resolveSourceFile(root, resolveSpecifier(file, edge.specifier));
-      if (target === undefined || visited.has(target)) continue;
+      if (target === undefined) return [...pathFromEntry(file, parents), `unresolved ${edge.specifier}`];
+      if (visited.has(target)) continue;
       visited.add(target);
       parents.set(target, file);
       queue.push(target);
@@ -563,7 +597,12 @@ function pathFromEntry(file: string, parents: ReadonlyMap<string, string>): stri
 
 /** Map one resolved ESM specifier onto the source file that actually holds it. */
 async function resolveSourceFile(root: string, resolved: string): Promise<string | undefined> {
-  const candidates = [resolved.replace(/\.(?:mjs|js)$/, ".ts"), resolved, `${resolved}.ts`, `${resolved}/index.ts`];
+  const candidates = [
+    resolved.replace(/\.mjs$/, ".mts").replace(/\.js$/, ".ts"),
+    resolved,
+    `${resolved}.ts`,
+    `${resolved}/index.ts`,
+  ];
   for (const candidate of candidates) if (await fileExists(path.join(root, candidate))) return candidate;
   return undefined;
 }

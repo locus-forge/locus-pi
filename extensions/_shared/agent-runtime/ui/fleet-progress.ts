@@ -76,7 +76,8 @@ export class FleetProgressComponent implements CustomUiComponent {
       (value): value is string => typeof value === "string" && value.trim() !== "",
     );
     const message = summary ?? agentStatusPresentation(status, 0).label;
-    this.#done = { status, summary: singleLine(error ? `error: ${message}` : message) };
+    const hasError = typeof error === "string" && error.trim() !== "";
+    this.#done = { status, summary: singleLine(hasError ? `error: ${message}` : message) };
     this.#stop();
     this.#tui.requestRender();
   }
@@ -138,6 +139,7 @@ export class FleetProgressComponent implements CustomUiComponent {
     agentLiveStore.emitter.off("change", this.#changed);
     fleetMenuState.emitter.off("change", this.#changed);
     clearInterval(this.#timer);
+    this.#timer = undefined;
     this.#scheduler.cancel();
     this.#owner?.release();
     this.#owner = undefined;
