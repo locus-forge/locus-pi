@@ -266,4 +266,33 @@ describe("workflow interrupt guard", () => {
       progress.dispose();
     }
   });
+
+  it("does not cancel a newer agent that reuses the same row id while confirm is open", async () => {
+    const h = createHarness(undefined, { isStreaming: true });
+    h.ctx.hasUI = true;
+    installAgentInterruptGuard(h.ctx);
+    let resolveConfirm!: (confirmed: boolean) => void;
+    vi.spyOn(h.ctx.ui, "confirm").mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolveConfirm = resolve;
+      }),
+    );
+
+    const firstExec = agentLiveStore.beginExecution({ id: "reused-slot", label: "Agent 1" });
+    const cancelFirst = vi.fn();
+    agentLiveStore.registerCancelForExecution(firstExec, cancelFirst);
+
+    expect(dispatch(h, legacy, vi.fn())).toBe(true);
+
+    // Agent 1 finishes and Agent 2 reuses the exact same row id before operator confirms.
+    agentLiveStore.patchExecution(firstExec, { status: "done" });
+    const secondExec = agentLiveStore.beginExecution({ id: "reused-slot", label: "Agent 2" });
+    const cancelSecond = vi.fn();
+    agentLiveStore.registerCancelForExecution(secondExec, cancelSecond);
+
+    resolveConfirm(true);
+    await vi.waitFor(() => expect(h.notifications).toContain("Agent cancellation requested."));
+    expect(cancelFirst).not.toHaveBeenCalled();
+    expect(cancelSecond).not.toHaveBeenCalled();
+  });
 });

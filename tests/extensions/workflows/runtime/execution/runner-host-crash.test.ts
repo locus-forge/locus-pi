@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createHarness } from "../../../../test-harness.js";
 import { runWorkflowScript } from "../../../../../extensions/workflows/runtime/workflow-runner.js";
+import type { AgentExecutor } from "../../../../../extensions/_shared/agent-runtime/agent-runner.js";
 
 /**
  * Iskhod-1 regression: a workflow failure must be CONTAINED as ok:false with an
@@ -184,4 +185,156 @@ describe("workflow runner — host-crash containment (Iskhod-1)", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  function findLeaseFiles(root: string): string[] {
+    const stateRoot = path.join(root, ".locus-pi", "workflow-state", "v1");
+    if (!existsSync(stateRoot)) return [];
+    const found: string[] = [];
+    for (const entry of readdirSync(stateRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const lease = path.join(stateRoot, entry.name, "lease.json");
+      if (existsSync(lease)) found.push(lease);
+    }
+    return found;
+  }
+
+  it("aborts parallel branches and waits for them to drain before releasing the lease on out-of-band crash", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "wf-crash-drain-"));
+    try {
+      let siblingAborted = false;
+      let leasePresentAtSiblingExit = false;
+      let lateWriteAfterLeaseRelease = false;
+      let releaseDetachedCrash!: () => void;
+      const siblingStarted = new Promise<void>((resolve) => {
+        releaseDetachedCrash = resolve;
+      });
+      writeWorkflow(
+        root,
+        "drain-parallel",
+        `export default async function (dsl) {\n` +
+          `  return dsl.parallel([\n` +
+          `    () => dsl.agent("sibling", { label: "sibling" }),\n` +
+          `    async () => {\n` +
+          `      await dsl.agent("trigger", { label: "trigger" });\n` +
+          `      Promise.reject(new Error("detached-parallel-crash"));\n` +
+          `      await new Promise((r) => setTimeout(r, 200));\n` +
+          `      return "late";\n` +
+          `    },\n` +
+          `  ]);\n` +
+          `}\n`,
+      );
+      const h = createHarness(root);
+      const res = await runWorkflowScript({
+        pi: h.pi,
+        ctx: h.ctx,
+        signal: new AbortController().signal,
+        name: "drain-parallel",
+        createExecutor: (): AgentExecutor => ({
+          run: (req, signal) => {
+            if (req.task.includes("trigger")) {
+              return siblingStarted.then(() => ({
+                status: "completed" as const,
+                agentName: "sub-agent",
+                reason: "armed",
+                text: "armed",
+                diagnostics: [],
+                lifecycleEntryIds: [],
+              }));
+            }
+            return new Promise((resolve) => {
+              signal.addEventListener(
+                "abort",
+                () => {
+                  siblingAborted = true;
+                  setTimeout(() => {
+                    leasePresentAtSiblingExit = findLeaseFiles(root).length > 0;
+                    if (!leasePresentAtSiblingExit) lateWriteAfterLeaseRelease = true;
+                    resolve({
+                      status: "cancelled",
+                      agentName: "sub-agent",
+                      reason: "aborted",
+                      diagnostics: [],
+                      lifecycleEntryIds: [],
+                    });
+                  }, 40);
+                },
+                { once: true },
+              );
+              releaseDetachedCrash();
+            });
+          },
+        }),
+      });
+      expect(res.ok).toBe(false);
+      expect(res.disposition?.status).toBe("failed");
+      expect(res.error).toContain("detached-parallel-crash");
+      expect(siblingAborted).toBe(true);
+      expect(leasePresentAtSiblingExit).toBe(true);
+      expect(lateWriteAfterLeaseRelease).toBe(false);
+      expect(findLeaseFiles(root)).toEqual([]);
+      expect(res.finalizationErrors ?? []).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("retains the workspace lease and records finalizationErrors when an undrained branch ignores abort", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "wf-crash-undrained-"));
+    let releaseHung: (() => void) | undefined;
+    try {
+      writeWorkflow(
+        root,
+        "undrained",
+        `export default async function (dsl) {\n` +
+          `  return dsl.parallel([\n` +
+          `    () => dsl.agent("hung", { label: "hung" }),\n` +
+          `    async () => {\n` +
+          `      await new Promise((r) => setTimeout(r, 20));\n` +
+          `      Promise.reject(new Error("detached-undrained-crash"));\n` +
+          `      await new Promise(() => {});\n` +
+          `    },\n` +
+          `  ]);\n` +
+          `}\n`,
+      );
+      const h = createHarness(root);
+      const res = await runWorkflowScript({
+        pi: h.pi,
+        ctx: h.ctx,
+        signal: new AbortController().signal,
+        name: "undrained",
+        createExecutor: (): AgentExecutor => ({
+          run: () =>
+            new Promise((resolve) => {
+              releaseHung = () =>
+                resolve({
+                  status: "cancelled",
+                  agentName: "sub-agent",
+                  reason: "released",
+                  diagnostics: [],
+                  lifecycleEntryIds: [],
+                });
+            }),
+        }),
+      });
+      expect(res.ok).toBe(false);
+      expect(res.disposition?.status).toBe("failed");
+      expect(res.error).toContain("detached-undrained-crash");
+      expect(findLeaseFiles(root)).toHaveLength(1);
+      expect(res.finalizationErrors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            stage: "lease-release",
+            message: expect.stringContaining("did not drain"),
+          }),
+        ]),
+      );
+      const persisted = JSON.parse(readFileSync(path.join(res.runDir, "runtime", "result.json"), "utf8"));
+      expect(persisted.finalizationErrors).toEqual(
+        expect.arrayContaining([expect.objectContaining({ stage: "lease-release" })]),
+      );
+    } finally {
+      releaseHung?.();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 10_000);
 });

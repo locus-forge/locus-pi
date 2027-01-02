@@ -1,0 +1,90 @@
+/**
+ * Run-scoped net for host-fatal async failures, refcounted across active runs.
+ *
+ * Out-of-band `unhandledRejection` / `uncaughtException` events bypass awaited
+ * try/catch blocks and would otherwise terminate the Pi host process. When one
+ * fires, active runs abort their run-local signal and wait up to a bounded grace
+ * window for branches to drain before finalization releases or retains leases.
+ *
+ * Trade-off: while runs overlap, a genuinely unrelated detached failure cannot
+ * be attributed to one run, so it fans out to every active run (keeping the host
+ * alive outweighs attribution purity on a primarily serial surface).
+ */
+
+export const OUT_OF_BAND_DRAIN_GRACE_MS = 2_000;
+
+export interface HostCrashGuardOptions {
+  onOutOfBandFailure?: (error: Error) => void;
+  onUndrained?: (graceMs: number) => void;
+  drainGraceMs?: number;
+}
+
+const activeRuns = new Set<(error: unknown) => void>();
+
+const onHostUnhandledRejection = (reason: unknown): void => routeOutOfBandFailure(reason);
+const onHostUncaughtException = (error: unknown): void => routeOutOfBandFailure(error);
+
+function routeOutOfBandFailure(error: unknown): void {
+  for (const reject of [...activeRuns]) reject(error);
+}
+
+export async function runGuardedAgainstHostCrash<T>(
+  run: () => Promise<T>,
+  options: HostCrashGuardOptions = {},
+): Promise<T> {
+  let sink!: (error: unknown) => void;
+  const fatal = new Promise<Error>((resolve) => {
+    sink = (error: unknown) =>
+      resolve(error instanceof Error ? error : new Error(`workflow run failed out-of-band: ${String(error)}`));
+  });
+
+  activeRuns.add(sink);
+  if (activeRuns.size === 1) {
+    process.on("unhandledRejection", onHostUnhandledRejection);
+    process.on("uncaughtException", onHostUncaughtException);
+  }
+  try {
+    let runSettled = false;
+    const runOutcome = run().then(
+      (value) => {
+        runSettled = true;
+        return { ok: true as const, value };
+      },
+      (error: unknown) => {
+        runSettled = true;
+        return { ok: false as const, error };
+      },
+    );
+    const raceWinner = await Promise.race([
+      runOutcome.then((outcome) => ({ kind: "run" as const, outcome })),
+      fatal.then((error) => ({ kind: "fatal" as const, error })),
+    ]);
+    if (raceWinner.kind === "run") {
+      if (raceWinner.outcome.ok) return raceWinner.outcome.value;
+      throw raceWinner.outcome.error;
+    }
+    options.onOutOfBandFailure?.(raceWinner.error);
+    if (!runSettled) {
+      const graceMs = options.drainGraceMs ?? OUT_OF_BAND_DRAIN_GRACE_MS;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          runOutcome,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, graceMs);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+      if (!runSettled) options.onUndrained?.(graceMs);
+    }
+    throw raceWinner.error;
+  } finally {
+    activeRuns.delete(sink);
+    if (activeRuns.size === 0) {
+      process.removeListener("unhandledRejection", onHostUnhandledRejection);
+      process.removeListener("uncaughtException", onHostUncaughtException);
+    }
+  }
+}

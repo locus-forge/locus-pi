@@ -29,7 +29,10 @@ import type {
   ReadOnlyAgentCustomTool,
   ReadOnlyAgentToolResult,
 } from "../../../_shared/agent-runtime/agent-read-only-policy.js";
-import { isStaleInlineOperatorInteractionError } from "../../../_shared/operator/operator-interaction.js";
+import {
+  isStaleInlineOperatorInteractionError,
+  SupersededInlineOperatorInteractionError,
+} from "../../../_shared/operator/operator-interaction.js";
 import {
   requestOperatorQuestion,
   type OperatorQuestionResult,
@@ -43,6 +46,9 @@ const DEFAULT_REMOUNT_DELAY_MS = 250;
 export const WORKFLOW_ASK_NO_UI_MESSAGE =
   "workflow_ask failed closed: the parent session cannot mount an operator question " +
   "(no interactive UI). Run the workflow interactively or remove `ask: true` from this stage.";
+
+export const WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE =
+  "workflow_ask failed closed: the parent session interaction became unavailable before the operator answered.";
 
 export const WORKFLOW_ASK_EVIDENCE_PERSISTENCE_PREFIX =
   "workflow_ask failed closed after the operator answered: durable answer evidence could not be persisted";
@@ -135,13 +141,19 @@ const WORKFLOW_ASK_PARAMETERS: Record<string, unknown> = {
   },
 };
 
-/** One FIFO for the whole host process: the inline editor slot holds a single
- *  interaction, so concurrent asking children wait here instead of evicting
- *  each other's questions. */
-let liveAskQueueTail: Promise<unknown> = Promise.resolve();
-function enqueueLiveAsk<T>(job: () => Promise<T>): Promise<T> {
-  const next = liveAskQueueTail.then(job, job);
-  liveAskQueueTail = next.catch(() => undefined);
+/** One FIFO per session/UI owner: the inline editor slot holds a single
+ *  interaction, so concurrent asking children in the same session wait here
+ *  instead of evicting each other or blocking unrelated sessions. */
+const liveAskQueues = new WeakMap<object, Promise<unknown>>();
+function enqueueLiveAskForContext<T>(ctx: ExtensionContext, job: () => Promise<T>): Promise<T> {
+  const key = (ctx as { sessionManager?: object }).sessionManager ?? ctx.ui ?? ctx;
+  const previous = liveAskQueues.get(key) ?? Promise.resolve();
+  const next = previous.then(job, job);
+  const tail = next.catch(() => undefined);
+  liveAskQueues.set(key, tail);
+  void tail.finally(() => {
+    if (liveAskQueues.get(key) === tail) liveAskQueues.delete(key);
+  });
   return next;
 }
 
@@ -163,7 +175,9 @@ export function createWorkflowAskTool(deps: WorkflowAskToolDeps): ReadOnlyAgentC
       }
       deps.onWaitStart();
       try {
-        return await (deps.enqueue ?? enqueueLiveAsk)(() => walkQuestions(deps, toolCallId, parsed.questions, signal));
+        return await (deps.enqueue
+          ? deps.enqueue(() => walkQuestions(deps, toolCallId, parsed.questions, signal))
+          : enqueueLiveAskForContext(deps.ctx, () => walkQuestions(deps, toolCallId, parsed.questions, signal)));
       } finally {
         deps.onWaitEnd();
       }
@@ -261,11 +275,20 @@ async function walkQuestions(
     try {
       result = await requestQuestion(deps.ctx, spec, { signal });
     } catch (error) {
-      if (isStaleInlineOperatorInteractionError(error)) {
+      if (error instanceof SupersededInlineOperatorInteractionError) {
+        if (signal.aborted) return errorText(`${WORKFLOW_ASK_TOOL_NAME} aborted before the operator answered.`);
+        if (!parentCanMountQuestion(deps.ctx)) {
+          deps.failCall(WORKFLOW_ASK_NO_UI_MESSAGE, "ask-unavailable");
+          return errorText(WORKFLOW_ASK_NO_UI_MESSAGE);
+        }
         // Evicted by the operator's own editor interaction. The question is not
         // lost and not auto-answered: wait briefly and mount it again.
         await remountDelay(deps.remountDelayMs ?? DEFAULT_REMOUNT_DELAY_MS, signal);
         continue;
+      }
+      if (isStaleInlineOperatorInteractionError(error)) {
+        deps.failCall(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE, "ask-unavailable");
+        return errorText(WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE);
       }
       throw error;
     }

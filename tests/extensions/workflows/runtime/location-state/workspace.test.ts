@@ -115,6 +115,32 @@ describe("workflow runtime-owned workspace", () => {
     expect(() => manager.resolve(handle)).toThrow("workspace HEAD changed");
   });
 
+  it("works in a git repository without .locus-pi/ in .gitignore while still detecting real edits", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "locus-workflow-no-gitignore-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: root });
+      writeFileSync(path.join(root, "file.txt"), "one\n", "utf8");
+      execFileSync("git", ["add", "file.txt"], { cwd: root });
+      execFileSync("git", ["commit", "-qm", "initial"], { cwd: root });
+      const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+
+      const runDir = ensureWorkflowRunDir(root, "no-ignore-run");
+      const manager = createWorkflowWorkspaceManager({ projectRoot: root, runId: "no-ignore-run", runDir });
+      const handle = manager.allocate("check", head);
+
+      writeFileSync(path.join(runDir, "runtime", "journal.ndjson"), "{}\n", "utf8");
+      expect(manager.resolve(handle).head).toBe(head);
+      expect(manager.evidence()).toHaveLength(1);
+
+      writeFileSync(path.join(root, "file.txt"), "dirty\n", "utf8");
+      expect(() => manager.resolve(handle)).toThrow("original checkout changed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("rejects a symlinked run worktree base before Git can write outside", () => {
     const repo = repository();
     const outside = mkdtempSync(path.join(tmpdir(), "locus-workflow-worktree-outside-"));

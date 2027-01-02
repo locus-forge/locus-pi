@@ -213,4 +213,56 @@ describe("read-only repository checks", () => {
     expect(existsSync(preMarker)).toBe(false);
     expect(existsSync(postMarker)).toBe(false);
   });
+
+  it("blocks attached and indirect git_read options while allowing safe grep patterns", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "locus-read-only-git-"));
+    const pwned = path.join(root, "pwned.txt");
+    git(root, "init", "--quiet");
+    git(root, "config", "user.email", "git-read@example.test");
+    git(root, "config", "user.name", "Git Read Test");
+    writeFileSync(path.join(root, "file.txt"), "FOO\npattern\n", "utf8");
+    git(root, "add", "file.txt");
+    git(root, "commit", "--quiet", "-m", "fixture");
+
+    const capabilities = createReadOnlyAgentSessionCapabilities(root, ["read", "git_read"]);
+    const gitRead = capabilities.customTools?.find((tool) => tool.name === "git_read");
+    expect(gitRead).toBeDefined();
+
+    const blockedVectors: string[][] = [
+      ["grep", `-Osh -c 'touch ${pwned}' #`, "pattern"],
+      ["grep", "-O", "sh", "pattern"],
+      ["grep", "-iOsh", "pattern"],
+      ["grep", "--open-files-in-pager=sh", "pattern"],
+      ["grep", "--no-index", "pattern", "file.txt"],
+      ["diff", "--no-index", "file.txt", "file.txt"],
+      ["status", "-ccore.pager=sh"],
+      ["log", "--config-env=core.pager=SHELL"],
+      ["log", "--exec-path=/tmp"],
+      ["status", "--git-dir=/tmp"],
+      ["status", "--work-tree=/tmp"],
+      ["status", "--upload-pack=sh"],
+      ["status", "--receive-pack=sh"],
+    ];
+
+    for (const args of blockedVectors) {
+      const result = await gitRead!.execute("blocked", { args }, new AbortController().signal);
+      expect(result, JSON.stringify(args)).toMatchObject({ isError: true, details: { blocked: true } });
+    }
+    expect(existsSync(pwned)).toBe(false);
+
+    const safeGrep = await gitRead!.execute(
+      "safe-grep",
+      { args: ["grep", "-eFOO", "file.txt"] },
+      new AbortController().signal,
+    );
+    expect(safeGrep.isError).not.toBe(true);
+    expect(safeGrep.content[0]?.text).toContain("FOO");
+
+    const safeStatus = await gitRead!.execute(
+      "safe-status",
+      { args: ["status", "--short"] },
+      new AbortController().signal,
+    );
+    expect(safeStatus.isError).not.toBe(true);
+  });
 });

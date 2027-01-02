@@ -41,6 +41,9 @@ export function installAgentInterruptGuard(ctx: ExtensionContext): void {
 
     confirmationOpen = true;
     const activeCount = activeRows.length;
+    const authorities = activeRows
+      .map((row) => agentLiveStore.captureCancellationAuthority(row.id))
+      .filter((authority): authority is NonNullable<typeof authority> => authority !== undefined);
     void ctx.ui
       .confirm(
         "Interrupt agent operation?",
@@ -52,7 +55,7 @@ export function installAgentInterruptGuard(ctx: ExtensionContext): void {
           ctx.ui.notify("Agent operation continues.", "info");
           return;
         }
-        for (const row of activeRows) agentLiveStore.cancel(row.id);
+        for (const authority of authorities) agentLiveStore.cancelWithAuthority(authority);
         ctx.abort?.();
         ctx.ui.notify("Agent cancellation requested.", "warning");
       })

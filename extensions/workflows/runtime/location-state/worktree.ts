@@ -71,6 +71,15 @@ export interface WorkflowWorkspaceManagerOptions {
   runDir: string;
 }
 
+const ORIGINAL_CHECKOUT_STATUS_ARGS = [
+  "status",
+  "--porcelain=v1",
+  "--untracked-files=all",
+  "--",
+  ".",
+  ":(exclude).locus-pi",
+];
+
 export function createWorkflowWorkspaceManager(options: WorkflowWorkspaceManagerOptions): WorkflowWorkspaceManager {
   let originalState: { repoRoot: string; head: string; status: string } | undefined;
   const workspaces = new Map<string, WorkflowWorkspaceEvidence>();
@@ -82,7 +91,7 @@ export function createWorkflowWorkspaceManager(options: WorkflowWorkspaceManager
     originalState = {
       repoRoot,
       head: gitOutput(repoRoot, ["rev-parse", "HEAD"]),
-      status: gitOutput(repoRoot, ["status", "--porcelain=v1", "--untracked-files=all"]),
+      status: gitOutput(repoRoot, ORIGINAL_CHECKOUT_STATUS_ARGS),
     };
     return originalState;
   }
@@ -90,7 +99,7 @@ export function createWorkflowWorkspaceManager(options: WorkflowWorkspaceManager
   function verifyOriginalCheckout(): void {
     const original = ensureOriginalState();
     const currentHead = gitOutput(original.repoRoot, ["rev-parse", "HEAD"]);
-    const currentStatus = gitOutput(original.repoRoot, ["status", "--porcelain=v1", "--untracked-files=all"]);
+    const currentStatus = gitOutput(original.repoRoot, ORIGINAL_CHECKOUT_STATUS_ARGS);
     if (currentHead !== original.head || currentStatus !== original.status) {
       throw new Error(
         `Workflow workspace safety check failed: original checkout changed (expected HEAD ${original.head}).`,

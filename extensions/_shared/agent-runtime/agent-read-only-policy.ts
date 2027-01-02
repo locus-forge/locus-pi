@@ -589,7 +589,8 @@ function validateGitReadInput(input: unknown): ArgvValidation {
       reason: `git_read blocks mutating or unsupported subcommand: ${subcommand}`,
     };
   }
-  if (args.slice(1).some(blockedOption)) {
+  const rest = args.slice(1);
+  if (hasBlockedGitOption(subcommand, rest)) {
     return {
       ok: false,
       reason: "git_read blocks output, configuration, pager, signature, and external-process options.",
@@ -601,21 +602,17 @@ function validateGitReadInput(input: unknown): ArgvValidation {
   return parsed;
 }
 
-function blockedOption(arg: string): boolean {
-  return (
-    arg === "--ext-diff" ||
-    arg === "--textconv" ||
-    arg === "--show-signature" ||
-    arg === "--paginate" ||
-    arg === "--config-env" ||
-    arg === "-c" ||
-    arg === "-O" ||
-    arg === "--output" ||
-    arg.startsWith("--output=") ||
-    arg === "--open-files-in-pager" ||
-    arg.startsWith("--open-files-in-pager=") ||
-    arg.includes("%G")
-  );
+const BLOCKED_GIT_OPTION_PATTERN =
+  /^--(?:ext-diff|textconv|show-signature|paginate|no-index)$|^--(?:config-env|exec-path|git-dir|work-tree|upload-pack|receive-pack|output|open-files-in-pager)(?:=|$)|^-[cO]|%G/;
+
+function hasBlockedGitOption(subcommand: string, args: readonly string[]): boolean {
+  let afterDoubleDash = false;
+  for (const arg of args) {
+    if (arg === "--") afterDoubleDash = true;
+    else if (BLOCKED_GIT_OPTION_PATTERN.test(arg)) return true;
+    else if (!afterDoubleDash && subcommand === "grep" && /^-[^-efmABCW]*O/.test(arg)) return true;
+  }
+  return false;
 }
 
 function executeGit(
