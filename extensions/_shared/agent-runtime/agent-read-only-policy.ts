@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Stats } from "node:fs";
 import type { ReadOnlyAgentToolResult } from "./output-acceptance/agent-output-contract.js";
+import { GIT_DIFF_SUBCOMMANDS, validateGitReadArgs } from "./read-only/git-read-policy.js";
 export type { ReadOnlyAgentToolResult } from "./output-acceptance/agent-output-contract.js";
 export interface ReadOnlyAgentCustomTool {
   name: string;
@@ -92,23 +93,6 @@ const AST_INDEX_COMMANDS = new Set([
 ]);
 const MAX_AST_INDEX_MILLISECONDS = 120_000;
 const MAX_REPOSITORY_CHECK_MILLISECONDS = 5 * 60_000;
-const GIT_QUERY_SUBCOMMANDS = new Set([
-  "branch",
-  "describe",
-  "diff",
-  "diff-files",
-  "diff-index",
-  "diff-tree",
-  "grep",
-  "log",
-  "ls-files",
-  "merge-base",
-  "name-rev",
-  "rev-parse",
-  "show",
-  "status",
-]);
-const GIT_DIFF_SUBCOMMANDS = new Set(["diff", "diff-files", "diff-index", "diff-tree", "log", "show"]);
 const MAX_ARGS = 80;
 const MAX_ARG_LENGTH = 4_096;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -558,7 +542,7 @@ function createGitReadTool(cwd: string): ReadOnlyAgentCustomTool {
       },
     },
     async execute(_toolCallId, input, signal) {
-      const validation = validateGitReadInput(input);
+      const validation = validateGitReadInput(input, cwd);
       if (!validation.ok) return blocked(validation.reason);
       const [subcommand, ...rest] = validation.args;
       const hardenedArgs = [
@@ -578,41 +562,10 @@ function createGitReadTool(cwd: string): ReadOnlyAgentCustomTool {
   };
 }
 
-function validateGitReadInput(input: unknown): ArgvValidation {
+function validateGitReadInput(input: unknown, cwd: string): ArgvValidation {
   const parsed = parseArgvInput(input, "git_read");
   if (!parsed.ok) return parsed;
-  const args = parsed.args;
-  const subcommand = args[0]!;
-  if (!GIT_QUERY_SUBCOMMANDS.has(subcommand)) {
-    return {
-      ok: false,
-      reason: `git_read blocks mutating or unsupported subcommand: ${subcommand}`,
-    };
-  }
-  const rest = args.slice(1);
-  if (hasBlockedGitOption(subcommand, rest)) {
-    return {
-      ok: false,
-      reason: "git_read blocks output, configuration, pager, signature, and external-process options.",
-    };
-  }
-  if (subcommand === "branch" && !(args.length === 2 && args[1] === "--show-current")) {
-    return { ok: false, reason: "git_read allows `branch` only for showing the current branch." };
-  }
-  return parsed;
-}
-
-const BLOCKED_GIT_OPTION_PATTERN =
-  /^--(?:ext-diff|textconv|show-signature|paginate|no-index)$|^--(?:config-env|exec-path|git-dir|work-tree|upload-pack|receive-pack|output|open-files-in-pager)(?:=|$)|^-[cO]|%G/;
-
-function hasBlockedGitOption(subcommand: string, args: readonly string[]): boolean {
-  let afterDoubleDash = false;
-  for (const arg of args) {
-    if (arg === "--") afterDoubleDash = true;
-    else if (BLOCKED_GIT_OPTION_PATTERN.test(arg)) return true;
-    else if (!afterDoubleDash && subcommand === "grep" && /^-[^-efmABCW]*O/.test(arg)) return true;
-  }
-  return false;
+  return validateGitReadArgs(parsed.args, cwd);
 }
 
 function executeGit(

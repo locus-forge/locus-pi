@@ -204,4 +204,86 @@ describe("driveChildTurn stream-incomplete drain guard", () => {
     expect(result.promptAccepted).toBe(true);
     expect(result.settlement).toBe("completed");
   });
+
+  it("does not install orphan drain timers when aborted before prompt resolves", async () => {
+    let listener: ((event: unknown) => void) | undefined;
+    let resolvePrompt!: () => void;
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const session = {
+      isStreaming: false,
+      subscribe(cb: (event: unknown) => void) {
+        listener = cb;
+        return () => {
+          listener = undefined;
+        };
+      },
+      prompt() {
+        listener?.({ type: "turn_start" });
+        return new Promise<void>((resolve) => {
+          resolvePrompt = resolve;
+        });
+      },
+    };
+    const abort = new AbortController();
+    const execution = agentLiveStore.beginExecution({ id: "drain-aborted", label: "Drain abort test" });
+    const pending = driveChildTurn(
+      session as unknown as Parameters<typeof driveChildTurn>[0],
+      "hi",
+      abort.signal,
+      undefined,
+      undefined,
+      execution,
+      undefined,
+      undefined,
+      false,
+      false,
+      30,
+    );
+    abort.abort("cancelled");
+    const result = await pending;
+    expect(result.settlement).toBe("aborted");
+    resolvePrompt();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+  });
+
+  it("rechecks isStreaming across false -> true -> false transitions before failing stream_incomplete", async () => {
+    let listener: ((event: unknown) => void) | undefined;
+    const session = {
+      isStreaming: false,
+      subscribe(cb: (event: unknown) => void) {
+        listener = cb;
+        return () => {
+          listener = undefined;
+        };
+      },
+      async prompt() {
+        listener?.({ type: "turn_start" });
+        setTimeout(() => {
+          session.isStreaming = true;
+        }, 20);
+        setTimeout(() => {
+          session.isStreaming = false;
+        }, 70);
+      },
+    };
+    const execution = agentLiveStore.beginExecution({ id: "drain-retry-flap", label: "Drain flap test" });
+    const startedAt = Date.now();
+    const result = await driveChildTurn(
+      session as unknown as Parameters<typeof driveChildTurn>[0],
+      "hi",
+      new AbortController().signal,
+      undefined,
+      undefined,
+      execution,
+      undefined,
+      undefined,
+      false,
+      false,
+      45,
+    );
+    const elapsed = Date.now() - startedAt;
+    expect(result.settlement).toBe("stream_incomplete");
+    expect(elapsed).toBeGreaterThanOrEqual(100);
+  });
 });

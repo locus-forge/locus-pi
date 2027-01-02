@@ -147,6 +147,7 @@ export async function driveChildTurn(
   let cancelTimer: (() => void) | undefined;
   let clearDrain: (() => void) | undefined;
   let onAbort: (() => void) | undefined;
+  let disposed = false;
   try {
     const aborted = new Promise<"aborted">((resolve) => {
       onAbort = () => resolve("aborted");
@@ -164,6 +165,7 @@ export async function driveChildTurn(
     // input handler or extension command absorbed the prompt, and agent_end will never come.
     const completed = (async (): Promise<"completed" | "not_dispatched" | "stream_incomplete"> => {
       await session.prompt(kickoff, { source: "locus-pi-agent-sdk-host" });
+      if (disposed) return "completed";
       if (!promptAccepted) return "not_dispatched";
       if (endedSettled) return "completed";
       return new Promise<"completed" | "stream_incomplete">((resolve) => {
@@ -177,7 +179,7 @@ export async function driveChildTurn(
           resolve(outcome);
         };
         const syncDrain = (): void => {
-          if (endedSettled) {
+          if (disposed || endedSettled) {
             finish("completed");
             return;
           }
@@ -189,7 +191,15 @@ export async function driveChildTurn(
             return;
           }
           if (drainTimer === undefined) {
-            drainTimer = setTimeout(() => finish("stream_incomplete"), endDrainTimeoutMs);
+            drainTimer = setTimeout(() => {
+              drainTimer = undefined;
+              if (disposed || endedSettled) {
+                finish("completed");
+                return;
+              }
+              if (session.isStreaming === true) return;
+              finish("stream_incomplete");
+            }, endDrainTimeoutMs);
             drainTimer.unref?.();
           }
         };
@@ -209,6 +219,7 @@ export async function driveChildTurn(
     const settlement = await Promise.race([completed, aborted, timedOut, toolLimited, turnLimited]);
     return { settlement, recordedToolNames: [...recordedToolNames].sort(), promptAccepted };
   } finally {
+    disposed = true;
     clearDrain?.();
     unregisterInput();
     unsubscribe();

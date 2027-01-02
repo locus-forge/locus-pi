@@ -1087,6 +1087,9 @@ export async function runWorkflowScript(opts: RunWorkflowScriptOptions): Promise
         onOutOfBandFailure: (error) => {
           if (!runAbort.signal.aborted) runAbort.abort(error);
         },
+        ...(inheritedCoordination === undefined
+          ? { drain: (error) => executionCoordination.sharedExecution.close(error) }
+          : {}),
         onUndrained: (graceMs) => {
           retainLeaseReason = `Workflow workspace lease retained: active branches did not drain within ${graceMs}ms after an out-of-band failure.`;
         },

@@ -13,7 +13,10 @@ import { hasActiveAgentSessionViewer } from "../session-viewer.js";
 const guardByUi = new WeakMap<object, () => void>();
 
 /** Intercept Pi's global app.interrupt Escape only while a visible agent run is active. */
-export function installAgentInterruptGuard(ctx: ExtensionContext): void {
+export function installAgentInterruptGuard(
+  ctx: ExtensionContext,
+  options?: { captureParentTurn?: () => unknown },
+): void {
   guardByUi.get(ctx.ui)?.();
   guardByUi.delete(ctx.ui);
   if (
@@ -41,6 +44,10 @@ export function installAgentInterruptGuard(ctx: ExtensionContext): void {
 
     confirmationOpen = true;
     const activeCount = activeRows.length;
+    const capturedSessionId = getSessionId(ctx);
+    const capturedSignal = ctx.signal;
+    const capturedParentTurn = options?.captureParentTurn?.();
+    const capturedRows = activeRows.map((row) => ({ id: row.id, startedAt: row.startedAt }));
     const authorities = activeRows
       .map((row) => agentLiveStore.captureCancellationAuthority(row.id))
       .filter((authority): authority is NonNullable<typeof authority> => authority !== undefined);
@@ -55,9 +62,32 @@ export function installAgentInterruptGuard(ctx: ExtensionContext): void {
           ctx.ui.notify("Agent operation continues.", "info");
           return;
         }
-        for (const authority of authorities) agentLiveStore.cancelWithAuthority(authority);
-        ctx.abort?.();
-        ctx.ui.notify("Agent cancellation requested.", "warning");
+        let cancelledChildren = 0;
+        for (const authority of authorities) {
+          if (agentLiveStore.cancelWithAuthority(authority)) cancelledChildren += 1;
+        }
+        const sameSession = getSessionId(ctx) === capturedSessionId;
+        const sameParentTurn =
+          options?.captureParentTurn === undefined || options.captureParentTurn() === capturedParentTurn;
+        const sameSignal = capturedSignal === undefined || (ctx.signal === capturedSignal && !capturedSignal.aborted);
+        const rowsStillCurrent =
+          authorities.length > 0
+            ? cancelledChildren > 0
+            : capturedRows.some((captured) => {
+                const live = agentLiveStore.rows.get(captured.id);
+                return (
+                  live !== undefined &&
+                  (live.status === "working" || live.status === "queued") &&
+                  live.startedAt === captured.startedAt
+                );
+              });
+        const canAbortParent = !ctx.isIdle() && sameSession && sameParentTurn && sameSignal && rowsStillCurrent;
+        if (canAbortParent) ctx.abort?.();
+        if (cancelledChildren > 0 || canAbortParent) {
+          ctx.ui.notify("Agent cancellation requested.", "warning");
+        } else {
+          ctx.ui.notify("Agent operation already finished; nothing was cancelled.", "info");
+        }
       })
       .catch(() => {
         confirmationOpen = false;

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -214,55 +214,84 @@ describe("read-only repository checks", () => {
     expect(existsSync(postMarker)).toBe(false);
   });
 
-  it("blocks attached and indirect git_read options while allowing safe grep patterns", async () => {
+  it("blocks attached, abbreviated, and out-of-repo git_read options while allowing safe queries", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "locus-read-only-git-"));
+    const outsideDir = mkdtempSync(path.join(tmpdir(), "locus-read-only-outside-"));
+    const outsideFile = path.join(outsideDir, "outside.txt");
+    const outsideFile2 = path.join(outsideDir, "outside2.txt");
     const pwned = path.join(root, "pwned.txt");
-    git(root, "init", "--quiet");
-    git(root, "config", "user.email", "git-read@example.test");
-    git(root, "config", "user.name", "Git Read Test");
-    writeFileSync(path.join(root, "file.txt"), "FOO\npattern\n", "utf8");
-    git(root, "add", "file.txt");
-    git(root, "commit", "--quiet", "-m", "fixture");
+    const symlinkToOutside = path.join(root, "link-outside.txt");
+    try {
+      git(root, "init", "--quiet");
+      git(root, "config", "user.email", "git-read@example.test");
+      git(root, "config", "user.name", "Git Read Test");
+      writeFileSync(path.join(root, "file.txt"), "FOO\npattern --\n", "utf8");
+      writeFileSync(outsideFile, "secret\n", "utf8");
+      writeFileSync(outsideFile2, "secret2\n", "utf8");
+      symlinkSync(outsideFile, symlinkToOutside);
+      git(root, "add", "file.txt");
+      git(root, "commit", "--quiet", "-m", "fixture");
 
-    const capabilities = createReadOnlyAgentSessionCapabilities(root, ["read", "git_read"]);
-    const gitRead = capabilities.customTools?.find((tool) => tool.name === "git_read");
-    expect(gitRead).toBeDefined();
+      const capabilities = createReadOnlyAgentSessionCapabilities(root, ["read", "git_read"]);
+      const gitRead = capabilities.customTools?.find((tool) => tool.name === "git_read");
+      expect(gitRead).toBeDefined();
 
-    const blockedVectors: string[][] = [
-      ["grep", `-Osh -c 'touch ${pwned}' #`, "pattern"],
-      ["grep", "-O", "sh", "pattern"],
-      ["grep", "-iOsh", "pattern"],
-      ["grep", "--open-files-in-pager=sh", "pattern"],
-      ["grep", "--no-index", "pattern", "file.txt"],
-      ["diff", "--no-index", "file.txt", "file.txt"],
-      ["status", "-ccore.pager=sh"],
-      ["log", "--config-env=core.pager=SHELL"],
-      ["log", "--exec-path=/tmp"],
-      ["status", "--git-dir=/tmp"],
-      ["status", "--work-tree=/tmp"],
-      ["status", "--upload-pack=sh"],
-      ["status", "--receive-pack=sh"],
-    ];
+      const blockedVectors: string[][] = [
+        ["grep", `-Osh -c 'touch ${pwned}' #`, "pattern"],
+        ["grep", "-O", "sh", "pattern"],
+        ["grep", "-iOsh", "pattern"],
+        ["grep", "-WOsh", "pattern"],
+        ["grep", "-e", "--", "-Osh", "pattern"],
+        ["grep", "--open-files-in-pager=sh", "pattern"],
+        ["grep", "--open-files-in-p=sh", "pattern"],
+        ["grep", "--no-index", "pattern", "file.txt"],
+        ["grep", "--no-ind", "pattern", "file.txt"],
+        ["grep", "-f", outsideFile, "pattern"],
+        ["grep", `--file=${outsideFile}`, "pattern"],
+        ["diff", "--no-index", "file.txt", "file.txt"],
+        ["diff", "--ext-d", "HEAD"],
+        ["diff", "--out=/tmp/x", "HEAD"],
+        ["diff", outsideFile, outsideFile2],
+        ["diff", "../outside.txt", "file.txt"],
+        ["diff", "link-outside.txt", "file.txt"],
+        ["ls-files", `--exclude-from=${outsideFile}`],
+        ["ls-files", "-X", outsideFile],
+        ["status", "-ccore.pager=sh"],
+        ["log", "--config-env=core.pager=SHELL"],
+        ["log", "--exec-path=/tmp"],
+        ["log", "--format=%G?"],
+        ["status", "--git-dir=/tmp"],
+        ["status", "--work-tree=/tmp"],
+        ["status", "--upload-pack=sh"],
+        ["status", "--receive-pack=sh"],
+      ];
 
-    for (const args of blockedVectors) {
-      const result = await gitRead!.execute("blocked", { args }, new AbortController().signal);
-      expect(result, JSON.stringify(args)).toMatchObject({ isError: true, details: { blocked: true } });
+      for (const args of blockedVectors) {
+        const result = await gitRead!.execute("blocked", { args }, new AbortController().signal);
+        expect(result, JSON.stringify(args)).toMatchObject({ isError: true, details: { blocked: true } });
+      }
+      expect(existsSync(pwned)).toBe(false);
+
+      const allowedVectors: Array<{ args: string[]; contains?: string }> = [
+        { args: ["grep", "-eFOO", "file.txt"], contains: "FOO" },
+        { args: ["grep", "-e", "--", "file.txt"], contains: "pattern --" },
+        { args: ["grep", "-inW", "pattern", "file.txt"], contains: "pattern" },
+        { args: ["diff", "--stat", "HEAD"] },
+        { args: ["log", "-n5", "--oneline"], contains: "fixture" },
+        { args: ["log", "--format=%H %s", "-1"], contains: "fixture" },
+        { args: ["ls-files", "--cached", "--others", "--exclude-standard"], contains: "file.txt" },
+        { args: ["rev-parse", "--short", "HEAD"] },
+        { args: ["branch", "--show-current"] },
+        { args: ["status", "--short"] },
+      ];
+      for (const { args, contains } of allowedVectors) {
+        const result = await gitRead!.execute("allowed", { args }, new AbortController().signal);
+        expect(result.isError, JSON.stringify(args)).not.toBe(true);
+        if (contains !== undefined) expect(result.content[0]?.text, JSON.stringify(args)).toContain(contains);
+      }
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
-    expect(existsSync(pwned)).toBe(false);
-
-    const safeGrep = await gitRead!.execute(
-      "safe-grep",
-      { args: ["grep", "-eFOO", "file.txt"] },
-      new AbortController().signal,
-    );
-    expect(safeGrep.isError).not.toBe(true);
-    expect(safeGrep.content[0]?.text).toContain("FOO");
-
-    const safeStatus = await gitRead!.execute(
-      "safe-status",
-      { args: ["status", "--short"] },
-      new AbortController().signal,
-    );
-    expect(safeStatus.isError).not.toBe(true);
   });
 });

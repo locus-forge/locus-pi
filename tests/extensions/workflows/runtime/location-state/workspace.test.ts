@@ -141,6 +141,33 @@ describe("workflow runtime-owned workspace", () => {
     }
   });
 
+  it("supports a nested project root without .locus-pi/ in .gitignore", () => {
+    const repoRoot = mkdtempSync(path.join(tmpdir(), "locus-workflow-nested-no-gitignore-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: repoRoot });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repoRoot });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: repoRoot });
+      const nestedProject = path.join(repoRoot, "apps", "subproject");
+      mkdirSync(nestedProject, { recursive: true });
+      writeFileSync(path.join(nestedProject, "file.txt"), "one\n", "utf8");
+      execFileSync("git", ["add", "apps/subproject/file.txt"], { cwd: repoRoot });
+      execFileSync("git", ["commit", "-qm", "initial"], { cwd: repoRoot });
+      const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
+
+      const runDir = ensureWorkflowRunDir(nestedProject, "nested-run");
+      const manager = createWorkflowWorkspaceManager({ projectRoot: nestedProject, runId: "nested-run", runDir });
+      const handle = manager.allocate("check", head);
+
+      writeFileSync(path.join(runDir, "runtime", "journal.ndjson"), "{}\n", "utf8");
+      expect(manager.resolve(handle).head).toBe(head);
+
+      writeFileSync(path.join(nestedProject, "file.txt"), "dirty\n", "utf8");
+      expect(() => manager.resolve(handle)).toThrow("original checkout changed");
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
   it("rejects a symlinked run worktree base before Git can write outside", () => {
     const repo = repository();
     const outside = mkdtempSync(path.join(tmpdir(), "locus-workflow-worktree-outside-"));

@@ -347,4 +347,120 @@ describe("workflow_ask — FIFO across concurrent children", () => {
     releaseFirst?.({ status: "answered", kind: "option", answer: "sqlite", label: "sqlite" });
     await Promise.all([callA, callB]);
   });
+
+  it("does not block unrelated session ids sharing one sessionManager", async () => {
+    const order: string[] = [];
+    let releaseFirst: ((result: OperatorQuestionResult) => void) | undefined;
+    let activeId = "session-a";
+    const manager = { getSessionId: () => activeId };
+    const sharedA = { hasUI: true, mode: "tui", sessionManager: manager } as unknown as ExtensionContext;
+    const sharedB = { hasUI: true, mode: "tui", sessionManager: manager } as unknown as ExtensionContext;
+    const first = makeDeps(
+      {
+        ctx: sharedA,
+        requestQuestion: () => {
+          order.push("a-mounted");
+          return new Promise<OperatorQuestionResult>((resolve) => {
+            releaseFirst = resolve;
+          });
+        },
+      },
+      { globalQueue: true },
+    );
+    const second = makeDeps(
+      {
+        ctx: sharedB,
+        requestQuestion: async () => {
+          order.push("b-mounted");
+          return { status: "answered", kind: "custom", answer: "from-b" };
+        },
+      },
+      { globalQueue: true },
+    );
+    const callA = createWorkflowAskTool(first.deps).execute("a", ONE_QUESTION, signal());
+    await vi.waitFor(() => expect(order).toEqual(["a-mounted"]));
+    activeId = "session-b";
+    const callB = createWorkflowAskTool(second.deps).execute("b", ONE_QUESTION, signal());
+    await vi.waitFor(() => expect(order).toEqual(["a-mounted", "b-mounted"]));
+    releaseFirst?.({ status: "answered", kind: "option", answer: "sqlite", label: "sqlite" });
+    await Promise.all([callA, callB]);
+  });
+
+  it("aborts a queued caller immediately while preserving FIFO for later waiters", async () => {
+    const order: string[] = [];
+    let releaseFirst: ((result: OperatorQuestionResult) => void) | undefined;
+    const sharedCtx = {
+      hasUI: true,
+      mode: "tui",
+      sessionManager: { getSessionId: () => "s1" },
+    } as unknown as ExtensionContext;
+    const first = makeDeps(
+      {
+        ctx: sharedCtx,
+        requestQuestion: () => {
+          order.push("first-mounted");
+          return new Promise<OperatorQuestionResult>((resolve) => {
+            releaseFirst = resolve;
+          });
+        },
+      },
+      { globalQueue: true },
+    );
+    const second = makeDeps(
+      {
+        ctx: sharedCtx,
+        requestQuestion: async () => {
+          order.push("second-mounted");
+          return { status: "answered", kind: "custom", answer: "second" };
+        },
+      },
+      { globalQueue: true },
+    );
+    const third = makeDeps(
+      {
+        ctx: sharedCtx,
+        requestQuestion: async () => {
+          order.push("third-mounted");
+          return { status: "answered", kind: "custom", answer: "third" };
+        },
+      },
+      { globalQueue: true },
+    );
+    const secondAbort = new AbortController();
+    const call1 = createWorkflowAskTool(first.deps).execute("1", ONE_QUESTION, signal());
+    const call2 = createWorkflowAskTool(second.deps).execute("2", ONE_QUESTION, secondAbort.signal);
+    const call3 = createWorkflowAskTool(third.deps).execute("3", ONE_QUESTION, signal());
+    await vi.waitFor(() => expect(order).toEqual(["first-mounted"]));
+    secondAbort.abort("cancelled");
+    const abortedResult = await call2;
+    expect(abortedResult.isError).toBe(true);
+    expect(abortedResult.content[0]?.text).toContain("aborted");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(order).toEqual(["first-mounted"]);
+    releaseFirst?.({ status: "answered", kind: "option", answer: "sqlite", label: "sqlite" });
+    await Promise.all([call1, call3]);
+    expect(order).toEqual(["first-mounted", "third-mounted"]);
+  });
+
+  it("fails closed when the session id changes before remounting a superseded question", async () => {
+    let sessionId = "session-1";
+    let calls = 0;
+    const ctx = {
+      hasUI: true,
+      mode: "tui",
+      sessionManager: { getSessionId: () => sessionId },
+    } as unknown as ExtensionContext;
+    const { deps, failures } = makeDeps({
+      ctx,
+      requestQuestion: async () => {
+        calls += 1;
+        sessionId = "session-2";
+        throw new SupersededInlineOperatorInteractionError();
+      },
+    });
+    const result = await createWorkflowAskTool(deps).execute("call-1", ONE_QUESTION, signal());
+    expect(calls).toBe(1);
+    expect(result.isError).toBe(true);
+    expect(failures).toEqual([{ message: WORKFLOW_ASK_SESSION_UNAVAILABLE_MESSAGE, cause: "ask-unavailable" }]);
+  });
 });

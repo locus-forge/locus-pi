@@ -337,4 +337,77 @@ describe("workflow runner — host-crash containment (Iskhod-1)", () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 10_000);
+
+  it("retains the lease when fail-fast Promise.all settles before an undrained sibling finishes", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "wf-crash-promise-all-"));
+    let releaseHung: (() => void) | undefined;
+    try {
+      let markFastReady!: () => void;
+      let markHungReady!: () => void;
+      const bothReady = Promise.all([
+        new Promise<void>((resolve) => {
+          markFastReady = resolve;
+        }),
+        new Promise<void>((resolve) => {
+          markHungReady = resolve;
+        }),
+      ]);
+      void bothReady.then(() => {
+        Promise.reject(new Error("detached-promise-all-crash"));
+      });
+      writeWorkflow(
+        root,
+        "fail-fast-all",
+        `export default async function (dsl) {\n` +
+          `  return Promise.all([\n` +
+          `    dsl.agent("fast", { label: "fast" }),\n` +
+          `    dsl.agent("hung", { label: "hung" }),\n` +
+          `  ]);\n` +
+          `}\n`,
+      );
+      const h = createHarness(root);
+      const res = await runWorkflowScript({
+        pi: h.pi,
+        ctx: h.ctx,
+        signal: new AbortController().signal,
+        name: "fail-fast-all",
+        createExecutor: (): AgentExecutor => ({
+          run: (req, signal) => {
+            if (req.task.includes("fast")) {
+              return new Promise((_resolve, reject) => {
+                signal.addEventListener("abort", () => reject(new Error("fast aborted")), { once: true });
+                markFastReady();
+              });
+            }
+            return new Promise((resolve) => {
+              releaseHung = () =>
+                resolve({
+                  status: "cancelled",
+                  agentName: "sub-agent",
+                  reason: "released",
+                  diagnostics: [],
+                  lifecycleEntryIds: [],
+                });
+              markHungReady();
+            });
+          },
+        }),
+      });
+      expect(res.ok).toBe(false);
+      expect(res.disposition?.status).toBe("failed");
+      expect(res.error).toContain("detached-promise-all-crash");
+      expect(findLeaseFiles(root)).toHaveLength(1);
+      expect(res.finalizationErrors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            stage: "lease-release",
+            message: expect.stringContaining("did not drain"),
+          }),
+        ]),
+      );
+    } finally {
+      releaseHung?.();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 10_000);
 });

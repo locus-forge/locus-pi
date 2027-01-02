@@ -1,5 +1,6 @@
 /** Direct, package-owned Fusion execution with ordinary Workflow evidence. */
 
+import { rmSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "../../_shared/host/pi-api.js";
 import { getProjectRoot, getWorkingDirectory, isOneShotHostMode } from "../../_shared/host/pi-api.js";
@@ -161,20 +162,22 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
       disposition = { status: "failed" };
       journal.push(recordErrorLine(finalError));
     }
-    const report = writeWorkflowRunReport(
-      {
-        projectRoot,
-        runId,
-        runDir,
-        workspaceDir: workspace.absolutePath,
-        status: disposition.status,
-        result: prepared,
-        ...(finalError === undefined ? {} : { error: finalError }),
-        journal,
-        budget: { applied: budget, peakConcurrency: runtime.peakAgentConcurrency() },
-      },
-      artifactStore,
-    );
+    const writeRunReport = (status: WorkflowDisposition["status"], reportError: string | undefined) =>
+      writeWorkflowRunReport(
+        {
+          projectRoot,
+          runId,
+          runDir,
+          workspaceDir: workspace.absolutePath,
+          status,
+          result: prepared,
+          ...(reportError === undefined ? {} : { error: reportError }),
+          journal,
+          budget: { applied: budget, peakConcurrency: runtime.peakAgentConcurrency() },
+        },
+        artifactStore,
+      );
+    let report = writeRunReport(disposition.status, finalError);
     if (!report.ok) journal.push(recordErrorLine(`Fusion run report was not written: ${report.message}`));
     const artifactRefs = artifactStore
       .list()
@@ -202,6 +205,8 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
       finalOk = false;
       disposition = { status: "failed" };
       journal.push(recordErrorLine(releaseError));
+      report = writeRunReport("failed", finalError);
+      if (!report.ok) journal.push(recordErrorLine(`Fusion run report was not written: ${report.message}`));
       resultPersistence = writeWorkflowResultJson(runDir, {
         ...resultPayload,
         ok: false,
@@ -209,6 +214,13 @@ export async function runDirectFusion(options: DirectFusionRunOptions): Promise<
         error: finalError,
         journal,
       });
+      if (!resultPersistence.ok) {
+        try {
+          rmSync(workflowResultFile(runDir), { force: true });
+        } catch {
+          // Best-effort cleanup so a stale completed receipt cannot survive a failed rewrite.
+        }
+      }
     }
     const persistenceError = resultPersistence.ok ? undefined : resultPersistence.message;
     const returnedError = finalError ?? persistenceError;

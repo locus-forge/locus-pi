@@ -1,9 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentExecutor, AgentRunRequest } from "../../../../extensions/_shared/agent-runtime/agent-runner.js";
 import * as resultModule from "../../../../extensions/workflows/runtime/records/result.js";
+import * as runReportModule from "../../../../extensions/workflows/runtime/records/run-report.js";
+import * as workflowOutputModule from "../../../../extensions/workflows/runtime/workflow-output.js";
 import { runDirectFusion } from "../../../../extensions/workflows/fusion/runner.js";
 import { createHarness } from "../../../test-harness.js";
 
@@ -155,5 +157,114 @@ describe("direct Fusion runner lifecycle", () => {
     expect(leasePresentDuringResultWrite).toBe(true);
     expect(resultExistsAtWrite).toBe(true);
     expect(findLeaseFiles(root)).toEqual([]);
+  });
+
+  function answeringExecutor() {
+    return ({ model }: { model?: unknown }): AgentExecutor => ({
+      async run(request: AgentRunRequest) {
+        const id = (model as { id?: string } | undefined)?.id ?? "unknown";
+        return {
+          status: "completed",
+          agentName: request.agent?.name ?? "sub-agent",
+          reason: "answered",
+          text: id === "judge" ? "Final answer." : `${id} answer`,
+          executedModel: `test/${id}`,
+          activeToolNames: [],
+          diagnostics: [],
+          lifecycleEntryIds: [],
+        };
+      },
+    });
+  }
+
+  it("regenerates run report and result.json as failed when lease release fails", async () => {
+    const root = fixtureRoot();
+    const harness = createHarness(root, {
+      mode: "json",
+      models: [
+        { provider: "test", id: "alpha" },
+        { provider: "test", id: "beta" },
+        { provider: "test", id: "judge" },
+      ],
+    });
+    const reportSpy = vi.spyOn(runReportModule, "writeWorkflowRunReport");
+    vi.spyOn(workflowOutputModule, "releaseWorkflowRootLease").mockImplementationOnce(() => {
+      throw new Error("injected lease release failure");
+    });
+
+    const result = await runDirectFusion({
+      pi: harness.pi,
+      ctx: harness.ctx,
+      signal: new AbortController().signal,
+      question: "Pick one.",
+      mode: "tool-free",
+      members: [
+        { label: "m1", model: "test/alpha" },
+        { label: "m2", model: "test/beta" },
+      ],
+      judge: { label: "judge", model: "test/judge" },
+      createExecutor: answeringExecutor(),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.disposition.status).toBe("failed");
+    expect(result.error).toContain("injected lease release failure");
+    expect(reportSpy).toHaveBeenCalledTimes(2);
+    expect(reportSpy.mock.calls[1]?.[0]).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("injected lease release failure"),
+    });
+    const persisted = JSON.parse(readFileSync(path.join(result.runDir, "runtime", "result.json"), "utf8"));
+    expect(persisted.ok).toBe(false);
+    expect(persisted.disposition.status).toBe("failed");
+    expect(persisted.error).toContain("injected lease release failure");
+  });
+
+  it("removes the stale completed result.json when lease release and corrective persistence both fail", async () => {
+    const root = fixtureRoot();
+    const harness = createHarness(root, {
+      mode: "json",
+      models: [
+        { provider: "test", id: "alpha" },
+        { provider: "test", id: "beta" },
+        { provider: "test", id: "judge" },
+      ],
+    });
+    const originalWriteResultJson = resultModule.writeWorkflowResultJson;
+    let writeCount = 0;
+    vi.spyOn(resultModule, "writeWorkflowResultJson").mockImplementation((runDir, payload) => {
+      writeCount += 1;
+      if (writeCount === 2) {
+        return {
+          ok: false,
+          path: path.join(runDir, "runtime", "result.json"),
+          code: "WORKFLOW_RESULT_WRITE_FAILED",
+          message: "disk full",
+        };
+      }
+      return originalWriteResultJson(runDir, payload);
+    });
+    vi.spyOn(workflowOutputModule, "releaseWorkflowRootLease").mockImplementationOnce(() => {
+      throw new Error("lease unlock failed");
+    });
+
+    const result = await runDirectFusion({
+      pi: harness.pi,
+      ctx: harness.ctx,
+      signal: new AbortController().signal,
+      question: "Pick one.",
+      mode: "tool-free",
+      members: [
+        { label: "m1", model: "test/alpha" },
+        { label: "m2", model: "test/beta" },
+      ],
+      judge: { label: "judge", model: "test/judge" },
+      createExecutor: answeringExecutor(),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.disposition.status).toBe("failed");
+    expect(result.resultPersistence.ok).toBe(false);
+    expect(existsSync(path.join(result.runDir, "runtime", "result.json"))).toBe(false);
   });
 });

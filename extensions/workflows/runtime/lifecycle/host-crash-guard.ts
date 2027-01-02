@@ -15,6 +15,7 @@ export const OUT_OF_BAND_DRAIN_GRACE_MS = 2_000;
 
 export interface HostCrashGuardOptions {
   onOutOfBandFailure?: (error: Error) => void;
+  drain?: (error: Error) => Promise<void>;
   onUndrained?: (graceMs: number) => void;
   drainGraceMs?: number;
 }
@@ -64,12 +65,27 @@ export async function runGuardedAgainstHostCrash<T>(
       throw raceWinner.outcome.error;
     }
     options.onOutOfBandFailure?.(raceWinner.error);
-    if (!runSettled) {
+    let drainSettled = options.drain === undefined;
+    const drainPromise =
+      options.drain === undefined
+        ? undefined
+        : Promise.resolve()
+            .then(() => options.drain!(raceWinner.error))
+            .then(
+              () => {
+                drainSettled = true;
+              },
+              () => {
+                drainSettled = true;
+              },
+            );
+    if (!runSettled || !drainSettled) {
       const graceMs = options.drainGraceMs ?? OUT_OF_BAND_DRAIN_GRACE_MS;
+      const pending = drainPromise === undefined ? [runOutcome] : [runOutcome, drainPromise];
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([
-          runOutcome,
+          Promise.all(pending),
           new Promise<void>((resolve) => {
             timer = setTimeout(resolve, graceMs);
           }),
@@ -77,7 +93,7 @@ export async function runGuardedAgainstHostCrash<T>(
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
-      if (!runSettled) options.onUndrained?.(graceMs);
+      if (!runSettled || !drainSettled) options.onUndrained?.(graceMs);
     }
     throw raceWinner.error;
   } finally {
